@@ -118,6 +118,15 @@ jobs:
           allow-prereleases: true
           cache: pip
 
+      # lxml (pulled in by trafilatura) publishes no cp315 wheel for its current release,
+      # so on Python 3.15 pip compiles it from the sdist and needs these headers. Installing
+      # them keeps the install working without pinning lxml or dropping 3.15.
+      - name: Install lxml build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxml2-dev libxslt1-dev zlib1g-dev
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
