@@ -1777,3 +1777,25 @@ thread داخلی SDK با `wait_for` لغو نمی‌شود و در پس‌زم
 - `pytest tests/test_event_matcher.py`: 20 passed.
 - `ruff check`: All checks passed.
 - ISS-036 باز می‌ماند (ممیزی محتوایی Production همچنان BLOCKED).
+
+---
+
+## [2026-11-30] رفع شکست نصب lxml در Workflowهای پای ۳.۱۵ (ISS-038)
+
+### تغییرات
+- `.github/workflows/cron.yml` (job `run-batch`) و `.github/workflows/ci.yml` (job `test`): مرحلهٔ جدید «Install lxml build dependencies» پیش از «Install dependencies» با `sudo apt-get install -y --no-install-recommends libxml2-dev libxslt1-dev zlib1g-dev`.
+- `docs/KNOWN_ISSUES.md`: ثبت ISS-038 (شرح، علت ریشه‌ای، شواهد، راهکار، بدهی باقی‌ماندهٔ Dockerfile) + ردیف در ردیاب بخش ۲.
+- بدون تغییر نسخهٔ Python/lxml/trafilatura، بدون تغییر Secret یا متغیر محیطی، بدون تغییر منطق پردازش/دیتابیس/زمان‌بندی. `_backfill_phase12.yml` (۳.۱۲ و دارای ویل) و jobهای `lint`/`docs` دست‌نخورده ماندند.
+
+### علت ریشه‌ای
+`lxml` در `requirements.txt` پین نیست و فقط از `trafilatura>=1.12,<2` می‌آید. نسخهٔ 6.2.1 (۲۰۲۶-۱۱-۲۹ ۱۸:۰۱ UTC) هیچ ویل `cp315` ندارد (6.2.0 داشت)، پس pip روی پای ۳.۱۵ سورس را بیلد می‌کرد و رانر هدرهای `libxml2`/`libxslt` نداشت. خرابی از تغییر مخزن نبود؛ شاخهٔ ۳.۱۲ سالم بود.
+
+### شواهد
+- `pip download --only-binary=:all: --python-version 3.15 --abi cp315 lxml==6.2.0` → `lxml-6.2.0-cp315-cp315-manylinux_2_28_x86_64.whl`؛ همان دستور برای `lxml==6.2.1` → `No matching distribution found (from versions: 6.1.2, 6.1.3, 6.2.0, 7.0.0b1)`.
+- `pip install --no-binary lxml lxml==6.2.1` در محیط بدون هدرها → `Error: Please make sure the libxml2 and libxslt development packages are installed.` (بازتولید عین خطای CI).
+- تجزیهٔ YAML هر دو Workflow و چاپ ترتیب مراحل: «Install lxml build dependencies» در جایگاه ۳، پیش از نصب requirements.
+- اجرای بعدی `Scheduled Batch Runner` در GitHub Actions سبز شد.
+- محدودیت: نصب واقعی بسته‌های سیستمی در sandbox ممکن نشد (بدون root و بدون لیست بسته‌های apt)؛ اثبات نهایی از ران سبز Actions گرفته شد.
+
+### بدهی باقی‌مانده
+- `Dockerfile` (مرحلهٔ `builder` روی `python:3.15.2-slim`) همان سه پیش‌نیاز را ندارد و با همین خطا شکست می‌خورد؛ نیازمند تأیید جداگانه.

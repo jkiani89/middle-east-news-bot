@@ -250,6 +250,47 @@
 - **آزمون‌های پذیرش:** AT-01…AT-12 سند ممیزی؛ معیار بستن: نرخ تعیین تکلیف ۲۴ ساعته ≥ ۹۹٫۵٪، حداکثر انتظار ≤ ۶ ساعت، و صفر مقالهٔ ترمینال بدون دلیل.
 - **ارجاع:** `docs/audits/2026-11-20-pipeline-cron.md` · `docs/ARCHITECTURE.md` (بخش زمان‌بندی و پردازش) · `docs/KNOWN_ISSUES.md` ISS-036.
 
+### ۱.۳۸. شکست نصب lxml در Workflowهای پای ۳.۱۵ به‌دلیل نبود Wheel متناظر (ISS-038) [RESOLVED ✅ — بدهی باقی‌مانده در Dockerfile]
+
+**تاریخ ثبت:** ۲۰۲۶-۱۱-۳۰ · **منبع:** شکست اجرای `Scheduled Batch Runner` #382
+
+- **شرح مسئله:** اجرای زمان‌بندی‌شده با خطای زیر در مرحلهٔ نصب وابستگی‌ها متوقف شد:
+
+  ```
+  Building lxml version 6.2.1.
+  Building without Cython.
+  Error: Please make sure the libxml2 and libxslt development packages are installed.
+  ```
+
+- **علت ریشه‌ای (تأییدشده با PyPI + بازتولید محلی):** `lxml` در مخزن پین نشده است و فقط به‌واسطهٔ `trafilatura>=1.12,<2` (با قید `lxml>=5.2.2`) نصب می‌شود؛ پس pip همیشه جدیدترین نسخه را برمی‌دارد. نسخهٔ **6.2.1** در ۲۰۲۶-۱۱-۲۹ ساعت ۱۸:۰۱ UTC منتشر شد و برخلاف **6.2.0** هیچ ویل `cp315` ندارد (۱۰۵ ویل با تگ 3.8–3.14 در برابر ۱۶۳ ویل نسخهٔ قبل). در نتیجه روی پای ۳.۱۵ ماتریس، pip به sdist سقوط می‌کند و چون رانر `ubuntu-latest` هدرهای `libxml2`/`libxslt` را ندارد، بیلد شکست می‌خورد. **هیچ تغییر مخزنی در این خرابی دخیل نبود** (`requirements.txt` و `ci.yml` از ۲۰۲۶-۱۱-۲۱ دست‌نخورده بودند) و شاخهٔ ۳.۱۲ سالم ماند، چون ویل `cp312` برای 6.2.1 منتشر شده است.
+- **شواهد بازتولید:**
+
+  ```
+  pip download --no-deps --only-binary=:all: --python-version 3.15 --abi cp315 ... lxml==6.2.0
+    → Downloaded lxml-6.2.0-cp315-cp315-manylinux_2_28_x86_64.whl
+  ... lxml==6.2.1
+    → ERROR: No matching distribution found for lxml==6.2.1
+      (from versions: 6.1.2, 6.1.3, 6.2.0, 7.0.0b1)
+  pip install --no-binary lxml lxml==6.2.1   # بدون هدرها، محلی
+    → Error: Please make sure the libxml2 and libxslt development packages are installed.
+  ```
+
+- **راهکار اجراشده:** یک مرحلهٔ پیش‌نیاز سیستمی **پیش از** نصب requirements در دو مسیری که واقعاً از سورس بیلد می‌کنند (`cron.yml` → job `run-batch`؛ `ci.yml` → job `test`):
+
+  ```yaml
+  - name: Install lxml build dependencies
+    run: |
+      sudo apt-get update
+      sudo apt-get install -y --no-install-recommends \
+        libxml2-dev libxslt1-dev zlib1g-dev
+  ```
+
+  هیچ نسخه‌ای از Python / lxml / trafilatura پین یا تغییر نکرد و پای ۳.۱۲ و ۳.۱۵ هر دو حفظ شد. `_backfill_phase12.yml` (فقط ۳.۱۲ و دارای ویل) و jobهای `lint`/`docs` و Workflowهای بدون وابستگی پایتونی (`backup`, `restore-drill`, `audit-export-270`, `keepalive`) عمداً دست‌نخورده ماندند تا تکرار بی‌مورد ایجاد نشود.
+- **اعتبارسنجی:** تجزیهٔ YAML هر دو فایل و ترتیب مراحل (مرحلهٔ apt در جایگاه ۳، پیش از `Install dependencies`) بررسی شد؛ خطا به‌صورت محلی عیناً بازتولید شد؛ و اجرای بعدی `Scheduled Batch Runner` در GitHub Actions **سبز** شد.
+- **بدهی باقی‌مانده (باز):** مرحلهٔ `builder` در `Dockerfile` روی `python:3.15.2-slim` مستقیم `requirements.txt` را نصب می‌کند و همان سه پیش‌نیاز را ندارد؛ تا افزوده نشود بیلد ایمیج با همین خطا شکست می‌خورد. این مورد در محدودهٔ مأموریت Workflowها نبود و نیازمند تأیید جداگانه است.
+- **قاعدهٔ پیشگیرانه:** وابستگی‌های ترجمه‌شده (native) که در `requirements.txt` پین نیستند می‌توانند بدون هیچ تغییر مخزنی CI را بشکنند؛ برای مسیرهای پای ۳.۱۵، پیش‌نیاز سیستمی باید همیشه پیش از `pip install` نصب شود.
+- **وضعیت:** 🟢 در GitHub Actions حل شد (کامیت `06a80ce`، ران سبز)؛ فقط مورد `Dockerfile` باز است.
+
 ---
 
 ## ۲. ردیاب رفع مسائل
@@ -292,3 +333,4 @@
 | ISS-035 | حذف بی‌صدای خبر در صفحهٔ بزرگ‌تر از ۶۴KB (Silent Trimming) | فاز ۱۲ | 🟢 حل‌شده در کد (صفحه‌بندی چندبخشی)؛ PLAN_ONLY در انتظار تأیید |
 | ISS-036 | اولویت دائمی رفع ریشه‌ای خطاهای طبقه‌بندی اخبار و رویدادها | ممیزی جاری | 🔴 OPEN — نیازمند ممیزی محتوایی با حساب SELECT-only |
 | ISS-037 | نبودِ تعیین تکلیف قابل‌ردیابی برای اخبار جمع‌آوری‌شده (Starvation/انقضای خاموش) | فاز ۱۳ (بعد از ممیزی) | 🟡 فاز ۱ اعمال شد (سقف ۴۵، ASC، Commit جدا، شمارنده‌ها)؛ مراحل ۲–۴ نیازمند Migration |
+| ISS-038 | شکست نصب lxml در پای ۳.۱۵ (نبود ویل cp315 در 6.2.1 و غیاب هدرهای libxml2/libxslt) | Ops/CI | 🟢 در Actions حل شد (کامیت `06a80ce`، ران سبز)؛ Dockerfile باز |
