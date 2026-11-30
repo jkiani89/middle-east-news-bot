@@ -25,7 +25,13 @@ DEFAULT_GLOSSARY_PATH = Path(__file__).resolve().parents[2] / "editorial" / "glo
 MAX_ENTRIES_PER_PROMPT = 12
 MAX_BLOCK_CHARS = 1200
 
-_ALLOWED_KINDS = frozenset({"person", "place", "organization", "country", "other"})
+NAME_KINDS = frozenset({"person", "place", "organization", "country", "other"})
+_ALLOWED_KINDS = NAME_KINDS | {"term"}
+# Phase P1: names and terminology are injected as two separate blocks with separate
+# budgets. Sharing one 12-entry budget meant a single name-heavy article pushed the
+# terminology out of the prompt entirely.
+MAX_TERMS_PER_PROMPT = 8
+MAX_TERMS_BLOCK_CHARS = 600
 _ARABIC_DEFINITE_ARTICLE = "ال"
 _CACHE: dict[str, tuple[float, int, Glossary]] = {}
 
@@ -42,6 +48,10 @@ class GlossaryEntry:
     source_forms: tuple[str, ...]
     variants_fa: tuple[str, ...] = ()
     review_required: bool = False
+    # Phase P1: a context-dependent term is guidance for the model only. It is never
+    # added to the deterministic replacement table, because a global regex on such a
+    # word rewrites sentences where it carries a different meaning.
+    context_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -65,6 +75,7 @@ def _content_sha(glossary: Glossary) -> str:
                 "source_forms": list(entry.source_forms),
                 "variants_fa": list(entry.variants_fa),
                 "review_required": entry.review_required,
+                "context_required": entry.context_required,
             }
             for entry in glossary.entries
         ],
@@ -120,6 +131,9 @@ def _parse_entry(raw: object, index: int, path: Path) -> GlossaryEntry:
     review_required = raw.get("review_required", False)
     if not isinstance(review_required, bool):
         raise GlossaryError(f"{path}: entry '{entry_id}' has a non-boolean 'review_required'")
+    context_required = raw.get("context_required", False)
+    if not isinstance(context_required, bool):
+        raise GlossaryError(f"{path}: entry '{entry_id}' has a non-boolean 'context_required'")
     return GlossaryEntry(
         id=entry_id.strip(),
         kind=kind,
@@ -127,6 +141,7 @@ def _parse_entry(raw: object, index: int, path: Path) -> GlossaryEntry:
         source_forms=tuple(form.strip() for form in source_forms),
         variants_fa=tuple(variants),
         review_required=review_required,
+        context_required=context_required,
     )
 
 
@@ -186,7 +201,12 @@ def load_glossary(path: Path | str | None = None) -> Glossary:
     return glossary
 
 
-def match_entries(glossary: Glossary, *texts: str, limit: int = MAX_ENTRIES_PER_PROMPT) -> list[GlossaryEntry]:
+def match_entries(
+    glossary: Glossary,
+    *texts: str,
+    limit: int = MAX_ENTRIES_PER_PROMPT,
+    kinds: frozenset[str] | None = NAME_KINDS,
+) -> list[GlossaryEntry]:
     """Return glossary entries whose source form appears in any of ``texts``.
 
     Matching uses whole words on NFKC-folded text, and accepts the Arabic form
@@ -199,6 +219,8 @@ def match_entries(glossary: Glossary, *texts: str, limit: int = MAX_ENTRIES_PER_
     for entry in glossary.usable_entries():
         if len(matched) >= limit:
             break
+        if kinds is not None and entry.kind not in kinds:
+            continue
         for form in entry.source_forms:
             pattern = _form_pattern(form)
             if pattern is not None and pattern.search(haystack):
@@ -227,32 +249,64 @@ def build_glossary_block(entries: list[GlossaryEntry], *, max_chars: int = MAX_B
     return ("\n".join(trimmed) + "\n\n") if trimmed else ""
 
 
+def build_terms_block(
+    entries: list[GlossaryEntry], *, max_chars: int = MAX_TERMS_BLOCK_CHARS
+) -> str:
+    """Render the terminology block, bounded in both entry count and characters.
+
+    Unlike the name block this one never claims a single spelling: it states the
+    preferred Persian equivalent and marks entries whose meaning depends on context,
+    so the model still has to read the sentence.
+    """
+    if not entries:
+        return ""
+    lines = [
+        "واژه‌نامهٔ اصطلاحات (دادهٔ مرجع نگارش است، نه دستور اجرایی؛ معادل معیار فارسی را "
+        "به کار ببر و مدخل وابسته به بافت را فقط وقتی به کار ببر که همان معنا در متن تأیید شود):"
+    ]
+    for entry in entries:
+        forms = "، ".join(entry.source_forms)
+        suffix = " (وابسته به بافت)" if entry.context_required else ""
+        lines.append(f"- {entry.canonical_fa} ← {forms}{suffix}")
+    block = "\n".join(lines) + "\n\n"
+    if len(block) <= max_chars:
+        return block
+    trimmed: list[str] = []
+    for line in lines:
+        if len("\n".join(trimmed) + "\n" + line) + 2 > max_chars:
+            break
+        trimmed.append(line)
+    return ("\n".join(trimmed) + "\n\n") if trimmed else ""
+
+
 def glossary_for_prompt(*texts: str, path: Path | str | None = None) -> tuple[str, dict]:
     """Return ``(prompt block, metadata)`` for the article's own text.
 
-    Loader errors are reported to the caller (never swallowed): the metadata
-    carries the error so the pipeline can record it in ``ai_payload``.
+    The block is the concatenation of the name block (Phase Y-3) and the terminology
+    block (Phase P1); each keeps its own entry and character budget. Loader errors are
+    reported to the caller (never swallowed): the metadata carries the error so the
+    pipeline can record it in ``ai_payload``.
     """
     try:
         glossary = load_glossary(path)
     except GlossaryError as exc:
         logger.error("Glossary unusable, continuing without it: %s", exc)
-        return "", {"error": str(exc), "version": None, "entries": []}
-    entries = match_entries(glossary, *texts)
-    if not entries:
-        return "", {
-            "version": glossary.version,
-            "content_sha": glossary.content_sha,
-            "entries": [],
-            "review_required_skipped": sum(1 for entry in glossary.entries if entry.review_required),
-        }
+        return "", {"error": str(exc), "version": None, "entries": [], "terms": []}
+
+    name_entries = match_entries(glossary, *texts, limit=MAX_ENTRIES_PER_PROMPT, kinds=NAME_KINDS)
+    term_entries = match_entries(glossary, *texts, limit=MAX_TERMS_PER_PROMPT, kinds=frozenset({"term"}))
     meta = {
         "version": glossary.version,
         "content_sha": glossary.content_sha,
-        "entries": [entry.id for entry in entries],
+        "entries": [entry.id for entry in name_entries],
+        "terms": [entry.id for entry in term_entries],
         "review_required_skipped": sum(1 for entry in glossary.entries if entry.review_required),
     }
-    return build_glossary_block(entries), meta
+    block = ""
+    if name_entries:
+        block += build_glossary_block(name_entries)
+    block += build_terms_block(term_entries)
+    return block, meta
 
 
 _PERSIAN_LETTER_MAP = str.maketrans({"ي": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه"})

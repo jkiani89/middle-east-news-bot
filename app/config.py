@@ -156,6 +156,11 @@ class Settings(BaseSettings):
     # the text the model actually saw. "log" records findings in ai_payload only;
     # "flag" parks the article for review instead of publishing it.
     number_check_mode: Literal["off", "log", "flag"] = "log"
+    # Phase P1: untranslated-Arabic gate over Persian output. "log" records the score
+    # in ai_payload only, "warn" raises it into the quality report, "block" parks the
+    # article as flagged_for_review. Default is "log" so behaviour is unchanged until
+    # the block rate has been measured on real data.
+    arabic_residue_mode: Literal["off", "log", "warn", "block"] = "log"
     # Phase Z: at most one admin alert per run about the articles parked for review.
     flag_alert_enabled: bool = True
     flag_alert_max_per_run: int = 5
