@@ -1799,3 +1799,28 @@ thread داخلی SDK با `wait_for` لغو نمی‌شود و در پس‌زم
 
 ### بدهی باقی‌مانده
 - `Dockerfile` (مرحلهٔ `builder` روی `python:3.15.2-slim`) همان سه پیش‌نیاز را ندارد و با همین خطا شکست می‌خورد؛ نیازمند تأیید جداگانه.
+
+---
+
+## [2026-11-30] تکمیل اعتبارسنجی ISS-038 روی Docker واقعی و بستن Issue
+
+### تغییرات
+- `docs/KNOWN_ISSUES.md`: وضعیت ISS-038 از «RESOLVED با بدهی Dockerfile» به **CLOSED** تغییر کرد؛ معیارهای بستن، توضیح تست نامعتبر قبلی و محدودیت مستقل Compose ثبت شد. ردیف ISS-038 در ردیاب بخش ۲ نیز به CLOSED به‌روزرسانی شد.
+- `docs/DEVELOPMENT_LOG.md`: همین ورودی.
+- **بدون هیچ تغییر کد:** `Dockerfile`، `docker-compose.yml`، `requirements.txt`، Workflowها و تست‌ها دست‌نخورده ماندند.
+
+### شواهد (Docker Engine لینوکسی روی Windows + WSL2، پلتفرم `linux/amd64`)
+- **بیلد:** بیلد معمولی و بیلد با `--no-cache` هر دو با Exit code صفر؛ ایمیج `men-bot:iss038` (`sha256:ae02f70f…3ee5`، Entrypoint خالی، Cmd `python -m app.main`، User `appuser`).
+- **Importهای Runtime:** `lxml.etree` و `trafilatura` با Exit code صفر (`lxml 6.2.1`، `trafilatura 1.12.2`).
+- **ماژول RSS:** `import app.collectors.rss_collector` و `from app.collectors.rss_collector import fetch_feed` با Exit code صفر؛ `FETCH_FEED: True`، `IS_COROUTINE_FUNCTION: True`.
+- **وابستگی‌های lxml:** `ldd` روی `lxml/etree*.so` صفر unresolved؛ libxml2/libxslt در ویل `manylinux_2_26/2_28` استاتیک است. کتابخانه‌های Runtime (`libxml2.so.2` 2.9.14، `libxslt.so.1` 1.1.35، `libexslt.so.0` 0.8.20) موجودند.
+- **جداسازی Builder/Runtime:** `gcc`/`cc`/`g++` در Runtime نیستند و هدرهای `/usr/include/libxml2` و `/usr/include/libxslt` وجود ندارند.
+- **Git:** HEAD `724d8c76bc677426533ceaac263bfe80b5b80416` روی `freebuff/lxml-pip`، Working Tree تمیز؛ بدون Commit کد.
+
+### نتیجه
+- **ISS-038 از نظر فنی بسته شد:** هر پنج معیار اصلی VERIFIED؛ نیاز به تغییر کد برنامه نبود و نبود ویل `cp315` در 6.2.1 با نصب پیش‌نیازهای سیستمی پیش از `pip install` جبران شد.
+- **تست نامعتبر قبلی:** شکست Import کلاس `RSSCollector` ناشی از تعریف نادرست تست بود (این کلاس در کدبیس وجود ندارد)، نه نقص Dockerfile یا Runtime؛ معیار با نماد واقعی `fetch_feed` بازتعریف و تأیید شد.
+
+### محدودیت مستقل (متفاوت از بستن Issue)
+- `docker compose config --quiet` بدون متغیر الزامی `DATABASE_URL` متوقف می‌شود (`required variable DATABASE_URL is missing a value`). این یک پیش‌نیاز محیطی است و به Build/Runtime مربوط نیست.
+- برای تفکیک «خرابی Dockerfile» از «کمبود متغیر محیطی»، بیلد Compose با یک `DATABASE_URL` غیرمحرمانهٔ موقت (فقط در محیط پروسه) اجرا و موفق شد (Exit code صفر). هیچ فایل `.env` ساخته یا تغییر نکرد.
