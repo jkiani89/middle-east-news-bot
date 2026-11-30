@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.number_check import safe_check_numbers
-from app.ai.persian_lint import lint_persian_output
+from app.ai.persian_lint import detect_arabic_residue, lint_persian_output
 from app.ai.provider import BaseAIProvider, get_ai_provider, is_retryable_ai_error
 from app.ai.summarizer import (
     MODEL_BODY_CHAR_LIMIT,
@@ -841,6 +841,11 @@ async def process_collected_articles(
             payload_dict["persian_lint"] = lint_persian_output(
                 result.headline_fa, result.summary_fa
             )
+            # Phase P1: scored untranslated-Arabic gate. It never blocks on a bare «ال»
+            # count, and the status change happens further down, where every other gate
+            # lives, so this stays a measurement here.
+            arabic_residue = detect_arabic_residue(result.headline_fa, result.summary_fa)
+            payload_dict["arabic_residue"] = arabic_residue
             payload_dict["prefilter"] = prefilter
             content_quality = classify_content_quality(
                 article.title, article.original_text, article.text_source
@@ -994,6 +999,55 @@ async def process_collected_articles(
                             "url": article.original_url,
                             "flag": "number_mismatch",
                             "number_check": number_check,
+                        },
+                        verification_status="unconfirmed",
+                        model_name=ai_provider.model_name,
+                        prompt_version=PROMPT_VERSION,
+                    )
+                )
+            elif settings.arabic_residue_mode == "block" and arabic_residue["blocking"]:
+                logger.warning(
+                    "Untranslated Arabic detected in article ID %d (score %d, signals %s); "
+                    "status set to 'flagged_for_review' and automatic publishing is blocked.",
+                    article.id,
+                    arabic_residue["score"],
+                    arabic_residue["signals"],
+                )
+                article.status = "flagged_for_review"
+                flag_alerts.append(
+                    {
+                        "article_id": article.id,
+                        "reason": "arabic_residue",
+                        "headline_fa": result.headline_fa,
+                        "source_name": source_name,
+                        "source_url": article.original_url,
+                        "numbers": [],
+                    }
+                )
+                # Intelligence is preserved like the other parked paths, but the event is
+                # kept out of EventMatcher (status='flagged') so nothing merges into it.
+                event = Event(
+                    title=f"[FLAGGED: AR] {result.event_title}",
+                    event_type=result.categories[0] if result.categories else "GEN",
+                    countries=result.countries,
+                    actors=result.actors,
+                    location=result.location,
+                    importance=result.importance,
+                    status="flagged",
+                )
+                session.add(event)
+                await session.flush()
+                session.add(ArticleEvent(article_id=article.id, event_id=event.id, match_type="initial", confidence=0.50))
+                session.add(
+                    Summary(
+                        event_id=event.id,
+                        headline_fa=result.headline_fa,
+                        summary_fa=result.summary_fa,
+                        details_fa={
+                            "source": source_name,
+                            "url": article.original_url,
+                            "flag": "arabic_residue",
+                            "arabic_residue": arabic_residue,
                         },
                         verification_status="unconfirmed",
                         model_name=ai_provider.model_name,

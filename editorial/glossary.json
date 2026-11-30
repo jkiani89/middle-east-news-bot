@@ -1,29 +1,45 @@
 {
-  "version": 1,
-  "updated": "2026-11-16",
-  "note": "Seed entries only. Every entry is flagged review_required until its Persian spelling is approved by the editor; review_required entries are never injected into a prompt.",
+  "version": 2,
+  "updated": "2026-11-30",
+  "note": "Two sections in one file. person/place/organization/country/other entries are spelling guidance for names. 'term' entries (Phase P1) are Arabic-to-Persian terminology guidance injected as a separate prompt block; entries with context_required=true are prompt-only and are never added to the deterministic replacement table. review_required entries are never injected into a prompt.",
   "entries": [
     {
       "id": "united-nations",
       "kind": "organization",
       "canonical_fa": "سازمان ملل متحد",
-      "source_forms": ["United Nations", "U.N.", "الأمم المتحدة"],
-      "variants_fa": ["سازمان ملل"],
+      "source_forms": [
+        "United Nations",
+        "U.N.",
+        "الأمم المتحدة"
+      ],
+      "variants_fa": [
+        "سازمان ملل"
+      ],
       "review_required": false
     },
     {
       "id": "united-states",
       "kind": "country",
       "canonical_fa": "ایالات متحده آمریکا",
-      "source_forms": ["United States", "U.S.", "الولايات المتحدة"],
-      "variants_fa": ["آمریکا"],
+      "source_forms": [
+        "United States",
+        "U.S.",
+        "الولايات المتحدة"
+      ],
+      "variants_fa": [
+        "آمریکا"
+      ],
       "review_required": false
     },
     {
       "id": "european-union",
       "kind": "organization",
       "canonical_fa": "اتحادیه اروپا",
-      "source_forms": ["European Union", "EU", "الاتحاد الأوروبي"],
+      "source_forms": [
+        "European Union",
+        "EU",
+        "الاتحاد الأوروبي"
+      ],
       "variants_fa": [],
       "review_required": false
     },
@@ -31,31 +47,61 @@
       "id": "vladimir-putin",
       "kind": "person",
       "canonical_fa": "ولادیمیر پوتین",
-      "source_forms": ["Putin", "Vladimir Putin", "بوتين", "بوتن", "فلاديمير بوتين", "فلادیمیر بوتین"],
-      "variants_fa": ["پوتین"],
+      "source_forms": [
+        "Putin",
+        "Vladimir Putin",
+        "بوتين",
+        "بوتن",
+        "فلاديمير بوتين",
+        "فلادیمیر بوتین"
+      ],
+      "variants_fa": [
+        "پوتین"
+      ],
       "review_required": false
     },
     {
       "id": "donald-trump",
       "kind": "person",
       "canonical_fa": "دونالد ترامپ",
-      "source_forms": ["Trump", "Donald Trump", "ترمب", "ترامب", "دونالد ترمب", "دونالد ترامب"],
-      "variants_fa": ["ترامپ"],
+      "source_forms": [
+        "Trump",
+        "Donald Trump",
+        "ترمب",
+        "ترامب",
+        "دونالد ترمب",
+        "دونالد ترامب"
+      ],
+      "variants_fa": [
+        "ترامپ"
+      ],
       "review_required": false
     },
     {
       "id": "xi-jinping",
       "kind": "person",
       "canonical_fa": "شی جین‌پینگ",
-      "source_forms": ["Xi Jinping", "شي جين بينغ", "شي جينبينغ", "شی جین پینگ", "شی جینپینگ"],
-      "variants_fa": ["شی جینپینگ"],
+      "source_forms": [
+        "Xi Jinping",
+        "شي جين بينغ",
+        "شي جينبينغ",
+        "شی جین پینگ",
+        "شی جینپینگ"
+      ],
+      "variants_fa": [
+        "شی جینپینگ"
+      ],
       "review_required": false
     },
     {
       "id": "shenzhen",
       "kind": "place",
       "canonical_fa": "شنژن",
-      "source_forms": ["Shenzhen", "شنجن", "شنزن"],
+      "source_forms": [
+        "Shenzhen",
+        "شنجن",
+        "شنزن"
+      ],
       "variants_fa": [],
       "review_required": false
     },
@@ -63,7 +109,11 @@
       "id": "apec",
       "kind": "organization",
       "canonical_fa": "اپک",
-      "source_forms": ["APEC", "أبيك", "ابيك"],
+      "source_forms": [
+        "APEC",
+        "أبيك",
+        "ابيك"
+      ],
       "variants_fa": [],
       "review_required": false
     },
@@ -71,7 +121,10 @@
       "id": "tugboat",
       "kind": "other",
       "canonical_fa": "یدک‌کش دریایی",
-      "source_forms": ["قاطرة بحرية", "قاطرات بحرية"],
+      "source_forms": [
+        "قاطرة بحرية",
+        "قاطرات بحرية"
+      ],
       "variants_fa": [],
       "review_required": false
     },
@@ -79,7 +132,10 @@
       "id": "warehouse",
       "kind": "other",
       "canonical_fa": "انبار",
-      "source_forms": ["مستودع", "مستودعات"],
+      "source_forms": [
+        "مستودع",
+        "مستودعات"
+      ],
       "variants_fa": [],
       "review_required": false
     },
@@ -87,7 +143,9 @@
       "id": "surprise",
       "kind": "other",
       "canonical_fa": "شگفتی",
-      "source_forms": ["مفاجأة"],
+      "source_forms": [
+        "مفاجأة"
+      ],
       "variants_fa": [],
       "review_required": false
     },
@@ -95,7 +153,9 @@
       "id": "surprises",
       "kind": "other",
       "canonical_fa": "شگفتی‌ها",
-      "source_forms": ["مفاجآت"],
+      "source_forms": [
+        "مفاجآت"
+      ],
       "variants_fa": [],
       "review_required": false
     },
@@ -103,7 +163,10 @@
       "id": "festival",
       "kind": "other",
       "canonical_fa": "جشنواره",
-      "source_forms": ["مهرجان", "مهرجانات"],
+      "source_forms": [
+        "مهرجان",
+        "مهرجانات"
+      ],
       "variants_fa": [],
       "review_required": false
     },
@@ -111,9 +174,407 @@
       "id": "gastat-sa",
       "kind": "organization",
       "canonical_fa": "سازمان کل آمار",
-      "source_forms": ["الهيئة العامة للإحصاء", "الهيئة العامه للإحصاء"],
+      "source_forms": [
+        "الهيئة العامة للإحصاء",
+        "الهيئة العامه للإحصاء"
+      ],
       "variants_fa": [],
       "review_required": false
+    },
+    {
+      "id": "term-legal-advisor-government",
+      "kind": "term",
+      "canonical_fa": "مشاور حقوقی دولت",
+      "source_forms": [
+        "المستشارة القانونية للحكومة",
+        "المستشاره القانونیه للحکومه",
+        "المستشار القانوني للحكومة"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-public-prosecution",
+      "kind": "term",
+      "canonical_fa": "دادستانی کل",
+      "source_forms": [
+        "النيابة العامة",
+        "النیابه العامه",
+        "النيابه العامه"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-quadrilateral-framework",
+      "kind": "term",
+      "canonical_fa": "چارچوب چهارجانبه",
+      "source_forms": [
+        "الإطار الرباعي",
+        "الاطار الرباعي",
+        "الإطار الرباعی"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-mecca-alliance",
+      "kind": "term",
+      "canonical_fa": "ائتلاف مکه",
+      "source_forms": [
+        "تحالف مكة",
+        "تحالف مکه"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": true
+    },
+    {
+      "id": "term-binding-agreement",
+      "kind": "term",
+      "canonical_fa": "توافق الزام‌آور",
+      "source_forms": [
+        "اتفاق ملزم",
+        "اتفاقية ملزمة"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-nile-waters",
+      "kind": "term",
+      "canonical_fa": "آب‌های نیل",
+      "source_forms": [
+        "مياه النيل",
+        "مياه النیل"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-regional-arrangements",
+      "kind": "term",
+      "canonical_fa": "ترتیبات منطقه‌ای",
+      "source_forms": [
+        "الترتيبات الإقليمية",
+        "الترتیبات الإقليمية"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-israeli-prosecution",
+      "kind": "term",
+      "canonical_fa": "دادستانی اسرائیل",
+      "source_forms": [
+        "الادعاء الإسرائيلي",
+        "الادعاء الاسرائيلي"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-crossroads",
+      "kind": "term",
+      "canonical_fa": "دوراهی",
+      "source_forms": [
+        "مفترق طرق",
+        "مفترق الطرق"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": true
+    },
+    {
+      "id": "term-drone",
+      "kind": "term",
+      "canonical_fa": "پهپاد",
+      "source_forms": [
+        "مسيرة",
+        "مسيّرة",
+        "طائرة مسيرة",
+        "طائرة بدون طيار"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": true
+    },
+    {
+      "id": "term-militarization",
+      "kind": "term",
+      "canonical_fa": "نظامی‌سازی",
+      "source_forms": [
+        "عسكرة",
+        "عسکرة",
+        "عسكريّة"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": true
+    },
+    {
+      "id": "term-ambush",
+      "kind": "term",
+      "canonical_fa": "کمین",
+      "source_forms": [
+        "كمين",
+        "کمین"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-military-operation",
+      "kind": "term",
+      "canonical_fa": "عملیات نظامی",
+      "source_forms": [
+        "عملية عسكرية",
+        "عملیة عسکریة"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-rsf",
+      "kind": "term",
+      "canonical_fa": "نیروهای پشتیبانی سریع",
+      "source_forms": [
+        "قوات الدعم السريع",
+        "قوات الدعم السریع",
+        "الدعم السريع"
+      ],
+      "variants_fa": [],
+      "review_required": true,
+      "context_required": true
+    },
+    {
+      "id": "term-hezbollah",
+      "kind": "term",
+      "canonical_fa": "حزب‌الله",
+      "source_forms": [
+        "حزب الله",
+        "حزب‌الله"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-hormuz",
+      "kind": "term",
+      "canonical_fa": "تنگه هرمز",
+      "source_forms": [
+        "مضيق هرمز",
+        "مضیق هرمز"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-fishing-boat",
+      "kind": "term",
+      "canonical_fa": "قایق ماهیگیری",
+      "source_forms": [
+        "قارب صيد",
+        "قارب صید"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-oil-tankers",
+      "kind": "term",
+      "canonical_fa": "نفت‌کش‌ها",
+      "source_forms": [
+        "ناقلات النفط",
+        "ناقلات نفط"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-oil-tanker",
+      "kind": "term",
+      "canonical_fa": "نفت‌کش",
+      "source_forms": [
+        "ناقلة نفط",
+        "ناقلة النفط",
+        "ناقله نفت"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-sea-mine",
+      "kind": "term",
+      "canonical_fa": "مین دریایی",
+      "source_forms": [
+        "لغم بحري",
+        "ألغام بحرية",
+        "مين بحري"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-littoral-states",
+      "kind": "term",
+      "canonical_fa": "کشورهای ساحلی",
+      "source_forms": [
+        "مشاطئ",
+        "الدول المشاطئة"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": true
+    },
+    {
+      "id": "term-bab-al-mandab",
+      "kind": "term",
+      "canonical_fa": "باب‌المندب",
+      "source_forms": [
+        "باب المندب",
+        "باب‌المندب"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-red-sea",
+      "kind": "term",
+      "canonical_fa": "دریای سرخ",
+      "source_forms": [
+        "البحر الأحمر",
+        "البحر الاحمر"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-ohchr",
+      "kind": "term",
+      "canonical_fa": "کمیساریای عالی حقوق بشر",
+      "source_forms": [
+        "المفوضية السامية لحقوق الإنسان"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-msf",
+      "kind": "term",
+      "canonical_fa": "پزشکان بدون مرز",
+      "source_forms": [
+        "أطباء بلا حدود",
+        "اطباء بلا حدود"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-who",
+      "kind": "term",
+      "canonical_fa": "سازمان جهانی بهداشت",
+      "source_forms": [
+        "منظمة الصحة العالمية"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-turkey-mod",
+      "kind": "term",
+      "canonical_fa": "وزارت دفاع ترکیه",
+      "source_forms": [
+        "وزارة الدفاع التركية",
+        "وزارة الدفاع التركیه"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-washington-post",
+      "kind": "term",
+      "canonical_fa": "واشنگتن پست",
+      "source_forms": [
+        "واشنطن بوست",
+        "واشنتن بوست",
+        "واشنطن پست"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-spacex",
+      "kind": "term",
+      "canonical_fa": "اسپیس‌ایکس",
+      "source_forms": [
+        "سبيس إكس",
+        "سبيس اكس",
+        "SpaceX"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-starlink",
+      "kind": "term",
+      "canonical_fa": "استارلینک",
+      "source_forms": [
+        "ستارلينك",
+        "ستارلینک",
+        "Starlink"
+      ],
+      "variants_fa": [],
+      "review_required": true,
+      "context_required": false
+    },
+    {
+      "id": "term-netanyahu",
+      "kind": "term",
+      "canonical_fa": "بنیامین نتانیاهو",
+      "source_forms": [
+        "بنيامين نتنياهو",
+        "بنیامین نتنیاهو",
+        "نتنياهو"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
+    },
+    {
+      "id": "term-abdel-atty",
+      "kind": "term",
+      "canonical_fa": "بدر عبدالعاطی",
+      "source_forms": [
+        "عبد العاطي",
+        "بدر عبد العاطي"
+      ],
+      "variants_fa": [],
+      "review_required": false,
+      "context_required": false
     }
   ]
 }

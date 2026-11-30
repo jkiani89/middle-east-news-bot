@@ -446,14 +446,20 @@ EDITORIAL_SYSTEM_PROMPT = """
 """
 
 
+# Phase P1: the user prompt now also carries the terminology block, and the version
+# hash below only covers the system prompt and the schema. Without this constant a
+# summary produced under new terminology guidance would keep the old PROMPT_VERSION.
+GLOSSARY_PROMPT_VERSION = "terms-v1"
+
+
 def _compute_prompt_hash() -> str:
-    """Compute short hash of prompt system + schema for version tracking."""
+    """Compute short hash of prompt system + schema + glossary block contract."""
     schema_json = json.dumps(
         NewsAnalysis.model_json_schema(),
         sort_keys=True,
         ensure_ascii=True,
     )
-    combined = f"{EDITORIAL_SYSTEM_PROMPT}|{schema_json}"
+    combined = f"{EDITORIAL_SYSTEM_PROMPT}|{schema_json}|{GLOSSARY_PROMPT_VERSION}"
     return hashlib.sha256(combined.encode("utf-8")).hexdigest()[:8]
 
 

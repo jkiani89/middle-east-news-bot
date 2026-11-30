@@ -43,7 +43,7 @@ def test_real_glossary_file_loads_in_ci() -> None:
     # invariant: approved entries are exactly the ones injected into the prompt.
     for entry in glossary.entries:
         assert entry.id.strip()
-        assert entry.kind in {"person", "place", "organization", "country", "other"}
+        assert entry.kind in {"person", "place", "organization", "country", "other", "term"}
         assert entry.canonical_fa.strip()
         assert entry.source_forms, f"{entry.id}: source_forms must not be empty"
         assert all(form.strip() for form in entry.source_forms)
