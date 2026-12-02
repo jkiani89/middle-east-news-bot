@@ -36,5 +36,10 @@ pydantic-settings>=2.4,<3
 google-genai>=1.0,<4
 gemini-api-rotator[genai]>=2.0,<3
 
+# ── Daily Seasonal Card Rendering ──
+arabic-reshaper>=3.0,<4
+Pillow>=10.0,<14
+python-bidi>=0.6,<1
+
 # ── Platform-specific ──
 tzdata>=2024.1; platform_system == "Windows"

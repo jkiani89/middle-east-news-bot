@@ -23,7 +23,7 @@ from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter
-from aiogram.types import LinkPreviewOptions
+from aiogram.types import BufferedInputFile, LinkPreviewOptions
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -449,6 +449,58 @@ async def publish_admin_report(
                 disable_web_page_preview=True,
             )
             sent.append({"chat_id": target, "message_id": msg.message_id, "type": "admin"})
+        return sent
+    finally:
+        if own_bot:
+            await bot.session.close()
+
+
+async def publish_daily_card_photo(
+    image_bytes: bytes,
+    caption: str,
+    filename: str = "daily_card.jpg",
+    target: str | None = None,
+    bot: Bot | None = None,
+    dry_run: bool = False,
+) -> list[dict[str, Any]]:
+    """Send the 07:00 seasonal daily card image to admin chat and/or channel."""
+    mode = (target or settings.daily_card_target or "admin").strip().lower()
+    destinations: list[tuple[str, str]] = []
+    if mode in {"admin", "both"} and settings.telegram_admin_chat_id:
+        destinations.append(("admin", str(settings.telegram_admin_chat_id)))
+    if mode in {"channel", "both"} and settings.telegram_channel_id:
+        destinations.append(("channel", str(settings.telegram_channel_id)))
+
+    if not destinations:
+        logger.warning("Daily card skipped: no destination chat configured for mode '%s'.", mode)
+        return []
+
+    if dry_run or (bot is None and settings.app_env == "test"):
+        logger.info(
+            "Daily card [%s] -> %s (%d bytes).",
+            "DRY RUN" if dry_run else "TEST",
+            [d[1] for d in destinations],
+            len(image_bytes),
+        )
+        return [
+            {"chat_id": chat_id, "message_id": 9500 + idx, "type": dest_type}
+            for idx, (dest_type, chat_id) in enumerate(destinations, 1)
+        ]
+
+    own_bot = False
+    if bot is None:
+        bot = Bot(
+            settings.telegram_bot_token,
+            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        )
+        own_bot = True
+
+    sent: list[dict[str, Any]] = []
+    try:
+        for dest_type, chat_id in destinations:
+            photo = BufferedInputFile(image_bytes, filename=filename)
+            msg = await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption)
+            sent.append({"chat_id": chat_id, "message_id": msg.message_id, "type": dest_type})
         return sent
     finally:
         if own_bot:

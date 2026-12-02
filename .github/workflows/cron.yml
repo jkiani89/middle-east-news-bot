@@ -8,12 +8,18 @@ on:
     # (08:00 and 20:00 Tehran, each covering 12 hours); the removed middle-of-the-day
     # schedules would duplicate the hourly external run and only queue up behind the
     # `scheduled-batch-runner` concurrency group.
+    - cron: '30 3 * * *'
     - cron: '30 4 * * *'
     - cron: '30 16 * * *'
   workflow_dispatch:
     inputs:
       force_daily_report:
         description: 'Force daily report publishing regardless of current time'
+        required: false
+        default: false
+        type: boolean
+      force_daily_card:
+        description: 'Force sending the 07:00 seasonal daily card'
         required: false
         default: false
         type: boolean
@@ -95,6 +101,8 @@ jobs:
       TIMEZONE: 'Asia/Tehran'
       DAILY_REPORT_HOUR: '8'
       FORCE_DAILY_REPORT: ${{ inputs.force_daily_report || 'false' }}
+      FORCE_DAILY_CARD: ${{ inputs.force_daily_card || 'false' }}
+      DAILY_CARD_TARGET: ${{ vars.DAILY_CARD_TARGET || 'admin' }}
       DRY_RUN_DAILY_REPORT: ${{ inputs.dry_run_daily_report || 'false' }}
       # Publish the briefing of the slot that just came due (08:00/20:00 Tehran). A slot
       # stays publishable for SLOT_GRACE_HOURS after it starts, so a late run still ships it.

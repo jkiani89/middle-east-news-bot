@@ -19,7 +19,7 @@ import os
 import sys
 import threading
 import traceback
-from datetime import datetime
+from datetime import UTC, datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -39,7 +39,7 @@ from app.ai.provider import flush_gemini_audit  # noqa: E402
 from app.collectors.source_manager import sync_sources  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.database.connection import SessionLocal, engine  # noqa: E402
-from app.database.models import DailyReport  # noqa: E402
+from app.database.models import DailyReport, JobLog  # noqa: E402
 from app.notifications.alerts import maybe_send_admin_alert  # noqa: E402
 from app.processors.pipeline import collect_and_process  # noqa: E402
 from app.reports.daily_report import (  # noqa: E402
@@ -52,6 +52,7 @@ from app.reports.daily_report import (  # noqa: E402
 from app.scheduler.jobs import (  # noqa: E402
     cleanup_gemini_request_log,
     cleanup_heavy_columns,
+    daily_card_job,
     daily_report,
     reconcile_interrupted_jobs,
     run_scheduled_briefings,
@@ -236,11 +237,42 @@ async def _asyncio_task_watchdog() -> None:
         raise
 
 
+async def should_run_daily_card(force: bool = False) -> tuple[bool, str]:
+    """Determine whether the 07:00 seasonal daily card should be sent now."""
+    if not settings.daily_card_enabled and not force:
+        return False, "Daily card is disabled via settings.daily_card_enabled."
+
+    tz = ZoneInfo(settings.timezone)
+    now_tz = local_now(tz)
+    start_hour = settings.daily_card_hour
+    end_hour = min(start_hour + 3, 24)
+    if not force and not (start_hour <= now_tz.hour < end_hour):
+        return False, f"Outside daily card window (current local hour: {now_tz.hour:02d})."
+
+    today_start_utc = datetime.combine(now_tz.date(), time.min, tzinfo=tz).astimezone(UTC)
+
+    async with SessionLocal() as session:
+        existing = await session.scalar(
+            select(JobLog.id).where(
+                JobLog.job_name == "daily_card",
+                JobLog.status == "success",
+                JobLog.started_at >= today_start_utc,
+            )
+        )
+        if existing is not None:
+            return False, f"Daily card for {now_tz.date()} already sent."
+
+    if force:
+        return True, "Forced via argument or environment variable."
+    return True, f"Inside daily card window ({start_hour:02d}:00-{end_hour:02d}:00 {settings.timezone})."
+
+
 async def run_batch_pipeline(
     force_daily_report: bool = False,
     dry_run_daily_report: bool = False,
     slot_hour: int | None = None,
     scheduled_briefings: bool = False,
+    force_daily_card: bool = False,
 ) -> int:
     """Execute the end-to-end batch processing pipeline.
 
@@ -313,6 +345,22 @@ async def run_batch_pipeline(
                     logger.exception("Error during daily report publishing: %s", exc)
                     raise
 
+        # 3b. Check and send the 07:00 seasonal daily card (admin chat by default)
+        should_card, card_reason = await should_run_daily_card(force=force_daily_card)
+        logger.info("Daily card decision: run=%s (%s)", should_card, card_reason)
+        if should_card:
+            try:
+                card_log = await daily_card_job(dry_run=dry_run_daily_report)
+                logger.info(
+                    "Daily card finished with status '%s' (%d messages).",
+                    card_log.status,
+                    card_log.processed_count or 0,
+                )
+            except Exception as exc:
+                logger.exception("Error during daily card publishing: %s", exc)
+                if force_daily_card:
+                    raise
+
         # 4. Clean up old logs
         logger.info("Step 4/4: Running routine maintenance...")
         await cleanup_gemini_request_log()
@@ -382,6 +430,12 @@ def main() -> None:
         default=None,
         help="Publish the scheduled briefing of this local hour (default: legacy 24h report)",
     )
+    parser.add_argument(
+        "--force-daily-card",
+        action="store_true",
+        default=os.environ.get("FORCE_DAILY_CARD", "").lower() in ("true", "1", "yes"),
+        help="Force sending the 07:00 seasonal daily card regardless of current hour",
+    )
     args = parser.parse_args()
 
     slot_hour = args.slot_hour
@@ -425,6 +479,7 @@ def main() -> None:
                 dry_run_daily_report=args.dry_run_daily_report,
                 slot_hour=slot_hour,
                 scheduled_briefings=scheduled_briefings,
+                force_daily_card=args.force_daily_card,
             )
         )
     except BaseException as exc:  # noqa: BLE001 - reported below, then exit code 1

@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     collection_interval_minutes: int = 60
     daily_report_hour: int = 8
     daily_report_minute: int = 0
+    daily_card_enabled: bool = True
+    daily_card_hour: int = 7
+    daily_card_target: str = "admin"  # 'admin', 'channel', or 'both'
     # Briefing hours in local time (Asia/Tehran). Two slots of twelve hours each: the
     # morning bulletin covers 20:00-08:00 and the evening one 08:00-20:00, so coverage
     # stays gapless and nothing repeats.
