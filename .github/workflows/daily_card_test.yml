@@ -1,0 +1,70 @@
+name: Daily Card Test
+
+# Manual, card-only delivery check: renders the 07:00 seasonal card with the
+# repository code (no full batch pipeline, no Gemini calls, no article
+# publishing) and sends exactly one photo. The publisher logs the destination
+# chat id and its chat type, so a card that "sent successfully" but did not
+# reach the admin is visible in the run log.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Destination: admin | channel | both'
+        required: false
+        default: 'admin'
+        type: string
+      card_date:
+        description: 'Card date YYYY-MM-DD (empty = today in Asia/Tehran)'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Render only; do not send to Telegram'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: daily-card-test
+  cancel-in-progress: false
+
+jobs:
+  send-card:
+    name: Render & send one daily card
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: production
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+      TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+      TIMEZONE: 'Asia/Tehran'
+      DAILY_CARD_TARGET: ${{ inputs.target }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-deps 'aiogram==3.22.0'
+          pip install -r requirements.txt
+
+      - name: Send daily card
+        shell: bash
+        run: |
+          set -o pipefail
+          args=()
+          if [ -n "${{ inputs.card_date }}" ]; then args+=(--date "${{ inputs.card_date }}"); fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python scripts/dev_only/send_daily_card.py "${args[@]}"
+          else
+            python scripts/dev_only/send_daily_card.py --send "${args[@]}"
+          fi
