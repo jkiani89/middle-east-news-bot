@@ -15,12 +15,24 @@ Instead two independent signals are combined:
   unambiguous function words ``في على التي الذي``) staying under a ceiling, so an
   untranslated Arabic paragraph that happens to contain one Persian letter is
   still left alone and rejected by the guard.
+
+Phase 3 (C-1) added two corrections, both measured on real output:
+
+* the decision is taken **per field**, not on headline+summary combined, so a
+  long Persian summary can no longer launder an Arabic headline into passing the
+  guard (article 12484), and
+* a length-independent language signal (:func:`looks_arabic`) runs next to the
+  orthography metrics, because the Arabic-only ratio is diluted by length — an
+  Arabic headline carrying a single ``ى`` in 55 letters scores 0.018 and slipped
+  under the 0.02 ceiling.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+
+from app.ai.persian_lint import ARABIC_FUNCTION_WORDS
 
 # Arabic-only letters never used in Persian orthography (shared with the guard).
 ARABIC_ORTHOGRAPHY_LETTERS = frozenset("\u064a\u0643\u0629\u0649")
@@ -33,6 +45,47 @@ _ARABIC_MARKERS = frozenset({"في", "على", "التي", "الذي", "الذي
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 MAX_ARABIC_MARKER_DENSITY = 0.25
 MIN_PERSIAN_SPECIFIC_LETTERS = 1
+
+# Phase 3 (C-1): length-independent language signal. A field is read as Arabic when
+# it is long enough to carry structure, has at least one unambiguous Arabic function
+# word (the list ``app/ai/persian_lint.py`` already uses for its residue detector) and
+# has no Persian function word at all. «و» is shared by both languages and is
+# deliberately absent from the Persian set, so it cannot excuse an Arabic field.
+PERSIAN_FUNCTION_WORDS = frozenset(
+    {
+        "آن",
+        "از",
+        "است",
+        "این",
+        "اما",
+        "با",
+        "برای",
+        "بر",
+        "به",
+        "بود",
+        "بی",
+        "پس",
+        "تا",
+        "خود",
+        "دارد",
+        "دارند",
+        "در",
+        "را",
+        "شد",
+        "شده",
+        "شدند",
+        "شوند",
+        "که",
+        "کرد",
+        "می",
+        "نیز",
+        "هستند",
+        "هم",
+        "یا",
+        "یکی",
+    }
+)
+ARABIC_LANGUAGE_MIN_TOKENS = 4
 
 
 @dataclass(frozen=True)
@@ -100,37 +153,97 @@ def normalize_structured_list(values: list[str]) -> list[str]:
     return [normalize_structured_field(str(value)) for value in values or []]
 
 
-def normalize_pair(headline: str, summary: str) -> tuple[str, str, dict]:
-    """Decide for headline+summary together, then normalise both or neither.
+def looks_arabic(text: str) -> bool:
+    """Whether a field reads as Arabic prose rather than Persian (Phase 3, C-1).
 
-    The decision is taken on the combined text so a short Persian headline and a
-    long summary are judged as one unit, and the reported metrics explain exactly
-    why normalisation did or did not happen.
+    Orthography is normalised inside this check (ي→ی) so the function-word lists,
+    which are written with Persian letters, match the model's Arabic spelling.
     """
-    combined = f"{headline or ''}\n{summary or ''}"
-    metrics = measure(combined)
-    if metrics.arabic_only == 0:
-        reason = "no_arabic_orthography"
-    elif metrics.persian_specific < MIN_PERSIAN_SPECIFIC_LETTERS:
-        reason = "no_persian_specific_letters"
-    elif metrics.arabic_marker_density > MAX_ARABIC_MARKER_DENSITY:
-        reason = "too_many_arabic_markers"
-    else:
-        reason = "normalized"
+    tokens = [normalize_letters(token) for token in _WORD_RE.findall((text or "").casefold())]
+    if len(tokens) < ARABIC_LANGUAGE_MIN_TOKENS:
+        return False
+    if not any(token in ARABIC_FUNCTION_WORDS for token in tokens):
+        return False
+    return not any(token in PERSIAN_FUNCTION_WORDS for token in tokens)
 
-    applied = reason == "normalized"
-    new_headline = normalize_letters(headline) if applied else (headline or "")
-    new_summary = normalize_letters(summary) if applied else (summary or "")
-    return new_headline, new_summary, {
+
+def field_decision(text: str) -> tuple[bool, str]:
+    """Decide, for one field alone, whether its letters may be normalised.
+
+    Returns ``(apply, reason)``. The decision is per field: a Persian summary may no
+    longer launder an Arabic headline into passing the language guard, which is
+    exactly how article 12484 survived (Phase 3, C-1).
+    """
+    metrics = measure(text or "")
+    if looks_arabic(text or ""):
+        return False, "looks_arabic"
+    if metrics.arabic_only == 0:
+        return False, "no_arabic_orthography"
+    if metrics.persian_specific < MIN_PERSIAN_SPECIFIC_LETTERS:
+        return False, "no_persian_specific_letters"
+    if metrics.arabic_marker_density > MAX_ARABIC_MARKER_DENSITY:
+        return False, "too_many_arabic_markers"
+    return True, "normalized"
+
+
+def normalize_pair(headline: str, summary: str) -> tuple[str, str, dict]:
+    """Decide per field, then normalise each field that passes on its own.
+
+    Each field is judged alone (:func:`field_decision`), and every field also reports
+    its metrics *after* the rewrite so the guard is measured on what is actually
+    stored, not only on what the model sent.
+    """
+    headline = headline or ""
+    summary = summary or ""
+    originals = {"headline": headline, "summary": summary}
+    new_values: dict[str, str] = {}
+    fields: dict[str, dict] = {}
+    for name, text in originals.items():
+        applied, reason = field_decision(text)
+        new_text = normalize_letters(text) if applied else text
+        new_values[name] = new_text
+        fields[name] = {
+            "applied": applied,
+            "reason": reason,
+            "arabic_only_before": measure(text).arabic_only,
+            "arabic_only_after": measure(new_text).arabic_only,
+            "looks_arabic": looks_arabic(text),
+        }
+
+    applied = fields["headline"]["applied"] or fields["summary"]["applied"]
+    if applied:
+        reason = "normalized"
+    else:
+        reasons = [fields["headline"]["reason"], fields["summary"]["reason"]]
+        reason = next(
+            (item for item in reasons if item != "no_arabic_orthography"),
+            "no_arabic_orthography",
+        )
+
+    combined = measure(f"{headline}\n{summary}")
+    return new_values["headline"], new_values["summary"], {
         "applied": applied,
         "reason": reason,
         "thresholds": {
             "max_arabic_marker_density": MAX_ARABIC_MARKER_DENSITY,
             "min_persian_specific_letters": MIN_PERSIAN_SPECIFIC_LETTERS,
+            "arabic_language_min_tokens": ARABIC_LANGUAGE_MIN_TOKENS,
         },
-        "combined": metrics.as_dict(),
+        "combined": combined.as_dict(),
         "headline": measure(headline).as_dict(),
         "summary": measure(summary).as_dict(),
-        "arabic_only_before": metrics.arabic_only,
-        "arabic_only_after": measure(new_headline + "\n" + new_summary).arabic_only,
+        "fields": fields,
+        "looks_arabic": {
+            "headline": fields["headline"]["looks_arabic"],
+            "summary": fields["summary"]["looks_arabic"],
+        },
+        "post_normalization": {
+            name: {
+                **measure(new_values[name]).as_dict(),
+                "looks_arabic": looks_arabic(new_values[name]),
+            }
+            for name in ("headline", "summary")
+        },
+        "arabic_only_before": combined.arabic_only,
+        "arabic_only_after": measure(f"{new_values['headline']}\n{new_values['summary']}").arabic_only,
     }

@@ -37,6 +37,15 @@ SUSPECT_WORDS: tuple[str, ...] = (
     "استعوا",
     "مسسیر",
     "اکشافات",
+    # Phase 1 (Arabic->Persian quality): high-frequency suspects from the 300-row audit.
+    "مضیق",
+    "ناقلة",
+    "کوماندو",
+    "محالمه",
+    "نقابه",
+    "سپس‌ایکس",
+    "واشنتن",
+    "بؤر",
 )
 
 QUOTE_PATTERN = re.compile(r'[«"“\'](.*?)[»"”\']', re.DOTALL)
@@ -165,13 +174,77 @@ ARABIC_FUNCTION_WORDS: frozenset[str] = frozenset(
     }
 )
 
+# Phase 18: multi-word Arabic that reached published Persian text in the Phase 17 live
+# run. Phrase-level on purpose: these nouns also occur inside legitimate Arabic proper
+# names («الخليل», «الدامون», already allowlisted), and a single normalised token
+# («مکاتب») can be a genuine Persian word, so a token rule would trade a real leak for a
+# false block. Report-only: the caller still decides between log, warn and block.
+ARABIC_LEAK_PHRASES: tuple[str, ...] = (
+    "سلاح الجو",
+    "قوات التحالف",
+    "منظمه ارهابیه",
+    "منظمة ارهابیه",
+    "مصلحة زندان",
+    "مکاتب امازون",
+    "الدراسات الاستراتیجیه",
+    "تصنیف جماعت",
+    "تجریم فعالیت",
+)
+
+
+def _leak_hits(text: str) -> list[str]:
+    """Known Arabic phrases still present in the text (letter-normalised match).
+
+    The import is local: ``persian_text`` reads ``ARABIC_FUNCTION_WORDS`` from this
+    module, so a top-level import here would be circular.
+    """
+    from app.ai.persian_text import normalize_letters
+
+    flat = normalize_letters(text or "").casefold().replace("\u200c", " ")
+    return [phrase for phrase in ARABIC_LEAK_PHRASES if phrase in flat]
+
+
 _ARABIC_TOKEN_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 _AL_PREFIXES: tuple[str, ...] = ("ال", "بال", "وال", "لل", "فال", "کال")
 _OPEN_PARENS: tuple[str, ...] = ("(", "（")
 
+# Phase 20 (Arabic/foreign contamination audit): a token written in a script that is
+# neither Perso-Arabic nor Latin. Real published output carried «هجбри» (Cyrillic б, р,
+# и) inside a Persian sentence about hybrid warfare: the language guard measures a
+# ratio over the whole field, so three Cyrillic letters among hundreds of Persian ones
+# stayed under ``ARABIC_ONLY_MAX_RATIO`` and ``PERSIAN_MIN_SCRIPT_RATIO``, and this
+# detector only looked at Arabic markers, so nothing at all reported it.
+FOREIGN_SCRIPT_RANGES: tuple[tuple[str, str], ...] = (
+    ("\u0370", "\u03ff"),  # Greek
+    ("\u0400", "\u04ff"),  # Cyrillic
+    ("\u0530", "\u058f"),  # Armenian
+    ("\u0590", "\u05ff"),  # Hebrew
+    ("\u10a0", "\u10ff"),  # Georgian
+)
+# Two letters is enough: a single stray glyph is usually a typo, a two-letter run inside
+# one word is another script entered by the model.
+FOREIGN_SCRIPT_MIN_CHARS = 2
+
 
 def _tokens(text: str) -> list[str]:
     return _ARABIC_TOKEN_RE.findall((text or "").casefold())
+
+
+def _foreign_script_chars(token: str) -> int:
+    return sum(
+        1 for char in token if any(low <= char <= high for low, high in FOREIGN_SCRIPT_RANGES)
+    )
+
+
+def foreign_script_tokens(text: str) -> list[str]:
+    """Tokens containing letters of a script that never belongs in Persian news text.
+
+    Latin is deliberately absent: acronyms (NATO, EU), model names and URLs are
+    legitimate in Persian output, so they are not evidence of contamination.
+    """
+    return sorted(
+        {token for token in _tokens(text) if _foreign_script_chars(token) >= FOREIGN_SCRIPT_MIN_CHARS}
+    )
 
 
 def _al_shaped(token: str, allowed: frozenset[str]) -> bool:
@@ -203,10 +276,244 @@ def _parenthetical_gloss_hits(text: str, allowed: frozenset[str]) -> list[str]:
     return hits
 
 
+# Phase 20, RC-A (measurement only, no gate activation): words that are legitimately
+# identical in Arabic and Persian and therefore must never be reported as untranslated
+# text. This is a name/loan allowlist, not a replacement list: it exists only to stop
+# the source-overlap signal from flagging proper nouns (حماس، غزه) and everyday
+# Persian words that happen to be written the same way in an Arabic source. Extend it
+# through the glossary's name entries rather than by hand whenever possible.
+PERSIAN_COMMON_WORDS: frozenset[str] = frozenset(
+    {
+        "ایران",
+        "عراق",
+        "سوریه",
+        "لبنان",
+        "یمن",
+        "فلسطین",
+        "اسرائیل",
+        "ترکیه",
+        "مصر",
+        "اردن",
+        "قطر",
+        "امارات",
+        "کویت",
+        "عمان",
+        "بحرين",
+        "بهرین",
+        "حماس",
+        "غزه",
+        "حزب الله",
+        "حزب‌الله",
+        "القدس",
+        "بغداد",
+        "دمشق",
+        "تهران",
+        "آنکارا",
+        "ریاض",
+        "قاهره",
+        "بیروت",
+        "صنعاء",
+        "مسقط",
+        "دوحه",
+        "ابوظبی",
+        "منامه",
+        # Phase A: Persian words/loans that are legitimately identical in an Arabic source.
+        "تفاهم",
+        "تدابیر",
+        "الله",
+        "کتاب",
+        "دونالد",
+        "مجلس",
+        "رأی",
+        "گزارش",
+        "سیاست",
+        "بیانیه",
+        "نشست",
+        "جلسه",
+        "تصمیم",
+        "عملیات",
+        "گفت‌وگو",
+        "مذاکرات",
+        "تأیید",
+        "اعلام",
+        "افزایش",
+        "کاهش",
+        "بررسی",
+        "ادامه",
+        "انتقال",
+        "شرکت",
+        "حضور",
+        "خبر",
+        "جزئیات",
+        "پرونده",
+        "منطقه",
+        "شهر",
+        "شمال",
+        "جنوب",
+        "گفت",
+        "گفته",
+        "افزود",
+        "افزوده",
+        "پیروز",
+        "پیروزی",
+        "حکم",
+        "دادگاه",
+        "سازمان",
+        "ملل",
+        "متحد",
+        "اتحادیه",
+        "اروپا",
+        "ناتو",
+        "نیروهای",
+        "نیروی",
+        "هوایی",
+        "دریایی",
+        "ملی",
+        "فوتبال",
+        "مسابقات",
+        "قهرمان",
+        "لیگ",
+        "باشگاه",
+        "تیم",
+        "کشور",
+        "دولت",
+        "وزارت",
+        "دفاع",
+        "سخنگو",
+        "تأکید",
+        "گفتند",
+        "شبکه",
+        "مرکزی",
+        "منتشر",
+        "کرد",
+        "شد",
+        "است",
+        "بود",
+        "هست",
+        "دارد",
+        "نیست",
+        "نبود",
+        "نخواهد",
+    }
+)
+
+
+def _normalize_for_overlap(text: str) -> str:
+    """Stronger normalisation for source<->output comparison.
+
+    Beyond ``normalize_letters`` (ي/ك/ى), this also folds the Arabic letters that
+    Persian writes differently (ة->ه، إ/أ/آ->ا، ى->ی، ی is already shared) and strips
+    diacritics (tashkeel). The goal is to compare *roots*, not surface spellings.
+    """
+    import unicodedata
+
+    from app.ai.persian_text import normalize_letters
+
+    text = unicodedata.normalize("NFKC", text or "")
+    # Drop Arabic diacritics (tashkeel) and tatweel.
+    text = "".join(ch for ch in text if not ("\u064b" <= ch <= "\u065f" or ch == "\u0670" or ch == "\u0640"))
+    text = normalize_letters(text)
+    # Fold Arabic-only letter variants onto their Persian counterparts.
+    _MAP = str.maketrans(
+        {
+            "\u0629": "\u0647",  # ة -> ه
+            "\u0625": "\u0627",  # إ -> ا
+            "\u0623": "\u0627",  # أ -> ا
+            "\u0622": "\u0627",  # آ -> ا
+            "\u0649": "\u06cc",  # ى -> ی (already in normalize_letters, repeated for safety)
+            "\u064a": "\u06cc",  # ي -> ی
+            "\u0643": "\u06a9",  # ك -> ک
+        }
+    )
+    return text.translate(_MAP)
+
+
+def _source_overlap_tokens(
+    headline: str,
+    summary: str,
+    source_text: str,
+    allowlist: frozenset[str] | None,
+) -> tuple[list[str], list[str]]:
+    """Tokens/phrases present verbatim (after letter normalisation) in both the Arabic
+    source and the Persian output.
+
+    Report-only. A single shared token is weak evidence (proper nouns), so the
+    measurement script treats token hits as a warning and phrase hits as stronger.
+    """
+    from app.ai.persian_text import _WORD_RE
+
+    allowed = ARABIC_ALLOWED_TOKENS if allowlist is None else frozenset(allowlist) | ARABIC_ALLOWED_TOKENS
+    allowed = allowed | PERSIAN_COMMON_WORDS
+    # Glossary name entries are approved proper nouns: never report them.
+    try:
+        from app.editorial.glossary import load_glossary
+
+        glossary = load_glossary()
+        for entry in glossary.usable_entries():
+            if entry.kind in {"person", "place", "organization", "country", "other"}:
+                for form in entry.source_forms:
+                    allowed.add(_normalize_for_overlap(form).casefold().replace("\u200c", " ").strip())
+    except Exception:  # noqa: BLE001 - measurement must never crash on glossary issues
+        pass
+
+    output_text = f"{headline or ''}\n{summary or ''}"
+    def _strip_article(token: str) -> str:
+        # Strip a leading definite article (and a single attached clitic) so that
+        # «الموقف» and «موقف» collapse to the same root for comparison only.
+        if token in allowed or token in PERSIAN_COMMON_WORDS:
+            return token
+        if token.startswith("ال") and len(token) >= 5:
+            return token[2:]
+        for clitic in ("و", "ب", "ل", "ف"):
+            if token.startswith(clitic + "ال") and len(token) >= 6:
+                return token[3:]
+        return token
+
+    source_tokens = [_strip_article(t) for t in _WORD_RE.findall(_normalize_for_overlap(source_text).casefold())]
+    output_tokens = [_strip_article(t) for t in _WORD_RE.findall(_normalize_for_overlap(output_text).casefold())]
+    source_set = set(source_tokens)
+    output_set = set(output_tokens)
+
+    token_hits: set[str] = set()
+    for token in source_set & output_set:
+        if len(token) < 4:
+            continue
+        if token in allowed:
+            continue
+        from app.ai.persian_text import PERSIAN_FUNCTION_WORDS as _PFW
+
+        if token in _PFW:
+            continue
+        # Persian-specific letters mean the token is already Persian, not a copied Arabic word.
+        from app.ai.persian_text import PERSIAN_SPECIFIC_LETTERS as _PSL
+
+        if any(ch in _PSL for ch in token):
+            continue
+        token_hits.add(token)
+
+    # Phrase (bigram) hits: two consecutive shared tokens, stronger evidence.
+    phrase_hits: set[str] = set()
+    source_bigrams = {(source_tokens[i], source_tokens[i + 1]) for i in range(len(source_tokens) - 1)}
+    output_bigrams = {(output_tokens[i], output_tokens[i + 1]) for i in range(len(output_tokens) - 1)}
+    for a, b in source_bigrams & output_bigrams:
+        if a in allowed or b in allowed:
+            continue
+        if len(a) < 3 or len(b) < 3:
+            continue
+        from app.ai.persian_text import PERSIAN_SPECIFIC_LETTERS as _PSL2
+
+        if any(ch in _PSL2 for ch in a + b):
+            continue
+        phrase_hits.add(f"{a} {b}")
+
+    return sorted(token_hits), sorted(phrase_hits)
+
+
 def detect_arabic_residue(
     headline: str,
     summary: str,
     *,
+    source_text: str | None = None,
     allowlist: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Score how much untranslated Arabic survived in the Persian output.
@@ -221,6 +528,15 @@ def detect_arabic_residue(
     markers = sorted({token for token in tokens if token in ARABIC_FUNCTION_WORDS})
     al_tokens = sorted({token for token in tokens if _al_shaped(token, allowed)})
     gloss = _parenthetical_gloss_hits(text, allowed)
+    leaks = _leak_hits(text)
+    foreign = foreign_script_tokens(text)
+
+    # RC-A (measurement only): source-overlap is computed when a source text is supplied.
+    # It is NEVER allowed to change ``blocking`` in this phase; the pipeline is unaffected.
+    overlap_tokens: list[str] = []
+    overlap_phrases: list[str] = []
+    if source_text:
+        overlap_tokens, overlap_phrases = _source_overlap_tokens(headline, summary, source_text, allowlist)
     # Density is computed over the surviving evidence only. ``persian_text.measure``
     # counts every «ال»-prefixed token (including «البته»), which is exactly the false
     # positive this detector exists to avoid.
@@ -229,6 +545,12 @@ def detect_arabic_residue(
     score = 0
     if gloss:
         score += 3
+    if foreign:
+        # A letter from another script is never a translation choice: it is a corrupted
+        # token, so it scores like a self-gloss and blocks on its own.
+        score += 3
+    if leaks:
+        score += 2
     if len(markers) >= 2:
         score += 2
     if len(al_tokens) >= 2:
@@ -236,7 +558,7 @@ def detect_arabic_residue(
     if density >= 0.15:
         score += 1
 
-    blocking = bool(gloss) or (len(markers) >= 2 and len(al_tokens) >= 1)
+    blocking = bool(gloss) or bool(foreign) or (len(markers) >= 2 and len(al_tokens) >= 1)
     if blocking:
         level = "block"
     elif score >= 2:
@@ -254,6 +576,12 @@ def detect_arabic_residue(
             "markers": markers[:6],
             "al_tokens": al_tokens[:6],
             "parenthetical_gloss": gloss[:3],
+            "leak_phrases": leaks[:3],
+            "foreign_script": foreign[:6],
+            "source_overlap_tokens": overlap_tokens[:10],
+            "source_overlap_phrases": overlap_phrases[:10],
             "marker_density": round(density, 4),
         },
+        # Report-only diagnostic for Phase A measurement; never used by the pipeline.
+        "source_overlap_would_block": bool(overlap_tokens or overlap_phrases),
     }

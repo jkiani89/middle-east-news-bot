@@ -844,8 +844,27 @@ async def process_collected_articles(
             # Phase P1: scored untranslated-Arabic gate. It never blocks on a bare «ال»
             # count, and the status change happens further down, where every other gate
             # lives, so this stays a measurement here.
-            arabic_residue = detect_arabic_residue(result.headline_fa, result.summary_fa)
+            arabic_residue = detect_arabic_residue(
+                result.headline_fa,
+                result.summary_fa,
+                source_text=f"{article.title or ''}\n{article.original_text or ''}",
+            )
             payload_dict["arabic_residue"] = arabic_residue
+            # Phase 19 RC-A (B): source-overlap is diagnostic only. It never changes
+            # blocking/publishing/retry; it only emits a structured WARN so that real
+            # false-positive/false-negative rates can be measured over a 7-day window.
+            overlap_tokens = arabic_residue.get("signals", {}).get("source_overlap_tokens") or []
+            overlap_phrases = arabic_residue.get("signals", {}).get("source_overlap_phrases") or []
+            if overlap_tokens or overlap_phrases:
+                logger.warning(
+                    "Arabic source-overlap (WARN only, no publish effect) for article ID %d: "
+                    "tokens=%d phrases=%d token_list=%s phrase_list=%s",
+                    article.id,
+                    len(overlap_tokens),
+                    len(overlap_phrases),
+                    overlap_tokens[:5],
+                    overlap_phrases[:5],
+                )
             payload_dict["prefilter"] = prefilter
             content_quality = classify_content_quality(
                 article.title, article.original_text, article.text_source

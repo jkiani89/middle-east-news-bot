@@ -363,3 +363,104 @@ async def test_refresh_event_perspectives_runs_after_article_commit(monkeypatch)
         "commit:summarized",
     ]
 
+
+@pytest.mark.asyncio
+async def test_arabic_residue_block_parks_the_article_and_raises_one_alert(monkeypatch):
+    """P1 + Z: the block branch is the path that parks on untranslated Arabic.
+
+    The mode is switched on for this test only (monkeypatch), so no real setting or
+    .env default changes. The article must be parked, its event tagged [FLAGGED: AR],
+    its intelligence preserved, and the admin told once with reason="arabic_residue".
+    """
+    from app.ai.provider import MockAIProvider
+    from app.ai.summarizer import NewsAnalysis
+    from app.config import settings
+    from app.database.models import Article, ArticleEvent, Event, Summary
+    from app.processors import pipeline as pipeline_module
+
+    monkeypatch.setattr(settings, "arabic_residue_mode", "block")
+    monkeypatch.setattr(settings, "number_check_mode", "log")  # keep the elif chain at this branch
+
+    alert = AsyncMock(return_value=[])
+    monkeypatch.setattr(pipeline_module, "publish_flag_alert", alert)
+    monkeypatch.setattr(pipeline_module, "_publish_immediate_safely", AsyncMock(return_value=None))
+
+    analysis = NewsAnalysis(
+        is_relevant=True,
+        categories=["POL"],
+        event_title="قدس",
+        headline_fa="تردید قضات دادگاه مرکزی قدس در اتهامات بنیامین نتنیاهو",
+        summary_fa=(
+            "المستشاره القانونیه للحکومه (مشاور حقوقی دولت) و النیابه العامه (دادستانی کل) "
+            "با گزینه‌های دشواری مواجه شده‌اند."
+        ),
+        countries=["اسرائیل"],
+        actors=["دادگاه"],
+        location="قدس",
+        importance=3,
+        verification_status="unconfirmed",
+    )
+    monkeypatch.setattr(pipeline_module, "analyze_article", AsyncMock(return_value=analysis))
+    monkeypatch.setattr(pipeline_module, "_hydrate_article_body", AsyncMock(return_value=None))
+    monkeypatch.setattr(pipeline_module, "_count_event_sources", AsyncMock(return_value=1))
+    monkeypatch.setattr(pipeline_module, "_refresh_event_perspectives", AsyncMock(return_value=None))
+
+    article = Article(
+        id=108,
+        source_id=1,
+        title="Israeli court weighs Netanyahu charges",
+        original_url="https://example.com/netanyahu",
+        canonical_url="https://example.com/netanyahu",
+        original_text="Israeli court weighs Netanyahu charges.",
+        status="collected",
+    )
+
+    session = AsyncMock()
+    session.add = MagicMock()
+    articles_result = MagicMock()
+    articles_result.all.return_value = [article]
+    articles_result.first.return_value = None
+    empty_result = MagicMock()
+    empty_result.all.return_value = []
+    empty_result.first.return_value = None
+    calls = {"n": 0}
+
+    def _scalars(_stmt):
+        calls["n"] += 1
+        return articles_result if calls["n"] == 1 else empty_result
+
+    session.scalars.side_effect = _scalars
+    sources_result = MagicMock()
+    sources_result.all.return_value = [(1, "Test Source")]
+    session.execute.return_value = sources_result
+
+    await process_collected_articles(
+        session, limit=10, provider=MockAIProvider(canned_response=analysis.model_dump(mode="json"))
+    )
+
+    # 1) parked, never published
+    assert article.status == "flagged_for_review"
+    pipeline_module._publish_immediate_safely.assert_not_awaited()
+
+    # 2) the event is quarantined and tagged
+    added = [call.args[0] for call in session.add.call_args_list if call.args]
+    events = [obj for obj in added if isinstance(obj, Event)]
+    assert len(events) == 1
+    assert events[0].title.startswith("[FLAGGED: AR] ")
+    assert events[0].status == "flagged"
+    assert [obj for obj in added if isinstance(obj, ArticleEvent)]
+
+    # 3) intelligence preserved with the arabic_residue payload
+    summaries = [obj for obj in added if isinstance(obj, Summary)]
+    assert len(summaries) == 1
+    assert summaries[0].details_fa["flag"] == "arabic_residue"
+    assert summaries[0].details_fa["arabic_residue"]["blocking"] is True
+
+    # 4) exactly one admin alert, carrying the arabic_residue reason
+    alert.assert_awaited_once()
+    entries = alert.await_args.args[0]
+    assert [entry["reason"] for entry in entries] == ["arabic_residue"]
+    assert alert.await_args.kwargs["total"] == 1
+
+    # 5) the measurement that parked it is in the audit trail
+    assert article.ai_payload["arabic_residue"]["blocking"] is True
