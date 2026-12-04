@@ -12,13 +12,16 @@ import pytest
 from PIL import Image
 
 from app.config import settings
+from app.reports import daily_card as daily_card_module
 from app.reports.daily_card import (
     NO_NEWS_FALLBACK,
+    draw_rtl,
     fetch_top_iran_headline,
     format_gregorian_upper,
     is_iran_event,
     render_daily_card,
     season_for_jalali_month,
+    shape_rtl,
 )
 from app.telegram.publisher import publish_daily_card_photo
 from scripts import run_once
@@ -58,6 +61,38 @@ def test_render_daily_card_produces_valid_jpeg_for_each_season(sample_date: date
     with Image.open(BytesIO(raw)) as img:
         assert img.format == "JPEG"
         assert img.size == (686, 1024)
+
+
+def test_draw_rtl_leaves_text_unshaped_when_raqm_engine_is_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    fake_draw = SimpleNamespace(text=lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    monkeypatch.setattr(daily_card_module, "_HAS_RAQM", True)
+    draw_rtl(fake_draw, (10, 20), "آذر ۱۴۰۵", font="F", fill=(1, 2, 3))
+
+    (args, kwargs) = calls[0]
+    assert args[0] == (10, 20)
+    assert args[1] == "آذر ۱۴۰۵"
+    assert kwargs["direction"] == "rtl"
+    assert kwargs["language"] == "fa"
+    assert kwargs["anchor"] == "mm"
+
+
+def test_draw_rtl_shapes_exactly_once_when_raqm_engine_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    fake_draw = SimpleNamespace(text=lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    monkeypatch.setattr(daily_card_module, "_HAS_RAQM", False)
+    draw_rtl(fake_draw, (0, 0), "آذر ۱۴۰۵", font="F", fill=(0, 0, 0), anchor="rs")
+
+    (args, kwargs) = calls[0]
+    assert args[1] == shape_rtl("آذر ۱۴۰۵")
+    assert "direction" not in kwargs
+    assert kwargs["anchor"] == "rs"
 
 
 def test_is_iran_event_checks_countries_and_headline_fallback() -> None:

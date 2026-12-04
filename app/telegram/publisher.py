@@ -500,6 +500,16 @@ async def publish_daily_card_photo(
         for dest_type, chat_id in destinations:
             photo = BufferedInputFile(image_bytes, filename=filename)
             msg = await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption)
+            # Name the destination that Telegram actually accepted: a card that "sent
+            # successfully" but did not reach the admin is otherwise indistinguishable
+            # from a delivery to another chat (group/channel) in the workflow log.
+            logger.info(
+                "Daily card delivered: type=%s chat_id=%s chat_type=%s message_id=%s",
+                dest_type,
+                chat_id,
+                getattr(getattr(msg, "chat", None), "type", None),
+                msg.message_id,
+            )
             sent.append({"chat_id": chat_id, "message_id": msg.message_id, "type": dest_type})
         return sent
     finally:

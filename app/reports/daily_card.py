@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import arabic_reshaper
 from bidi.algorithm import get_display
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, features
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -84,9 +84,41 @@ def format_gregorian_upper(target_date: date) -> str:
     return f"{target_date.day} {_GREGORIAN_MONTHS_UPPER[target_date.month]} {target_date.year}"
 
 
+# Pillow's manylinux/macOS wheels bundle libraqm, which already performs bidi
+# reordering and Arabic shaping inside ``draw.text(direction="rtl")``. Only a
+# BASIC-engine Pillow (no raqm) needs the manual ``shape_rtl`` pass below; doing
+# both would reorder and detach the glyphs twice and scramble the card text.
+_HAS_RAQM = bool(features.check("raqm"))
+
+
 def shape_rtl(text: str) -> str:
     """Reshape Persian/Arabic characters and apply bidi ordering for Pillow."""
     return get_display(arabic_reshaper.reshape(text))
+
+
+def draw_rtl(
+    draw: ImageDraw.ImageDraw,
+    xy: tuple[int, int],
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    fill: tuple[int, int, int],
+    anchor: str = "mm",
+) -> None:
+    """Draw Persian text right-to-left exactly once, whatever the text engine."""
+    if _HAS_RAQM:
+        draw.text(
+            xy, text, font=font, fill=fill, anchor=anchor, direction="rtl", language="fa"
+        )
+    else:
+        draw.text(xy, shape_rtl(text), font=font, fill=fill, anchor=anchor)
+
+
+def _measure_rtl(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont) -> int:
+    """Width of ``text`` rendered the same way ``draw_rtl`` renders it."""
+    if _HAS_RAQM:
+        return int(draw.textlength(text, font=font, direction="rtl", language="fa"))
+    bbox = draw.textbbox((0, 0), shape_rtl(text), font=font)
+    return bbox[2] - bbox[0]
 
 
 def _wrap_persian_lines(
@@ -101,8 +133,7 @@ def _wrap_persian_lines(
     current: list[str] = []
     for word in words:
         candidate = " ".join([*current, word])
-        bbox = draw.textbbox((0, 0), shape_rtl(candidate), font=font)
-        if bbox[2] - bbox[0] <= max_width or not current:
+        if _measure_rtl(draw, candidate, font) <= max_width or not current:
             current.append(word)
         else:
             lines.append(" ".join(current))
@@ -145,9 +176,9 @@ def render_daily_card(
     month_year_fa = to_persian_digits(f"{_JALALI_MONTHS[jm]} {jy}")
     gregorian_str = format_gregorian_upper(target_date)
 
-    draw.text((cx, dot_y - 3), shape_rtl(weekday_fa), font=f_weekday, fill=TEXT_COLOR, anchor="mm")
-    draw.text((cx, dot_y + 84), shape_rtl(day_fa), font=f_day, fill=CRIMSON_COLOR, anchor="mm")
-    draw.text((cx, dot_y + 162), shape_rtl(month_year_fa), font=f_month, fill=TEXT_COLOR, anchor="mm")
+    draw_rtl(draw, (cx, dot_y - 3), weekday_fa, f_weekday, TEXT_COLOR)
+    draw_rtl(draw, (cx, dot_y + 84), day_fa, f_day, CRIMSON_COLOR)
+    draw_rtl(draw, (cx, dot_y + 162), month_year_fa, f_month, TEXT_COLOR)
     draw.text((cx, dot_y + 199), gregorian_str, font=f_greg, fill=TEXT_COLOR, anchor="mm")
 
     body_text = (news_text or "").strip() or NO_NEWS_FALLBACK
@@ -156,11 +187,12 @@ def render_daily_card(
         draw, body_text, f_note_body, max_width=505, max_lines=len(note_lines)
     )
     for idx, line_text in enumerate(wrapped):
-        draw.text(
+        draw_rtl(
+            draw,
             (595, note_lines[idx] - 8),
-            shape_rtl(line_text),
-            font=f_note_body,
-            fill=CRIMSON_COLOR,
+            line_text,
+            f_note_body,
+            CRIMSON_COLOR,
             anchor="rs",
         )
 
