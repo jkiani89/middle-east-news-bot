@@ -689,10 +689,10 @@ async def test_process_collected_articles_records_fact_status_when_flag_enabled(
 @pytest.mark.asyncio
 async def test_process_collected_articles_continues_when_fact_status_runner_fails(monkeypatch):
     """Integration: runner failure is contained; publishing continues."""
+    import app.ai.fact_status_runner as fsr
     from app.ai.provider import MockAIProvider
     from app.config import settings
     from app.database.models import Article
-    import app.ai.fact_status_runner as fsr
 
     monkeypatch.setattr(settings, "fact_status_enabled", True)
 

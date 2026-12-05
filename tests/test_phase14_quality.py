@@ -43,7 +43,7 @@ VALID = {
 
 CLEAN_SUMMARY = (
     "مشاور حقوقی دولت و دادستانی کل در برابر گزینه‌های دشواری قرار گرفته‌اند و "
-    "دادگاه مرکزی قدس درباره اتهامات بنیامین نتنیاهو تردید دارد."
+    "دادگاه مرکزی قدس پرونده بنیامین نتنیاهو را بررسی می‌کند."
 )
 
 SOURCE_BODY = "قال مسؤول إسرائيلي إن المحكمة المركزية في القدس تدرس الاتهامات."
@@ -94,14 +94,14 @@ async def test_repair_prompt_carries_the_arabic_source_it_must_be_checked_agains
 async def test_fields_are_accepted_independently() -> None:
     """A good headline survives a summary repair that is still Arabic."""
     provider = _SequenceProvider(
-        [dict(VALID), {**VALID, "headline_fa": "دادگاه قدس اتهامات نتنیاهو را بررسی می‌کند"}]
+        [dict(VALID), {**VALID, "headline_fa": "دادگاه قدس پرونده نتنیاهو را بررسی می‌کند"}]
     )
 
     analysis = await analyze_article("عنوان", SOURCE_BODY, "Source", provider=provider)
 
     meta = analysis.prompt_meta["language_repair"]
     assert meta["fields"] == {"headline_fa": "accepted", "summary_fa": "still_arabic"}
-    assert analysis.headline_fa == "دادگاه قدس اتهامات نتنیاهو را بررسی می‌کند"
+    assert analysis.headline_fa == "دادگاه قدس پرونده نتنیاهو را بررسی می‌کند"
     assert analysis.summary_fa == VALID["summary_fa"]
     assert meta["applied"] is True
 

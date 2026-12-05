@@ -28,6 +28,7 @@ from app.config import settings
 from app.database.connection import SessionLocal
 from app.database.models import Article, DailyReport, JobLog
 from app.processors.pipeline import collect_new_articles, process_collected_articles
+from app.reports.daily_card import fetch_top_iran_headline, render_daily_card
 from app.reports.daily_report import (
     SLOT_CLAIMED,
     SLOT_IN_FLIGHT,
@@ -45,6 +46,7 @@ from app.reports.daily_report import (
     slot_report_date,
     slot_status,
 )
+from app.reports.persian_dates import format_jalali_long
 from app.reports.telegraph_report import (
     TELEGRAM_FAILED,
     TELEGRAM_PENDING,
@@ -61,6 +63,7 @@ from app.reports.telegraph_report import (
 from app.telegram.publisher import (
     MockPublishRefusedError,
     publish_admin_report,
+    publish_daily_card_photo,
     publish_report,
 )
 
@@ -716,6 +719,52 @@ async def daily_report(
             job_log.error_message = str(exc)[:2000]
         except Exception as exc:
             logger.exception("Unexpected error in daily_report: %s", exc)
+            job_log.status = "failed"
+            job_log.error_message = str(exc)[:2000]
+        finally:
+            job_log.finished_at = utcnow()
+            await session.commit()
+
+        return job_log
+
+
+async def daily_card_job(
+    bot: Any = None,
+    dry_run: bool = False,
+    target_date: date | None = None,
+    target: str | None = None,
+) -> JobLog:
+    """Render and send the 07:00 seasonal daily card with yesterday's top Iran headline."""
+    tz = ZoneInfo(settings.timezone)
+    today = target_date or datetime.now(tz).date()
+
+    async with SessionLocal() as session:
+        job_log = JobLog(
+            job_name="daily_card",
+            started_at=utcnow(),
+            status="running",
+            processed_count=0,
+        )
+        session.add(job_log)
+        await session.commit()
+        await session.refresh(job_log)
+
+        try:
+            headline = await fetch_top_iran_headline(session, today, settings.timezone)
+            image_bytes = render_daily_card(today, headline)
+            caption = f"📅 {format_jalali_long(today)}"
+            sent = await publish_daily_card_photo(
+                image_bytes=image_bytes,
+                caption=caption,
+                filename=f"daily_card_{today.isoformat()}.jpg",
+                target=target,
+                bot=bot,
+                dry_run=dry_run,
+            )
+            job_log.processed_count = len(sent)
+            job_log.status = "success"
+        except Exception as exc:
+            logger.exception("Unexpected error in daily_card_job: %s", exc)
             job_log.status = "failed"
             job_log.error_message = str(exc)[:2000]
         finally:

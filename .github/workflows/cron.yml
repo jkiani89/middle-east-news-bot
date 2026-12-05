@@ -8,12 +8,18 @@ on:
     # (08:00 and 20:00 Tehran, each covering 12 hours); the removed middle-of-the-day
     # schedules would duplicate the hourly external run and only queue up behind the
     # `scheduled-batch-runner` concurrency group.
+    - cron: '30 3 * * *'
     - cron: '30 4 * * *'
     - cron: '30 16 * * *'
   workflow_dispatch:
     inputs:
       force_daily_report:
         description: 'Force daily report publishing regardless of current time'
+        required: false
+        default: false
+        type: boolean
+      force_daily_card:
+        description: 'Force sending the 07:00 seasonal daily card'
         required: false
         default: false
         type: boolean
@@ -27,6 +33,11 @@ on:
         required: false
         default: ''
         type: string
+      card_only:
+        description: 'Send only the daily card (skip collection, reports, backup and migrations)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: scheduled-batch-runner
@@ -95,6 +106,8 @@ jobs:
       TIMEZONE: 'Asia/Tehran'
       DAILY_REPORT_HOUR: '8'
       FORCE_DAILY_REPORT: ${{ inputs.force_daily_report || 'false' }}
+      FORCE_DAILY_CARD: ${{ inputs.force_daily_card || 'false' }}
+      DAILY_CARD_TARGET: ${{ vars.DAILY_CARD_TARGET || 'admin' }}
       DRY_RUN_DAILY_REPORT: ${{ inputs.dry_run_daily_report || 'false' }}
       # Publish the briefing of the slot that just came due (08:00/20:00 Tehran). A slot
       # stays publishable for SLOT_GRACE_HOURS after it starts, so a late run still ships it.
@@ -134,21 +147,32 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Install rclone for the pre-migration backup
+        if: ${{ !inputs.card_only }}
         run: |
           sudo apt-get update
           sudo apt-get install -y rclone
 
       - name: Resolve backup storage
+        if: ${{ !inputs.card_only }}
         run: bash scripts/resolve_backup_storage.sh
 
       # Fail-closed: a pending migration runs only after a dump that pg_restore accepts
       # and that is verified at the destination. No pending migration = no backup and
       # no bucket writes, so the normal runs leave the free tier untouched.
       - name: Migrate only after a verified backup
+        if: ${{ !inputs.card_only }}
         run: bash scripts/migrate_with_backup.sh
 
       - name: Execute single-run batch pipeline
+        if: ${{ !inputs.card_only }}
         run: python scripts/run_once.py
+
+      # Delivery check for the 07:00 card: one photo, no collection, no Gemini
+      # calls and no article publishing. The publisher logs the destination chat
+      # id and chat type so the receiving chat is visible in this run's log.
+      - name: Send only the daily card
+        if: ${{ inputs.card_only }}
+        run: python scripts/dev_only/send_daily_card.py --send --target "$DAILY_CARD_TARGET"
 
       # A dry run sends nothing, so the only way to review what the reader would have
       # received is the bulletin text (and Telegraph link) the job writes into scratch/.
