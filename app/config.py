@@ -91,6 +91,13 @@ class Settings(BaseSettings):
     gemini_key_db_path: str = "data/gemini_keys.db"  # DEPRECATED (F-1): ignored; SQLite removed, state in PostgreSQL
     gemini_log_retention_days: int = 30  # Retention days for gemini_request_log cleanup
     gemini_model: str = "gemini-3.8-flash"
+    # Phase 15 (policy A): an item whose source has no body at all (title only) must not
+    # be summarised and published as a full story. "flag" parks it as
+    # flagged_for_review with the reason recorded, and no model call is spent; the item
+    # stays in the database, so a later run can retry it once a real body exists.
+    # Default "publish" keeps the existing behaviour until the rollout is approved, so
+    # this change is reversible without a code revert.
+    title_only_mode: str = "publish"  # "publish" | "flag"
     telegram_bot_token: str = ""
     telegram_channel_id: str = ""
     telegram_admin_chat_id: int = 0
@@ -161,6 +168,9 @@ class Settings(BaseSettings):
     # article as flagged_for_review. Default is "log" so behaviour is unchanged until
     # the block rate has been measured on real data.
     arabic_residue_mode: Literal["off", "log", "warn", "block"] = "log"
+    # Phase 19 (3f): source-to-translation fact coverage (diagnostic only).
+    # Default off: no change to publishing behaviour until explicitly enabled.
+    fact_status_enabled: bool = False
     # Phase Z: at most one admin alert per run about the articles parked for review.
     flag_alert_enabled: bool = True
     flag_alert_max_per_run: int = 5

@@ -250,7 +250,7 @@
 - **آزمون‌های پذیرش:** AT-01…AT-12 سند ممیزی؛ معیار بستن: نرخ تعیین تکلیف ۲۴ ساعته ≥ ۹۹٫۵٪، حداکثر انتظار ≤ ۶ ساعت، و صفر مقالهٔ ترمینال بدون دلیل.
 - **ارجاع:** `docs/audits/2026-11-20-pipeline-cron.md` · `docs/ARCHITECTURE.md` (بخش زمان‌بندی و پردازش) · `docs/KNOWN_ISSUES.md` ISS-036.
 
-### ۱.۳۸. شکست نصب lxml در Workflowهای پای ۳.۱۵ به‌دلیل نبود Wheel متناظر (ISS-038) [RESOLVED ✅ — بدهی باقی‌مانده در Dockerfile]
+### ۱.۳۸. شکست نصب lxml در Workflowهای پای ۳.۱۵ به‌دلیل نبود Wheel متناظر (ISS-038) [CLOSED ✅]
 
 **تاریخ ثبت:** ۲۰۲۶-۱۱-۳۰ · **منبع:** شکست اجرای `Scheduled Batch Runner` #382
 
@@ -287,9 +287,17 @@
 
   هیچ نسخه‌ای از Python / lxml / trafilatura پین یا تغییر نکرد و پای ۳.۱۲ و ۳.۱۵ هر دو حفظ شد. `_backfill_phase12.yml` (فقط ۳.۱۲ و دارای ویل) و jobهای `lint`/`docs` و Workflowهای بدون وابستگی پایتونی (`backup`, `restore-drill`, `audit-export-270`, `keepalive`) عمداً دست‌نخورده ماندند تا تکرار بی‌مورد ایجاد نشود.
 - **اعتبارسنجی:** تجزیهٔ YAML هر دو فایل و ترتیب مراحل (مرحلهٔ apt در جایگاه ۳، پیش از `Install dependencies`) بررسی شد؛ خطا به‌صورت محلی عیناً بازتولید شد؛ و اجرای بعدی `Scheduled Batch Runner` در GitHub Actions **سبز** شد.
-- **بدهی باقی‌مانده (باز):** مرحلهٔ `builder` در `Dockerfile` روی `python:3.15.2-slim` مستقیم `requirements.txt` را نصب می‌کند و همان سه پیش‌نیاز را ندارد؛ تا افزوده نشود بیلد ایمیج با همین خطا شکست می‌خورد. این مورد در محدودهٔ مأموریت Workflowها نبود و نیازمند تأیید جداگانه است.
+- **بدهی Dockerfile — بسته‌شده (تأییدشده در ممیزی ۲۰۲۶-۱۱-۳۰):** مرحلهٔ `builder` روی `python:3.15.2-slim` سه پیش‌نیاز `gcc libxml2-dev libxslt1-dev zlib1g-dev` را نصب می‌کند و مرحلهٔ Runtime فقط `tzdata libxml2 libxslt1.1` دارد. بیلد واقعی روی Docker Engine لینوکسی (پلتفرم `linux/amd64`) با Exit code صفر انجام شد.
 - **قاعدهٔ پیشگیرانه:** وابستگی‌های ترجمه‌شده (native) که در `requirements.txt` پین نیستند می‌توانند بدون هیچ تغییر مخزنی CI را بشکنند؛ برای مسیرهای پای ۳.۱۵، پیش‌نیاز سیستمی باید همیشه پیش از `pip install` نصب شود.
-- **وضعیت:** 🟢 در GitHub Actions حل شد (کامیت `06a80ce`، ران سبز)؛ فقط مورد `Dockerfile` باز است.
+- **وضعیت:** 🟢 **CLOSED** (GitHub Actions با کامیت `06a80ce`، ران سبز؛ ممیزی واقعی Docker و Runtime در ۲۰۲۶-۱۱-۳۰).
+- **معیارهای بستن (هر پنج مورد VERIFIED با شواهد واقعی):**
+  1. **Docker Build موفق:** بیلد معمولی و بیلد با `--no-cache` هر دو Exit code صفر (ایمیج `men-bot:iss038`، `linux/amd64`).
+  2. **Importهای Runtime `lxml.etree` و `trafilatura`:** موفق با Exit code صفر (`lxml 6.2.1`، `trafilatura 1.12.2`).
+  3. **Import ماژول واقعی RSS و `fetch_feed`:** `from app.collectors.rss_collector import fetch_feed` در همان ایمیج، Exit code صفر؛ `FETCH_FEED: True` و `IS_COROUTINE_FUNCTION: True` (تابع در کد به‌صورت `async def fetch_feed(...)` تعریف شده است).
+  4. **نبود وابستگی Dynamic حل‌نشده:** `ldd` روی `lxml/etree*.so` صفر وابستگی حل‌نشده دارد؛ libxml2/libxslt در ویل manylinux به‌صورت استاتیک لینک شده‌اند.
+  5. **نبود compiler و development headers در Runtime:** `gcc`/`cc`/`g++` موجود نیستند و `/usr/include/libxml2` و `/usr/include/libxslt` وجود ندارند (جداسازی Builder از Runtime تأیید شد).
+- **توضیح تست نامعتبر قبلی:** شکست تست `RSSCollector` ناشی از **تعریف نادرست تست** بود، نه نقص برنامه؛ هیچ کلاسی با این نام در کدبیس وجود ندارد. معیار با ساختار واقعی کدبیس (`fetch_feed`) تطبیق داده شد و در Runtime تأیید شد.
+- **محدودیت مستقل (خارج از معیارهای اصلی):** `docker compose config --quiet` بدون متغیر الزامی `DATABASE_URL` متوقف می‌شود؛ این شکست به Build یا Runtime مربوط نیست. بیلد Compose با یک `DATABASE_URL` غیرمحرمانهٔ موقت (فقط در محیط پروسه) موفق شد (Exit code صفر).
 
 ---
 
@@ -333,4 +341,4 @@
 | ISS-035 | حذف بی‌صدای خبر در صفحهٔ بزرگ‌تر از ۶۴KB (Silent Trimming) | فاز ۱۲ | 🟢 حل‌شده در کد (صفحه‌بندی چندبخشی)؛ PLAN_ONLY در انتظار تأیید |
 | ISS-036 | اولویت دائمی رفع ریشه‌ای خطاهای طبقه‌بندی اخبار و رویدادها | ممیزی جاری | 🔴 OPEN — نیازمند ممیزی محتوایی با حساب SELECT-only |
 | ISS-037 | نبودِ تعیین تکلیف قابل‌ردیابی برای اخبار جمع‌آوری‌شده (Starvation/انقضای خاموش) | فاز ۱۳ (بعد از ممیزی) | 🟡 فاز ۱ اعمال شد (سقف ۴۵، ASC، Commit جدا، شمارنده‌ها)؛ مراحل ۲–۴ نیازمند Migration |
-| ISS-038 | شکست نصب lxml در پای ۳.۱۵ (نبود ویل cp315 در 6.2.1 و غیاب هدرهای libxml2/libxslt) | Ops/CI | 🟢 در Actions حل شد (کامیت `06a80ce`، ران سبز)؛ Dockerfile باز |
+| ISS-038 | شکست نصب lxml در پای ۳.۱۵ (نبود ویل cp315 در 6.2.1 و غیاب هدرهای libxml2/libxslt) | Ops/CI | 🟢 **CLOSED** — Actions (کامیت `06a80ce`) + ممیزی واقعی Docker/Runtime ۲۰۲۶-۱۱-۳۰ (هر ۵ معیار VERIFIED، بدون تغییر کد) |

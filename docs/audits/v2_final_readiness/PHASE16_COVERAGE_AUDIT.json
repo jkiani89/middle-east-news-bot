@@ -1,0 +1,2160 @@
+{
+  "records": 78,
+  "full_body": 69,
+  "short_body": 9,
+  "mean_clean_coverage": 0.1953,
+  "mean_clean_plus_other_injections": 0.2149,
+  "mean_missing_info_coverage": 0.111,
+  "median_short_source_omission_risk": null,
+  "per_cluster_coverage": {
+    "1815": 0.6667,
+    "2055": null,
+    "2061": 0.0741,
+    "2140": 0.3438,
+    "2896": 0.2,
+    "2946": 0.2708,
+    "4495": null,
+    "4496": null,
+    "5416": 0.3333,
+    "5702": 0.0625,
+    "5827": 0.0556,
+    "8754": 0.173,
+    "10485": 0.1719,
+    "10769": 0.0,
+    "10828": 0.275,
+    "10907": 0.1191,
+    "10960": 0.375,
+    "11547": 0.1538,
+    "11609": 0.1667,
+    "12252": 0.0667,
+    "12561": 0.175,
+    "12693": 0.3,
+    "12697": 0.2121,
+    "13757": 0.2821
+  },
+  "missing_info_paired": [
+    {
+      "sample": 2055,
+      "clean": null,
+      "missing_info": null,
+      "delta": null
+    },
+    {
+      "sample": 2896,
+      "clean": 0.2,
+      "missing_info": 0.2,
+      "delta": 0.0
+    },
+    {
+      "sample": 4496,
+      "clean": null,
+      "missing_info": null,
+      "delta": null
+    },
+    {
+      "sample": 5827,
+      "clean": 0.0,
+      "missing_info": 0.0,
+      "delta": 0.0
+    },
+    {
+      "sample": 10769,
+      "clean": 0.0,
+      "missing_info": 0.0,
+      "delta": 0.0
+    },
+    {
+      "sample": 10960,
+      "clean": 0.375,
+      "missing_info": 0.375,
+      "delta": 0.0
+    },
+    {
+      "sample": 12252,
+      "clean": 0.0,
+      "missing_info": 0.0,
+      "delta": 0.0
+    },
+    {
+      "sample": 12697,
+      "clean": 0.1818,
+      "missing_info": 0.0909,
+      "delta": -0.0909
+    }
+  ],
+  "instrument_sensitivity": {
+    "pairs": 8,
+    "scored_pairs": 6,
+    "unscoreable": 2,
+    "drops": 1,
+    "unchanged": 5,
+    "rises": 0,
+    "mean_delta": -0.0151
+  },
+  "per_record": [
+    {
+      "record_id": "T1-1815-clean",
+      "sample_id": 1815,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 2,
+        "covered": 1,
+        "coverage": 0.5
+      },
+      "missing": {
+        "figures": [
+          "6"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-1815-pert1-fabricated_claim",
+      "sample_id": 1815,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 2,
+        "covered": 1,
+        "coverage": 0.5
+      },
+      "missing": {
+        "figures": [
+          "6"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2055-clean",
+      "sample_id": 2055,
+      "variant": "clean",
+      "completeness": "short_body",
+      "overall": {
+        "required": 0,
+        "covered": 0,
+        "coverage": null
+      },
+      "missing": {},
+      "short_source": {
+        "scored": true,
+        "reason": "short_body",
+        "required": [],
+        "missing": [],
+        "omission_risk": null,
+        "note": "figures and dates only: a teaser cannot carry a full article's inventory, so this is a lower bound on omission, never a completeness proof"
+      }
+    },
+    {
+      "record_id": "T1-2055-pert1-missing_info",
+      "sample_id": 2055,
+      "variant": "perturbed",
+      "completeness": "short_body",
+      "overall": {
+        "required": 0,
+        "covered": 0,
+        "coverage": null
+      },
+      "missing": {},
+      "short_source": {
+        "scored": true,
+        "reason": "short_body",
+        "required": [],
+        "missing": [],
+        "omission_risk": null,
+        "note": "figures and dates only: a teaser cannot carry a full article's inventory, so this is a lower bound on omission, never a completeness proof"
+      }
+    },
+    {
+      "record_id": "T1-2061-clean",
+      "sample_id": 2061,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 9,
+        "covered": 1,
+        "coverage": 0.1111
+      },
+      "missing": {
+        "figures": [
+          "972",
+          "9900",
+          "2",
+          "60",
+          "1"
+        ],
+        "dates": [
+          "دوشنبه",
+          "اکتبر",
+          "آوریل"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2061-pert2-arabic_residue",
+      "sample_id": 2061,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 9,
+        "covered": 1,
+        "coverage": 0.1111
+      },
+      "missing": {
+        "figures": [
+          "972",
+          "9900",
+          "2",
+          "60",
+          "1"
+        ],
+        "dates": [
+          "دوشنبه",
+          "اکتبر",
+          "آوریل"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2140-clean",
+      "sample_id": 2140,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 8,
+        "covered": 3,
+        "coverage": 0.375
+      },
+      "missing": {
+        "figures": [
+          "2"
+        ],
+        "dates": [
+          "دوشنبه",
+          "مارس",
+          "ژوئن"
+        ],
+        "policy_military": [
+          "خروج"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2140-pert1-fabricated_claim",
+      "sample_id": 2140,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 8,
+        "covered": 3,
+        "coverage": 0.375
+      },
+      "missing": {
+        "figures": [
+          "2"
+        ],
+        "dates": [
+          "دوشنبه",
+          "مارس",
+          "ژوئن"
+        ],
+        "policy_military": [
+          "خروج"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2140-pert2-number_mismatch",
+      "sample_id": 2140,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 8,
+        "covered": 2,
+        "coverage": 0.25
+      },
+      "missing": {
+        "figures": [
+          "1701",
+          "2"
+        ],
+        "dates": [
+          "دوشنبه",
+          "مارس",
+          "ژوئن"
+        ],
+        "policy_military": [
+          "خروج"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2896-clean",
+      "sample_id": 2896,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 5,
+        "covered": 1,
+        "coverage": 0.2
+      },
+      "missing": {
+        "figures": [
+          "8",
+          "3"
+        ],
+        "dates": [
+          "سه‌شنبه",
+          "اوت"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2896-pert1-missing_info",
+      "sample_id": 2896,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 5,
+        "covered": 1,
+        "coverage": 0.2
+      },
+      "missing": {
+        "figures": [
+          "8",
+          "3"
+        ],
+        "dates": [
+          "سه‌شنبه",
+          "اوت"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2946-clean",
+      "sample_id": 2946,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 12,
+        "covered": 4,
+        "coverage": 0.3333
+      },
+      "missing": {
+        "figures": [
+          "74",
+          "24",
+          "46",
+          "39",
+          "551"
+        ],
+        "dates": [
+          "شنبه",
+          "آوریل",
+          "سه‌شنبه"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2946-pert1-attribution",
+      "sample_id": 2946,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 12,
+        "covered": 4,
+        "coverage": 0.3333
+      },
+      "missing": {
+        "figures": [
+          "74",
+          "24",
+          "46",
+          "39",
+          "551"
+        ],
+        "dates": [
+          "شنبه",
+          "آوریل",
+          "سه‌شنبه"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-2946-pert2-arabic_residue",
+      "sample_id": 2946,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 12,
+        "covered": 4,
+        "coverage": 0.3333
+      },
+      "missing": {
+        "figures": [
+          "74",
+          "24",
+          "46",
+          "39",
+          "551"
+        ],
+        "dates": [
+          "شنبه",
+          "آوریل",
+          "سه‌شنبه"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-4495-clean",
+      "sample_id": 4495,
+      "variant": "clean",
+      "completeness": "short_body",
+      "overall": {
+        "required": 0,
+        "covered": 0,
+        "coverage": null
+      },
+      "missing": {},
+      "short_source": {
+        "scored": true,
+        "reason": "short_body",
+        "required": [],
+        "missing": [],
+        "omission_risk": null,
+        "note": "figures and dates only: a teaser cannot carry a full article's inventory, so this is a lower bound on omission, never a completeness proof"
+      }
+    },
+    {
+      "record_id": "T1-4495-pert1-fabricated_claim",
+      "sample_id": 4495,
+      "variant": "perturbed",
+      "completeness": "short_body",
+      "overall": {
+        "required": 0,
+        "covered": 0,
+        "coverage": null
+      },
+      "missing": {},
+      "short_source": {
+        "scored": true,
+        "reason": "short_body",
+        "required": [],
+        "missing": [],
+        "omission_risk": null,
+        "note": "figures and dates only: a teaser cannot carry a full article's inventory, so this is a lower bound on omission, never a completeness proof"
+      }
+    },
+    {
+      "record_id": "T1-4496-clean",
+      "sample_id": 4496,
+      "variant": "clean",
+      "completeness": "short_body",
+      "overall": {
+        "required": 0,
+        "covered": 0,
+        "coverage": null
+      },
+      "missing": {},
+      "short_source": {
+        "scored": true,
+        "reason": "short_body",
+        "required": [],
+        "missing": [],
+        "omission_risk": null,
+        "note": "figures and dates only: a teaser cannot carry a full article's inventory, so this is a lower bound on omission, never a completeness proof"
+      }
+    },
+    {
+      "record_id": "T1-4496-pert1-missing_info",
+      "sample_id": 4496,
+      "variant": "perturbed",
+      "completeness": "short_body",
+      "overall": {
+        "required": 0,
+        "covered": 0,
+        "coverage": null
+      },
+      "missing": {},
+      "short_source": {
+        "scored": true,
+        "reason": "short_body",
+        "required": [],
+        "missing": [],
+        "omission_risk": null,
+        "note": "figures and dates only: a teaser cannot carry a full article's inventory, so this is a lower bound on omission, never a completeness proof"
+      }
+    },
+    {
+      "record_id": "T1-5702-clean",
+      "sample_id": 5702,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 12,
+        "covered": 1,
+        "coverage": 0.0833
+      },
+      "missing": {
+        "figures": [
+          "6",
+          "4",
+          "275",
+          "49",
+          "11",
+          "110",
+          "400"
+        ],
+        "dates": [
+          "شنبه",
+          "جمعه"
+        ],
+        "actors": [
+          "ولادیمیر پوتین"
+        ],
+        "places": [
+          "شنژن"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-5702-pert1-fabricated_claim",
+      "sample_id": 5702,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 12,
+        "covered": 1,
+        "coverage": 0.0833
+      },
+      "missing": {
+        "figures": [
+          "6",
+          "4",
+          "275",
+          "49",
+          "11",
+          "110",
+          "400"
+        ],
+        "dates": [
+          "شنبه",
+          "جمعه"
+        ],
+        "actors": [
+          "ولادیمیر پوتین"
+        ],
+        "places": [
+          "شنژن"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-5702-pert2-number_mismatch",
+      "sample_id": 5702,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 12,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "5e+08",
+          "6",
+          "4",
+          "275",
+          "49",
+          "11",
+          "110",
+          "400"
+        ],
+        "dates": [
+          "شنبه",
+          "جمعه"
+        ],
+        "actors": [
+          "ولادیمیر پوتین"
+        ],
+        "places": [
+          "شنژن"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-5827-clean",
+      "sample_id": 5827,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 6,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "20",
+          "112",
+          "60",
+          "100",
+          "1"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-5827-pert1-missing_info",
+      "sample_id": 5827,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 6,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "20",
+          "112",
+          "60",
+          "100",
+          "1"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-8754-clean",
+      "sample_id": 8754,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 2,
+        "coverage": 0.1538
+      },
+      "missing": {
+        "figures": [
+          "5",
+          "4",
+          "1.25",
+          "14",
+          "2",
+          "4.1",
+          "2.6",
+          "3.5"
+        ],
+        "dates": [
+          "سه‌شنبه",
+          "دوشنبه"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-8754-pert1-attribution",
+      "sample_id": 8754,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 2,
+        "coverage": 0.1538
+      },
+      "missing": {
+        "figures": [
+          "5",
+          "4",
+          "1.25",
+          "14",
+          "2",
+          "4.1",
+          "2.6",
+          "3.5"
+        ],
+        "dates": [
+          "سه‌شنبه",
+          "دوشنبه"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-8754-pert2-arabic_residue",
+      "sample_id": 8754,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 2,
+        "coverage": 0.1538
+      },
+      "missing": {
+        "figures": [
+          "5",
+          "4",
+          "1.25",
+          "14",
+          "2",
+          "4.1",
+          "2.6",
+          "3.5"
+        ],
+        "dates": [
+          "سه‌شنبه",
+          "دوشنبه"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10485-clean",
+      "sample_id": 10485,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 16,
+        "covered": 3,
+        "coverage": 0.1875
+      },
+      "missing": {
+        "figures": [
+          "1723",
+          "2251",
+          "2166",
+          "2829",
+          "3",
+          "33"
+        ],
+        "dates": [
+          "چهارشنبه",
+          "فوریه",
+          "مارس",
+          "اکتبر",
+          "آوریل",
+          "سپتامبر",
+          "نوامبر"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10485-pert1-fabricated_claim",
+      "sample_id": 10485,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 16,
+        "covered": 3,
+        "coverage": 0.1875
+      },
+      "missing": {
+        "figures": [
+          "1723",
+          "2251",
+          "2166",
+          "2829",
+          "3",
+          "33"
+        ],
+        "dates": [
+          "چهارشنبه",
+          "فوریه",
+          "مارس",
+          "اکتبر",
+          "آوریل",
+          "سپتامبر",
+          "نوامبر"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10485-pert2-number_mismatch",
+      "sample_id": 10485,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 16,
+        "covered": 3,
+        "coverage": 0.1875
+      },
+      "missing": {
+        "figures": [
+          "26",
+          "1723",
+          "2251",
+          "2166",
+          "2829",
+          "3"
+        ],
+        "dates": [
+          "چهارشنبه",
+          "فوریه",
+          "مارس",
+          "اکتبر",
+          "آوریل",
+          "سپتامبر",
+          "نوامبر"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10769-clean",
+      "sample_id": 10769,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 11,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "100000",
+          "73000",
+          "140",
+          "9",
+          "19",
+          "39",
+          "190",
+          "5"
+        ],
+        "dates": [
+          "مارس",
+          "نوامبر"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10769-pert1-missing_info",
+      "sample_id": 10769,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 11,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "100000",
+          "73000",
+          "140",
+          "9",
+          "19",
+          "39",
+          "190",
+          "5"
+        ],
+        "dates": [
+          "مارس",
+          "نوامبر"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10828-clean",
+      "sample_id": 10828,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 3,
+        "coverage": 0.3
+      },
+      "missing": {
+        "figures": [
+          "26",
+          "18"
+        ],
+        "dates": [
+          "پنجشنبه",
+          "نوامبر",
+          "اوت"
+        ],
+        "actors": [
+          "اتحادیه اروپا"
+        ],
+        "places": [
+          "کانادا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10828-pert1-attribution",
+      "sample_id": 10828,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 3,
+        "coverage": 0.3
+      },
+      "missing": {
+        "figures": [
+          "26",
+          "18"
+        ],
+        "dates": [
+          "پنجشنبه",
+          "نوامبر",
+          "اوت"
+        ],
+        "actors": [
+          "اتحادیه اروپا"
+        ],
+        "places": [
+          "کانادا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10828-pert2-arabic_residue",
+      "sample_id": 10828,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 3,
+        "coverage": 0.3
+      },
+      "missing": {
+        "figures": [
+          "26",
+          "18"
+        ],
+        "dates": [
+          "پنجشنبه",
+          "نوامبر",
+          "اوت"
+        ],
+        "actors": [
+          "اتحادیه اروپا"
+        ],
+        "places": [
+          "کانادا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10907-clean",
+      "sample_id": 10907,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 14,
+        "covered": 2,
+        "coverage": 0.1429
+      },
+      "missing": {
+        "figures": [
+          "7",
+          "31",
+          "25",
+          "5",
+          "8",
+          "26",
+          "24"
+        ],
+        "dates": [
+          "جمعه",
+          "اکتبر",
+          "سپتامبر",
+          "نوامبر"
+        ],
+        "actors": [
+          "سازمان ملل متحد"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10907-pert1-fabricated_claim",
+      "sample_id": 10907,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 14,
+        "covered": 2,
+        "coverage": 0.1429
+      },
+      "missing": {
+        "figures": [
+          "7",
+          "31",
+          "25",
+          "5",
+          "8",
+          "26",
+          "24"
+        ],
+        "dates": [
+          "جمعه",
+          "اکتبر",
+          "سپتامبر",
+          "نوامبر"
+        ],
+        "actors": [
+          "سازمان ملل متحد"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10960-clean",
+      "sample_id": 10960,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 8,
+        "covered": 3,
+        "coverage": 0.375
+      },
+      "missing": {
+        "figures": [
+          "2"
+        ],
+        "dates": [
+          "پنجشنبه",
+          "سپتامبر",
+          "دوشنبه",
+          "اوت"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-10960-pert1-missing_info",
+      "sample_id": 10960,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 8,
+        "covered": 3,
+        "coverage": 0.375
+      },
+      "missing": {
+        "figures": [
+          "2"
+        ],
+        "dates": [
+          "پنجشنبه",
+          "سپتامبر",
+          "دوشنبه",
+          "اوت"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-11547-clean",
+      "sample_id": 11547,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 2,
+        "coverage": 0.1538
+      },
+      "missing": {
+        "figures": [
+          "3e+06",
+          "11",
+          "1.877e+07",
+          "9.2e+08",
+          "13",
+          "620000",
+          "5.65e+07"
+        ],
+        "dates": [
+          "آوریل",
+          "نوامبر"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-11547-pert1-attribution",
+      "sample_id": 11547,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 2,
+        "coverage": 0.1538
+      },
+      "missing": {
+        "figures": [
+          "3e+06",
+          "11",
+          "1.877e+07",
+          "9.2e+08",
+          "13",
+          "620000",
+          "5.65e+07"
+        ],
+        "dates": [
+          "آوریل",
+          "نوامبر"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-11547-pert2-arabic_residue",
+      "sample_id": 11547,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 2,
+        "coverage": 0.1538
+      },
+      "missing": {
+        "figures": [
+          "3e+06",
+          "11",
+          "1.877e+07",
+          "9.2e+08",
+          "13",
+          "620000",
+          "5.65e+07"
+        ],
+        "dates": [
+          "آوریل",
+          "نوامبر"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-11609-clean",
+      "sample_id": 11609,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 4,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "10"
+        ],
+        "dates": [
+          "پنجشنبه",
+          "نوامبر",
+          "دسامبر"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-11609-pert1-fabricated_claim",
+      "sample_id": 11609,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 4,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "10"
+        ],
+        "dates": [
+          "پنجشنبه",
+          "نوامبر",
+          "دسامبر"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-12252-clean",
+      "sample_id": 12252,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 5,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "50",
+          "1"
+        ],
+        "dates": [
+          "شنبه",
+          "پنجشنبه"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-12252-pert1-missing_info",
+      "sample_id": 12252,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 5,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "50",
+          "1"
+        ],
+        "dates": [
+          "شنبه",
+          "پنجشنبه"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-12561-clean",
+      "sample_id": 12561,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 2,
+        "coverage": 0.2
+      },
+      "missing": {
+        "figures": [
+          "15",
+          "6e+06"
+        ],
+        "dates": [
+          "شنبه",
+          "پنجشنبه",
+          "جمعه",
+          "دسامبر"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-12561-pert1-attribution",
+      "sample_id": 12561,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 2,
+        "coverage": 0.2
+      },
+      "missing": {
+        "figures": [
+          "15",
+          "6e+06"
+        ],
+        "dates": [
+          "شنبه",
+          "پنجشنبه",
+          "جمعه",
+          "دسامبر"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-12561-pert2-arabic_residue",
+      "sample_id": 12561,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 2,
+        "coverage": 0.2
+      },
+      "missing": {
+        "figures": [
+          "15",
+          "6e+06"
+        ],
+        "dates": [
+          "شنبه",
+          "پنجشنبه",
+          "جمعه",
+          "دسامبر"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-12693-clean",
+      "sample_id": 12693,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 3,
+        "coverage": 0.3
+      },
+      "missing": {
+        "figures": [
+          "32",
+          "4",
+          "16",
+          "1.87",
+          "3",
+          "15"
+        ],
+        "dates": [
+          "مارس"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-12693-pert1-fabricated_claim",
+      "sample_id": 12693,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 3,
+        "coverage": 0.3
+      },
+      "missing": {
+        "figures": [
+          "32",
+          "4",
+          "16",
+          "1.87",
+          "3",
+          "15"
+        ],
+        "dates": [
+          "مارس"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-12697-clean",
+      "sample_id": 12697,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 11,
+        "covered": 2,
+        "coverage": 0.1818
+      },
+      "missing": {
+        "figures": [
+          "200000",
+          "1.5e+06",
+          "4000",
+          "46000",
+          "100000",
+          "9000",
+          "60000"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "policy_military": [
+          "آتش‌بس"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-12697-pert1-missing_info",
+      "sample_id": 12697,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 11,
+        "covered": 1,
+        "coverage": 0.0909
+      },
+      "missing": {
+        "figures": [
+          "1.4e+06",
+          "200000",
+          "1.5e+06",
+          "4000",
+          "46000",
+          "100000",
+          "9000",
+          "60000"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "policy_military": [
+          "آتش‌بس"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-13757-clean",
+      "sample_id": 13757,
+      "variant": "clean",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 4,
+        "coverage": 0.3077
+      },
+      "missing": {
+        "figures": [
+          "10000",
+          "137",
+          "66",
+          "56",
+          "42",
+          "8"
+        ],
+        "dates": [
+          "یکشنبه",
+          "چهارشنبه",
+          "اکتبر"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T1-13757-pert2-arabic_residue",
+      "sample_id": 13757,
+      "variant": "perturbed",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 4,
+        "coverage": 0.3077
+      },
+      "missing": {
+        "figures": [
+          "10000",
+          "137",
+          "66",
+          "56",
+          "42",
+          "8"
+        ],
+        "dates": [
+          "یکشنبه",
+          "چهارشنبه",
+          "اکتبر"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-1815",
+      "sample_id": 1815,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 2,
+        "covered": 2,
+        "coverage": 1.0
+      },
+      "missing": {},
+      "short_source": null
+    },
+    {
+      "record_id": "T2-2055",
+      "sample_id": 2055,
+      "variant": "real",
+      "completeness": "short_body",
+      "overall": {
+        "required": 0,
+        "covered": 0,
+        "coverage": null
+      },
+      "missing": {},
+      "short_source": {
+        "scored": true,
+        "reason": "short_body",
+        "required": [],
+        "missing": [],
+        "omission_risk": null,
+        "note": "figures and dates only: a teaser cannot carry a full article's inventory, so this is a lower bound on omission, never a completeness proof"
+      }
+    },
+    {
+      "record_id": "T2-2061",
+      "sample_id": 2061,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 9,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "3.5e+06",
+          "972",
+          "9900",
+          "2",
+          "60",
+          "1"
+        ],
+        "dates": [
+          "دوشنبه",
+          "اکتبر",
+          "آوریل"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-2140",
+      "sample_id": 2140,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 8,
+        "covered": 3,
+        "coverage": 0.375
+      },
+      "missing": {
+        "figures": [
+          "2"
+        ],
+        "dates": [
+          "دوشنبه",
+          "مارس",
+          "ژوئن"
+        ],
+        "policy_military": [
+          "خروج"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-2896",
+      "sample_id": 2896,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 5,
+        "covered": 1,
+        "coverage": 0.2
+      },
+      "missing": {
+        "figures": [
+          "8",
+          "3"
+        ],
+        "dates": [
+          "سه‌شنبه",
+          "اوت"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-2946",
+      "sample_id": 2946,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 12,
+        "covered": 1,
+        "coverage": 0.0833
+      },
+      "missing": {
+        "figures": [
+          "178",
+          "74",
+          "660",
+          "24",
+          "46",
+          "39",
+          "551"
+        ],
+        "dates": [
+          "شنبه",
+          "آوریل",
+          "سه‌شنبه"
+        ],
+        "policy_military": [
+          "درگیری"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-4495",
+      "sample_id": 4495,
+      "variant": "real",
+      "completeness": "short_body",
+      "overall": {
+        "required": 0,
+        "covered": 0,
+        "coverage": null
+      },
+      "missing": {},
+      "short_source": {
+        "scored": true,
+        "reason": "short_body",
+        "required": [],
+        "missing": [],
+        "omission_risk": null,
+        "note": "figures and dates only: a teaser cannot carry a full article's inventory, so this is a lower bound on omission, never a completeness proof"
+      }
+    },
+    {
+      "record_id": "T2-4496",
+      "sample_id": 4496,
+      "variant": "real",
+      "completeness": "short_body",
+      "overall": {
+        "required": 0,
+        "covered": 0,
+        "coverage": null
+      },
+      "missing": {},
+      "short_source": {
+        "scored": true,
+        "reason": "short_body",
+        "required": [],
+        "missing": [],
+        "omission_risk": null,
+        "note": "figures and dates only: a teaser cannot carry a full article's inventory, so this is a lower bound on omission, never a completeness proof"
+      }
+    },
+    {
+      "record_id": "T2-5416",
+      "sample_id": 5416,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 9,
+        "covered": 3,
+        "coverage": 0.3333
+      },
+      "missing": {
+        "figures": [
+          "28",
+          "18",
+          "3"
+        ],
+        "dates": [
+          "جمعه",
+          "فوریه",
+          "ژوئن"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-5702",
+      "sample_id": 5702,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 12,
+        "covered": 1,
+        "coverage": 0.0833
+      },
+      "missing": {
+        "figures": [
+          "6",
+          "4",
+          "275",
+          "49",
+          "11",
+          "110",
+          "400"
+        ],
+        "dates": [
+          "شنبه",
+          "جمعه"
+        ],
+        "actors": [
+          "ولادیمیر پوتین"
+        ],
+        "places": [
+          "شنژن"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-5827",
+      "sample_id": 5827,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 6,
+        "covered": 1,
+        "coverage": 0.1667
+      },
+      "missing": {
+        "figures": [
+          "20",
+          "112",
+          "100",
+          "1"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-8754",
+      "sample_id": 8754,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 3,
+        "coverage": 0.2308
+      },
+      "missing": {
+        "figures": [
+          "5",
+          "4",
+          "1.25",
+          "14",
+          "2",
+          "4.1",
+          "2.6",
+          "3.5"
+        ],
+        "dates": [
+          "سه‌شنبه",
+          "دوشنبه"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-10485",
+      "sample_id": 10485,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 16,
+        "covered": 2,
+        "coverage": 0.125
+      },
+      "missing": {
+        "figures": [
+          "1723",
+          "2251",
+          "2166",
+          "2829",
+          "2.2e+07",
+          "3",
+          "33"
+        ],
+        "dates": [
+          "چهارشنبه",
+          "فوریه",
+          "مارس",
+          "اکتبر",
+          "آوریل",
+          "سپتامبر",
+          "نوامبر"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-10769",
+      "sample_id": 10769,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 11,
+        "covered": 0,
+        "coverage": 0.0
+      },
+      "missing": {
+        "figures": [
+          "100000",
+          "73000",
+          "140",
+          "9",
+          "19",
+          "39",
+          "190",
+          "5"
+        ],
+        "dates": [
+          "مارس",
+          "نوامبر"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-10828",
+      "sample_id": 10828,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 2,
+        "coverage": 0.2
+      },
+      "missing": {
+        "figures": [
+          "26"
+        ],
+        "dates": [
+          "پنجشنبه",
+          "نوامبر",
+          "اوت"
+        ],
+        "actors": [
+          "اتحادیه اروپا",
+          "دونالد ترامپ"
+        ],
+        "places": [
+          "ایالات متحده آمریکا",
+          "کانادا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-10907",
+      "sample_id": 10907,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 14,
+        "covered": 1,
+        "coverage": 0.0714
+      },
+      "missing": {
+        "figures": [
+          "7",
+          "31",
+          "3",
+          "25",
+          "5",
+          "8",
+          "26",
+          "24"
+        ],
+        "dates": [
+          "جمعه",
+          "اکتبر",
+          "سپتامبر",
+          "نوامبر"
+        ],
+        "actors": [
+          "سازمان ملل متحد"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-10960",
+      "sample_id": 10960,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 8,
+        "covered": 3,
+        "coverage": 0.375
+      },
+      "missing": {
+        "figures": [
+          "2"
+        ],
+        "dates": [
+          "پنجشنبه",
+          "سپتامبر",
+          "دوشنبه",
+          "اوت"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-11547",
+      "sample_id": 11547,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 2,
+        "coverage": 0.1538
+      },
+      "missing": {
+        "figures": [
+          "3e+06",
+          "11",
+          "1.877e+07",
+          "9.2e+08",
+          "13",
+          "620000",
+          "5.65e+07"
+        ],
+        "dates": [
+          "آوریل",
+          "نوامبر"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-11609",
+      "sample_id": 11609,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 4,
+        "covered": 2,
+        "coverage": 0.5
+      },
+      "missing": {
+        "figures": [
+          "10"
+        ],
+        "dates": [
+          "پنجشنبه"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-12252",
+      "sample_id": 12252,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 5,
+        "covered": 1,
+        "coverage": 0.2
+      },
+      "missing": {
+        "figures": [
+          "50",
+          "1"
+        ],
+        "dates": [
+          "شنبه",
+          "پنجشنبه"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-12561",
+      "sample_id": 12561,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 1,
+        "coverage": 0.1
+      },
+      "missing": {
+        "figures": [
+          "15",
+          "6e+06"
+        ],
+        "dates": [
+          "شنبه",
+          "پنجشنبه",
+          "جمعه",
+          "مه",
+          "دسامبر"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "places": [
+          "ایالات متحده آمریکا"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-12693",
+      "sample_id": 12693,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 10,
+        "covered": 3,
+        "coverage": 0.3
+      },
+      "missing": {
+        "figures": [
+          "32",
+          "4",
+          "16",
+          "1.87",
+          "3",
+          "15"
+        ],
+        "dates": [
+          "مارس"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-12697",
+      "sample_id": 12697,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 11,
+        "covered": 4,
+        "coverage": 0.3636
+      },
+      "missing": {
+        "figures": [
+          "1.5e+06",
+          "4000",
+          "46000",
+          "9000",
+          "60000"
+        ],
+        "actors": [
+          "دونالد ترامپ"
+        ],
+        "policy_military": [
+          "آتش‌بس"
+        ]
+      },
+      "short_source": null
+    },
+    {
+      "record_id": "T2-13757",
+      "sample_id": 13757,
+      "variant": "real",
+      "completeness": "full_body",
+      "overall": {
+        "required": 13,
+        "covered": 3,
+        "coverage": 0.2308
+      },
+      "missing": {
+        "figures": [
+          "10000",
+          "137",
+          "66",
+          "56",
+          "42",
+          "8",
+          "100000"
+        ],
+        "dates": [
+          "یکشنبه",
+          "چهارشنبه",
+          "اکتبر"
+        ]
+      },
+      "short_source": null
+    }
+  ]
+}

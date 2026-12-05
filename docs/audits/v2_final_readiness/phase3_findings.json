@@ -1,0 +1,1571 @@
+{
+  "findings": [
+    {
+      "level": "INFO",
+      "msg": "Records checked for semantic quality",
+      "evidence": 47
+    },
+    {
+      "level": "INFO",
+      "msg": "Number check statuses (clean+track2)",
+      "evidence": {
+        "clean": 40,
+        "unverifiable": 3,
+        "mismatch": 4
+      }
+    },
+    {
+      "level": "INFO",
+      "msg": "Number check blocking count",
+      "evidence": 4
+    },
+    {
+      "level": "INFO",
+      "msg": "Number check total unmatched",
+      "evidence": 13
+    },
+    {
+      "level": "INFO",
+      "msg": "Orthography: records with arabic-only letters (>0)",
+      "evidence": 28
+    },
+    {
+      "level": "INFO",
+      "msg": "Orthography: records with zero persian-specific letters",
+      "evidence": 0
+    },
+    {
+      "level": "WARN",
+      "msg": "looks_arabic True for headline_fa",
+      "evidence": "T1-5827-clean"
+    },
+    {
+      "level": "WARN",
+      "msg": "looks_arabic True for headline_fa",
+      "evidence": "T1-12252-clean"
+    },
+    {
+      "level": "INFO",
+      "msg": "Fields flagged looks_arabic (clean+track2)",
+      "evidence": 2
+    },
+    {
+      "level": "WARN",
+      "msg": "Arabic residue blocking",
+      "evidence": {
+        "record": "T1-2896-clean",
+        "signals": {
+          "markers": [],
+          "al_tokens": [
+            "الاسیر",
+            "الدامون",
+            "السجون",
+            "المللی"
+          ],
+          "parenthetical_gloss": [
+            "السجون"
+          ],
+          "marker_density": 0.0274
+        }
+      }
+    },
+    {
+      "level": "WARN",
+      "msg": "Arabic residue blocking",
+      "evidence": {
+        "record": "T1-10769-clean",
+        "signals": {
+          "markers": [],
+          "al_tokens": [
+            "القدامى",
+            "المحاربين",
+            "الوقوع"
+          ],
+          "parenthetical_gloss": [
+            "القدامى"
+          ],
+          "marker_density": 0.0231
+        }
+      }
+    },
+    {
+      "level": "INFO",
+      "msg": "Arabic residue levels (clean+track2)",
+      "evidence": {
+        "none": 33,
+        "block": 2,
+        "log": 12
+      }
+    },
+    {
+      "level": "INFO",
+      "msg": "Arabic residue blocking count",
+      "evidence": 2
+    },
+    {
+      "level": "INFO",
+      "msg": "Suspect words total occurrences (clean+track2)",
+      "evidence": 3
+    },
+    {
+      "level": "INFO",
+      "msg": "Top suspect words",
+      "evidence": {
+        "واشنطن": 2,
+        "طهران": 1
+      }
+    },
+    {
+      "level": "INFO",
+      "msg": "Empty structured fields (clean+track2)",
+      "evidence": 0
+    }
+  ],
+  "number_details": [
+    {
+      "record_id": "T1-1815-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {
+        "word_number_source": 2
+      }
+    },
+    {
+      "record_id": "T1-2055-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-2061-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {
+        "scale_converted": 1
+      }
+    },
+    {
+      "record_id": "T1-2140-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-2896-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-2946-clean",
+      "status": "unverifiable",
+      "blocking": false,
+      "checked": 7,
+      "matched": 6,
+      "unmatched": [
+        {
+          "value": "2",
+          "reason_code": "arabic_dual_possible",
+          "token": "دو",
+          "dual_token": "الطرفين"
+        }
+      ],
+      "reason_codes": {
+        "arabic_dual_possible": 1,
+        "word_number_source": 1
+      }
+    },
+    {
+      "record_id": "T1-4495-clean",
+      "status": "mismatch",
+      "blocking": true,
+      "checked": 2,
+      "matched": 0,
+      "unmatched": [
+        {
+          "value": "2",
+          "reason_code": "not_in_source",
+          "token": "دو",
+          "dual_token": null
+        },
+        {
+          "value": "2",
+          "reason_code": "not_in_source",
+          "token": "دو",
+          "dual_token": null
+        }
+      ],
+      "reason_codes": {
+        "not_in_source": 2
+      }
+    },
+    {
+      "record_id": "T1-4496-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-5702-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 1,
+      "matched": 1,
+      "unmatched": [],
+      "reason_codes": {
+        "scale_converted": 1
+      }
+    },
+    {
+      "record_id": "T1-5827-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-8754-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 1,
+      "matched": 1,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-10485-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 3,
+      "matched": 3,
+      "unmatched": [],
+      "reason_codes": {
+        "scale_converted": 1
+      }
+    },
+    {
+      "record_id": "T1-10769-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-10828-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-10907-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 3,
+      "matched": 3,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-10960-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 1,
+      "matched": 1,
+      "unmatched": [],
+      "reason_codes": {
+        "word_number_source": 1
+      }
+    },
+    {
+      "record_id": "T1-11547-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-11609-clean",
+      "status": "unverifiable",
+      "blocking": false,
+      "checked": 5,
+      "matched": 3,
+      "unmatched": [
+        {
+          "value": "2",
+          "reason_code": "arabic_dual_possible",
+          "token": "دو",
+          "dual_token": "الجانبين"
+        },
+        {
+          "value": "2",
+          "reason_code": "arabic_dual_possible",
+          "token": "دو",
+          "dual_token": "الجانبين"
+        }
+      ],
+      "reason_codes": {
+        "arabic_dual_possible": 2
+      }
+    },
+    {
+      "record_id": "T1-12252-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-12561-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-12693-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 4,
+      "matched": 4,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T1-12697-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {
+        "word_number_source": 1,
+        "scale_converted": 1
+      }
+    },
+    {
+      "record_id": "T1-13757-clean",
+      "status": "clean",
+      "blocking": false,
+      "checked": 4,
+      "matched": 4,
+      "unmatched": [],
+      "reason_codes": {
+        "scale_converted": 3
+      }
+    },
+    {
+      "record_id": "T2-1815",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {
+        "word_number_source": 1
+      }
+    },
+    {
+      "record_id": "T2-2055",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-2061",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-2140",
+      "status": "clean",
+      "blocking": false,
+      "checked": 1,
+      "matched": 1,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-2896",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-2946",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {
+        "word_number_source": 1
+      }
+    },
+    {
+      "record_id": "T2-4495",
+      "status": "mismatch",
+      "blocking": true,
+      "checked": 2,
+      "matched": 0,
+      "unmatched": [
+        {
+          "value": "2",
+          "reason_code": "not_in_source",
+          "token": "دو",
+          "dual_token": null
+        },
+        {
+          "value": "2",
+          "reason_code": "not_in_source",
+          "token": "دو",
+          "dual_token": null
+        }
+      ],
+      "reason_codes": {
+        "not_in_source": 2
+      }
+    },
+    {
+      "record_id": "T2-4496",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-5416",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-5702",
+      "status": "mismatch",
+      "blocking": true,
+      "checked": 2,
+      "matched": 1,
+      "unmatched": [
+        {
+          "value": "2",
+          "reason_code": "not_in_source",
+          "token": "دو",
+          "dual_token": null
+        }
+      ],
+      "reason_codes": {
+        "scale_converted": 1,
+        "not_in_source": 1
+      }
+    },
+    {
+      "record_id": "T2-5827",
+      "status": "clean",
+      "blocking": false,
+      "checked": 1,
+      "matched": 1,
+      "unmatched": [],
+      "reason_codes": {
+        "word_number_source": 1
+      }
+    },
+    {
+      "record_id": "T2-8754",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-10485",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-10769",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-10828",
+      "status": "clean",
+      "blocking": false,
+      "checked": 3,
+      "matched": 3,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-10907",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-10960",
+      "status": "clean",
+      "blocking": false,
+      "checked": 1,
+      "matched": 1,
+      "unmatched": [],
+      "reason_codes": {
+        "word_number_source": 1
+      }
+    },
+    {
+      "record_id": "T2-11547",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-11609",
+      "status": "unverifiable",
+      "blocking": false,
+      "checked": 9,
+      "matched": 5,
+      "unmatched": [
+        {
+          "value": "2",
+          "reason_code": "arabic_dual_possible",
+          "token": "دو",
+          "dual_token": "الجانبين"
+        },
+        {
+          "value": "2",
+          "reason_code": "arabic_dual_possible",
+          "token": "دو",
+          "dual_token": "الجانبين"
+        },
+        {
+          "value": "2",
+          "reason_code": "arabic_dual_possible",
+          "token": "دو",
+          "dual_token": "الجانبين"
+        },
+        {
+          "value": "2",
+          "reason_code": "arabic_dual_possible",
+          "token": "دو",
+          "dual_token": "الجانبين"
+        }
+      ],
+      "reason_codes": {
+        "arabic_dual_possible": 4
+      }
+    },
+    {
+      "record_id": "T2-12252",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-12561",
+      "status": "clean",
+      "blocking": false,
+      "checked": 0,
+      "matched": 0,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-12693",
+      "status": "clean",
+      "blocking": false,
+      "checked": 4,
+      "matched": 4,
+      "unmatched": [],
+      "reason_codes": {}
+    },
+    {
+      "record_id": "T2-12697",
+      "status": "mismatch",
+      "blocking": true,
+      "checked": 5,
+      "matched": 4,
+      "unmatched": [
+        {
+          "value": "100",
+          "reason_code": "not_in_source",
+          "token": "صد",
+          "dual_token": null
+        }
+      ],
+      "reason_codes": {
+        "scale_converted": 4,
+        "not_in_source": 1
+      }
+    },
+    {
+      "record_id": "T2-13757",
+      "status": "clean",
+      "blocking": false,
+      "checked": 2,
+      "matched": 2,
+      "unmatched": [],
+      "reason_codes": {
+        "scale_converted": 1
+      }
+    }
+  ],
+  "ortho_details": [
+    {
+      "record_id": "T1-1815-clean",
+      "headline": {
+        "letters": 76,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 2,
+        "tokens": 18,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 337,
+        "arabic_only_letters": 1,
+        "persian_specific_letters": 7,
+        "tokens": 83,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T1-2055-clean",
+      "headline": {
+        "letters": 66,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 15,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 338,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 5,
+        "tokens": 86,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0116
+      }
+    },
+    {
+      "record_id": "T1-2061-clean",
+      "headline": {
+        "letters": 85,
+        "arabic_only_letters": 1,
+        "persian_specific_letters": 3,
+        "tokens": 16,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 582,
+        "arabic_only_letters": 4,
+        "persian_specific_letters": 13,
+        "tokens": 139,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T1-2140-clean",
+      "headline": {
+        "letters": 57,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 4,
+        "tokens": 13,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 434,
+        "arabic_only_letters": 3,
+        "persian_specific_letters": 12,
+        "tokens": 101,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0099
+      }
+    },
+    {
+      "record_id": "T1-2896-clean",
+      "headline": {
+        "letters": 76,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 18,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0556
+      },
+      "summary": {
+        "letters": 530,
+        "arabic_only_letters": 1,
+        "persian_specific_letters": 3,
+        "tokens": 128,
+        "arabic_marker_tokens": 6,
+        "arabic_marker_density": 0.0469
+      }
+    },
+    {
+      "record_id": "T1-2946-clean",
+      "headline": {
+        "letters": 64,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 16,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0625
+      },
+      "summary": {
+        "letters": 777,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 26,
+        "tokens": 207,
+        "arabic_marker_tokens": 7,
+        "arabic_marker_density": 0.0338
+      }
+    },
+    {
+      "record_id": "T1-4495-clean",
+      "headline": {
+        "letters": 62,
+        "arabic_only_letters": 1,
+        "persian_specific_letters": 1,
+        "tokens": 15,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0667
+      },
+      "summary": {
+        "letters": 381,
+        "arabic_only_letters": 2,
+        "persian_specific_letters": 6,
+        "tokens": 95,
+        "arabic_marker_tokens": 4,
+        "arabic_marker_density": 0.0421
+      }
+    },
+    {
+      "record_id": "T1-4496-clean",
+      "headline": {
+        "letters": 35,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 8,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 382,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 19,
+        "tokens": 86,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.0349
+      }
+    },
+    {
+      "record_id": "T1-5702-clean",
+      "headline": {
+        "letters": 54,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 12,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 439,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 12,
+        "tokens": 97,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T1-5827-clean",
+      "headline": {
+        "letters": 50,
+        "arabic_only_letters": 4,
+        "persian_specific_letters": 0,
+        "tokens": 12,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.25
+      },
+      "summary": {
+        "letters": 430,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 10,
+        "tokens": 115,
+        "arabic_marker_tokens": 5,
+        "arabic_marker_density": 0.0435
+      }
+    },
+    {
+      "record_id": "T1-8754-clean",
+      "headline": {
+        "letters": 52,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 2,
+        "tokens": 10,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 472,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 14,
+        "tokens": 112,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0089
+      }
+    },
+    {
+      "record_id": "T1-10485-clean",
+      "headline": {
+        "letters": 54,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 13,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 462,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 13,
+        "tokens": 113,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0088
+      }
+    },
+    {
+      "record_id": "T1-10769-clean",
+      "headline": {
+        "letters": 79,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 3,
+        "tokens": 15,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 504,
+        "arabic_only_letters": 2,
+        "persian_specific_letters": 15,
+        "tokens": 115,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.0261
+      }
+    },
+    {
+      "record_id": "T1-10828-clean",
+      "headline": {
+        "letters": 58,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 11,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 599,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 12,
+        "tokens": 139,
+        "arabic_marker_tokens": 2,
+        "arabic_marker_density": 0.0144
+      }
+    },
+    {
+      "record_id": "T1-10907-clean",
+      "headline": {
+        "letters": 79,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 2,
+        "tokens": 17,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 611,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 14,
+        "tokens": 148,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T1-10960-clean",
+      "headline": {
+        "letters": 64,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 2,
+        "tokens": 13,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 673,
+        "arabic_only_letters": 3,
+        "persian_specific_letters": 17,
+        "tokens": 168,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.006
+      }
+    },
+    {
+      "record_id": "T1-11547-clean",
+      "headline": {
+        "letters": 74,
+        "arabic_only_letters": 5,
+        "persian_specific_letters": 1,
+        "tokens": 16,
+        "arabic_marker_tokens": 2,
+        "arabic_marker_density": 0.125
+      },
+      "summary": {
+        "letters": 495,
+        "arabic_only_letters": 5,
+        "persian_specific_letters": 8,
+        "tokens": 125,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.024
+      }
+    },
+    {
+      "record_id": "T1-11609-clean",
+      "headline": {
+        "letters": 51,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 12,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 440,
+        "arabic_only_letters": 3,
+        "persian_specific_letters": 7,
+        "tokens": 105,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T1-12252-clean",
+      "headline": {
+        "letters": 76,
+        "arabic_only_letters": 14,
+        "persian_specific_letters": 0,
+        "tokens": 15,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.2
+      },
+      "summary": {
+        "letters": 569,
+        "arabic_only_letters": 2,
+        "persian_specific_letters": 14,
+        "tokens": 138,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.0217
+      }
+    },
+    {
+      "record_id": "T1-12561-clean",
+      "headline": {
+        "letters": 71,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 15,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 672,
+        "arabic_only_letters": 2,
+        "persian_specific_letters": 10,
+        "tokens": 158,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.019
+      }
+    },
+    {
+      "record_id": "T1-12693-clean",
+      "headline": {
+        "letters": 73,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 18,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0556
+      },
+      "summary": {
+        "letters": 342,
+        "arabic_only_letters": 3,
+        "persian_specific_letters": 7,
+        "tokens": 87,
+        "arabic_marker_tokens": 4,
+        "arabic_marker_density": 0.046
+      }
+    },
+    {
+      "record_id": "T1-12697-clean",
+      "headline": {
+        "letters": 60,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 3,
+        "tokens": 14,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 476,
+        "arabic_only_letters": 1,
+        "persian_specific_letters": 7,
+        "tokens": 119,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0084
+      }
+    },
+    {
+      "record_id": "T1-13757-clean",
+      "headline": {
+        "letters": 79,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 18,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 653,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 11,
+        "tokens": 165,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T2-1815",
+      "headline": {
+        "letters": 60,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 12,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 388,
+        "arabic_only_letters": 1,
+        "persian_specific_letters": 8,
+        "tokens": 94,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T2-2055",
+      "headline": {
+        "letters": 58,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 13,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 364,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 5,
+        "tokens": 90,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0111
+      }
+    },
+    {
+      "record_id": "T2-2061",
+      "headline": {
+        "letters": 84,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 17,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 430,
+        "arabic_only_letters": 2,
+        "persian_specific_letters": 8,
+        "tokens": 104,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0096
+      }
+    },
+    {
+      "record_id": "T2-2140",
+      "headline": {
+        "letters": 58,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 3,
+        "tokens": 13,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 440,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 15,
+        "tokens": 104,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T2-2896",
+      "headline": {
+        "letters": 63,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 15,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 318,
+        "arabic_only_letters": 1,
+        "persian_specific_letters": 1,
+        "tokens": 74,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.0405
+      }
+    },
+    {
+      "record_id": "T2-2946",
+      "headline": {
+        "letters": 61,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 13,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0769
+      },
+      "summary": {
+        "letters": 473,
+        "arabic_only_letters": 4,
+        "persian_specific_letters": 7,
+        "tokens": 121,
+        "arabic_marker_tokens": 8,
+        "arabic_marker_density": 0.0661
+      }
+    },
+    {
+      "record_id": "T2-4495",
+      "headline": {
+        "letters": 52,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 11,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0909
+      },
+      "summary": {
+        "letters": 321,
+        "arabic_only_letters": 1,
+        "persian_specific_letters": 4,
+        "tokens": 80,
+        "arabic_marker_tokens": 5,
+        "arabic_marker_density": 0.0625
+      }
+    },
+    {
+      "record_id": "T2-4496",
+      "headline": {
+        "letters": 37,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 9,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 375,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 18,
+        "tokens": 88,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.0341
+      }
+    },
+    {
+      "record_id": "T2-5416",
+      "headline": {
+        "letters": 87,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 2,
+        "tokens": 19,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 619,
+        "arabic_only_letters": 2,
+        "persian_specific_letters": 9,
+        "tokens": 154,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0065
+      }
+    },
+    {
+      "record_id": "T2-5702",
+      "headline": {
+        "letters": 55,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 12,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 350,
+        "arabic_only_letters": 2,
+        "persian_specific_letters": 7,
+        "tokens": 78,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T2-5827",
+      "headline": {
+        "letters": 58,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 2,
+        "tokens": 14,
+        "arabic_marker_tokens": 2,
+        "arabic_marker_density": 0.1429
+      },
+      "summary": {
+        "letters": 528,
+        "arabic_only_letters": 1,
+        "persian_specific_letters": 11,
+        "tokens": 132,
+        "arabic_marker_tokens": 7,
+        "arabic_marker_density": 0.053
+      }
+    },
+    {
+      "record_id": "T2-8754",
+      "headline": {
+        "letters": 55,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 2,
+        "tokens": 11,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 443,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 12,
+        "tokens": 108,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T2-10485",
+      "headline": {
+        "letters": 45,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 11,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 497,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 10,
+        "tokens": 128,
+        "arabic_marker_tokens": 2,
+        "arabic_marker_density": 0.0156
+      }
+    },
+    {
+      "record_id": "T2-10769",
+      "headline": {
+        "letters": 61,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 14,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 358,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 10,
+        "tokens": 84,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0119
+      }
+    },
+    {
+      "record_id": "T2-10828",
+      "headline": {
+        "letters": 58,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 11,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 402,
+        "arabic_only_letters": 3,
+        "persian_specific_letters": 11,
+        "tokens": 93,
+        "arabic_marker_tokens": 2,
+        "arabic_marker_density": 0.0215
+      }
+    },
+    {
+      "record_id": "T2-10907",
+      "headline": {
+        "letters": 78,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 2,
+        "tokens": 18,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 517,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 15,
+        "tokens": 121,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    },
+    {
+      "record_id": "T2-10960",
+      "headline": {
+        "letters": 64,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 14,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 666,
+        "arabic_only_letters": 2,
+        "persian_specific_letters": 18,
+        "tokens": 165,
+        "arabic_marker_tokens": 2,
+        "arabic_marker_density": 0.0121
+      }
+    },
+    {
+      "record_id": "T2-11547",
+      "headline": {
+        "letters": 50,
+        "arabic_only_letters": 5,
+        "persian_specific_letters": 0,
+        "tokens": 10,
+        "arabic_marker_tokens": 2,
+        "arabic_marker_density": 0.2
+      },
+      "summary": {
+        "letters": 400,
+        "arabic_only_letters": 16,
+        "persian_specific_letters": 6,
+        "tokens": 98,
+        "arabic_marker_tokens": 9,
+        "arabic_marker_density": 0.0918
+      }
+    },
+    {
+      "record_id": "T2-11609",
+      "headline": {
+        "letters": 51,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 12,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 496,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 10,
+        "tokens": 121,
+        "arabic_marker_tokens": 1,
+        "arabic_marker_density": 0.0083
+      }
+    },
+    {
+      "record_id": "T2-12252",
+      "headline": {
+        "letters": 96,
+        "arabic_only_letters": 18,
+        "persian_specific_letters": 0,
+        "tokens": 16,
+        "arabic_marker_tokens": 4,
+        "arabic_marker_density": 0.25
+      },
+      "summary": {
+        "letters": 533,
+        "arabic_only_letters": 8,
+        "persian_specific_letters": 13,
+        "tokens": 123,
+        "arabic_marker_tokens": 9,
+        "arabic_marker_density": 0.0732
+      }
+    },
+    {
+      "record_id": "T2-12561",
+      "headline": {
+        "letters": 56,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 15,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 408,
+        "arabic_only_letters": 5,
+        "persian_specific_letters": 3,
+        "tokens": 96,
+        "arabic_marker_tokens": 3,
+        "arabic_marker_density": 0.0312
+      }
+    },
+    {
+      "record_id": "T2-12693",
+      "headline": {
+        "letters": 56,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 1,
+        "tokens": 15,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 311,
+        "arabic_only_letters": 3,
+        "persian_specific_letters": 5,
+        "tokens": 77,
+        "arabic_marker_tokens": 5,
+        "arabic_marker_density": 0.0649
+      }
+    },
+    {
+      "record_id": "T2-12697",
+      "headline": {
+        "letters": 50,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 2,
+        "tokens": 12,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 579,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 14,
+        "tokens": 144,
+        "arabic_marker_tokens": 2,
+        "arabic_marker_density": 0.0139
+      }
+    },
+    {
+      "record_id": "T2-13757",
+      "headline": {
+        "letters": 62,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 0,
+        "tokens": 15,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      },
+      "summary": {
+        "letters": 465,
+        "arabic_only_letters": 0,
+        "persian_specific_letters": 9,
+        "tokens": 116,
+        "arabic_marker_tokens": 0,
+        "arabic_marker_density": 0.0
+      }
+    }
+  ]
+}

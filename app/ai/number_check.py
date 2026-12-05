@@ -94,6 +94,11 @@ _ARABIC_PLURALS: dict[str, float] = {
     "آلاف": 1_000,
     "الاف": 1_000,
     "الآف": 1_000,
+    # Phase 3 / C-5: the tanween accusative after a number («نحو 79 ألفاً») folds to
+    # «الفا» and used to be unreadable, so a correctly scaled figure in Persian
+    # (۷۹ هزار) was reported as a scale_mismatch. Only the form that follows a digit
+    # is listed here; «ألفان/ألفين» stay in _ARABIC_SCALES for spelled-out numbers.
+    "الفا": 1_000,
 }
 
 _TENS = {
@@ -201,6 +206,82 @@ _GLUED_SCALE_RE = re.compile(
 # Words inside one Arabic number are separated by spaces, ZWNJ, tatweel, or a
 # glued conjunction «و» («ثلاثة وعشرون»).
 _ARABIC_JOIN_RE = re.compile(r"[\s\u200c\u0640]*(?:و[\s\u200c\u0640]*)?")
+
+# ── Phase 3 / C-5: magnitude idioms and ratios ────────────────────────────────
+# «ده‌ها هزار» and «عشرات آلاف» both mean "tens of thousands": the stem is the
+# magnitude and a following scale word multiplies it, exactly like a digit. They
+# used to be read as bare words (10 vs 1000), so a correct Persian rendering was
+# reported as not_in_source (articles 11729 and 12386).
+_MAGNITUDE_STEMS: dict[str, float] = {
+    "ده": 10, "صد": 100, "هزار": 1_000, "میلیون": 1_000_000, "میلیارد": 1_000_000_000,
+    "عشرات": 10, "مئات": 100, "آلاف": 1_000, "الاف": 1_000,
+    "ملايين": 1_000_000, "مليارات": 1_000_000_000,
+}
+_MAGNITUDE_TAILS: dict[str, float] = {
+    "هزار": 1_000, "میلیون": 1_000_000, "میلیارد": 1_000_000_000,
+    "آلاف": 1_000, "الاف": 1_000, "ملايين": 1_000_000, "مليارات": 1_000_000_000,
+}
+_PERSIAN_MAGNITUDE_RE = re.compile(
+    r"(?<![\w\u200c])(?P<stem>میلیارد|میلیون|هزار|صد|ده)(?:\u200cها|ها|ان)(?![\w])"
+)
+# Arabic keeps the definite article and glued prepositions on these stems
+# («عشرات الآلاف», «بمئات الآلاف»).
+_ARABIC_MAGNITUDE_RE = re.compile(
+    r"(?<![\w\u200c])(?:[وبل]?ال|ال|[وبل])?(?P<stem>عشرات|مئات|ملايين|مليارات|آلاف|الاف)(?![\w])"
+)
+_MAGNITUDE_TAIL_RE = re.compile(
+    r"[\s\u200c]+(?:[وبل]?ال|ال)?(?P<tail>میلیارد|میلیون|هزار|مليارات|ملايين|آلاف|الاف)(?![\w])"
+)
+# A ratio is not a count: «بیش از دو برابری» / «يتخطى الضعف» (article 13014).  The
+# phrase is consumed without emitting a figure, so it can never look invented.
+_RATIO_IDIOM_RE = re.compile(
+    r"(?<![\w\u200c])(?:\d+|دو|سه|چهار|پنج|شش|هفت|هشت|نه|ده|صد)[\s\u200c]+برابر(?:ی)?(?![\w])"
+    r"|(?<![\w])الضعف(?![\w])"
+)
+# Bilateral / "both sides" phrases: "دو طرف", "هر دو", "دو جانبه" are linguistic
+# constructs, not factual counts, so they are consumed without emitting a number.
+_BILATERAL_IDIOM_RE = re.compile(
+    r"(?<![\w\u200c])دو[\s\u200c]*طرف(?![\w])"
+    r"|(?<![\w\u200c])هر[\s\u200c]*دو(?![\w])"
+    r"|(?<![\w\u200c])دو[\s\u200c]*جانبه(?![\w])"
+)
+
+
+def _magnitude_idioms(
+    prepared: str, *, source_side: bool
+) -> tuple[list[tuple[float, str]], list[tuple[int, int]]]:
+    """Return (magnitude idioms, spans to consume).
+
+    The idiom is read on the source side only, where it is an anchor: «عشرات آلاف»
+    and «عشرات الآلاف» yield 10 * 1000, so a Persian draft that says «ده‌ها هزار» has
+    something to match (articles 11729, 12386, 12181).
+
+    On the output side the phrase is consumed but produces no value: «صدها هزار» is
+    an approximation, not a figure, and requiring a source number for it turned two
+    correct summaries (11892, 12181) into false mismatches when the source used a
+    concrete «300 ألف» instead. Consumption keeps the stem from being read as a bare
+    «صد»/«ده», so the approximation can never look like an invented number either.
+    """
+    items: list[tuple[float, str]] = []
+    spans: list[tuple[int, int]] = []
+    for pattern in (_PERSIAN_MAGNITUDE_RE, _ARABIC_MAGNITUDE_RE):
+        for match in pattern.finditer(prepared):
+            start, end = match.start(), match.end()
+            if any(span_start < end and start < span_end for span_start, span_end in spans):
+                continue
+            value = _MAGNITUDE_STEMS[match.group("stem").casefold()]
+            tail = _MAGNITUDE_TAIL_RE.match(prepared, end)
+            if tail:
+                value *= _MAGNITUDE_TAILS[tail.group("tail").casefold()]
+                end = tail.end()
+            if source_side:
+                items.append((round(value, 6), prepared[start:end]))
+            spans.append((start, end))
+    for match in _RATIO_IDIOM_RE.finditer(prepared):
+        spans.append((match.start(), match.end()))
+    for match in _BILATERAL_IDIOM_RE.finditer(prepared):
+        spans.append((match.start(), match.end()))
+    return items, spans
 
 _JALALI_RANGE = (1300.0, 1499.0)
 # Which scale an unreadable unit might mean. The South-Asian lakh/crore are included
@@ -339,6 +420,13 @@ def _ambiguous_scaled_words(
     return found, spans
 
 
+# Arabic prepositions glued to a spelled-out number («بست طائرات» = «بـ» + «ست»,
+# «لربعين» = «لـ» + «ربعين»). Applied on the source side only: in Persian output a
+# leading «ب/ل» is part of the word itself («بست» is a verb), so stripping it there
+# would invent numbers.
+_ARABIC_CLITIC_PREFIXES: tuple[str, ...] = ("ب", "ل", "ف", "ك")
+
+
 def _arabic_part(token: str, *, source_side: bool) -> tuple[str, float] | None:
     """Lexicon entry for one Arabic number word, or None when it is not one."""
     folded = _fold_arabic(token)
@@ -348,6 +436,12 @@ def _arabic_part(token: str, *, source_side: bool) -> tuple[str, float] | None:
     part = _ARABIC_PARTS.get(folded)
     if part is None and folded.startswith("و"):
         part = _ARABIC_PARTS.get(folded[1:])  # glued conjunction: «وعشرون»
+    if part is None and source_side and len(folded) >= 3:
+        for prefix in _ARABIC_CLITIC_PREFIXES:
+            if folded.startswith(prefix) and len(folded) - 1 >= 2:
+                part = _ARABIC_PARTS.get(folded[1:])
+                if part is not None:
+                    break
     return part or _ARABIC_PARTS.get(_without_article(folded))
 
 
@@ -420,6 +514,32 @@ def _compound_word_numbers(prepared: str) -> tuple[list[tuple[float, str]], list
     return found, spans
 
 
+def _word_scale_idioms(prepared: str) -> tuple[list[tuple[float, str]], list[tuple[int, int]]]:
+    """Combine a Persian/Arabic word number immediately followed by a scale word
+    (e.g. «صد هزار» -> 100000) so it can match a digit+scale source figure."""
+    items: list[tuple[float, str]] = []
+    spans: list[tuple[int, int]] = []
+    word_alt = "|".join(re.escape(w) for w in sorted(_WORD_NUMBERS, key=len, reverse=True))
+    scale_alt = "|".join(re.escape(w) for w in sorted(_SCALE_WORDS, key=len, reverse=True))
+    pattern = re.compile(
+        rf"(?<![\w\u200c])(?P<num>{word_alt})(?:[\s\u200c]+)(?P<scale>{scale_alt})(?![\w])"
+    )
+    for match in pattern.finditer(prepared):
+        num_word = match.group("num")
+        scale_word = match.group("scale")
+        if num_word not in _WORD_NUMBERS:
+            continue
+        if scale_word not in _SCALE_WORDS:
+            continue
+        # Skip ambiguous-alone words: handled by _ambiguous_scaled_words already.
+        if num_word in _AMBIGUOUS_ALONE:
+            continue
+        value = float(_WORD_NUMBERS[num_word]) * float(_SCALE_WORDS[scale_word])
+        items.append((round(value, 6), match.group(0)))
+        spans.append((match.start(), match.end()))
+    return items, spans
+
+
 def _extract(
     text: str, *, source_side: bool = False
 ) -> tuple[
@@ -436,10 +556,22 @@ def _extract(
     unparsed_units: list[tuple[float, str]] = []
     consumed: list[tuple[int, int]] = []
 
+    # Magnitude idioms and ratio phrases first: their spans must be consumed before
+    # the generic word scan so «ده‌ها هزار» is not counted as a bare «ده».
+    magnitudes, magnitude_spans = _magnitude_idioms(prepared, source_side=source_side)
+    for value, token in magnitudes:
+        occurrences.append(([value], token, {"word"}))
+    consumed.extend(magnitude_spans)
+
     compounds, compound_spans = _compound_word_numbers(prepared)
     for value, token in compounds:
         occurrences.append(([value], token, {"word"}))
     consumed.extend(compound_spans)
+
+    word_scales, word_scale_spans = _word_scale_idioms(prepared)
+    for value, token in word_scales:
+        occurrences.append(([value], token, {"word", "scaled"}))
+    consumed.extend(word_scale_spans)
 
     scaled_words, scaled_spans = _ambiguous_scaled_words(prepared)
     occurrences.extend(scaled_words)
@@ -531,6 +663,13 @@ _ARABIC_DUAL_NOUNS_RAW: tuple[str, ...] = (
     "امرأتان", "امراتان", "جنديان", "صاروخان", "طائرتان", "طايرتان",
     "غارتان", "قذيفتان", "فلسطينيان", "إسرائيليان",
     "البلدين", "الجانبين", "الطرفين", "الدولتين", "الحزبين",
+    # Phase 3 / C-5: dual quantities. A source that says «لربعين متتاليين» (two
+    # consecutive quarters) or «مرتين» states 2 without a digit, so a Persian draft
+    # that writes «دو» must not be called invented (article 11828). These are
+    # evidence for arabic_dual_possible, never a general licence for any "2".
+    "ربعين", "طريقتين", "عامين", "سنتين", "شهرين", "يومين", "اسبوعين",     "مرتين",
+    # Buildings (dual): "بنايتين" = two buildings (accusative/genitive).
+    "بنايتين", "بنايتان", "بنايتين",
 )
 _ARABIC_DUAL_NOUNS: frozenset[str] = frozenset(
     _without_article(_fold_arabic(word)) for word in _ARABIC_DUAL_NOUNS_RAW
@@ -546,15 +685,28 @@ def _arabic_letter_ratio(text: str) -> float:
     return arabic / len(letters)
 
 
+def _strip_arabic_clitics(folded: str) -> str:
+    """Drop one glued preposition («لربعين» -> «ربعين», «بست» -> «ست»)."""
+    if len(folded) >= 3:
+        for prefix in _ARABIC_CLITIC_PREFIXES:
+            if folded.startswith(prefix):
+                return folded[1:]
+    return folded
+
+
 def _find_arabic_dual_token(text: str) -> str | None:
     """Return the first restricted Arabic dual noun found in ``text``, or None.
 
     Normalisation mirrors :func:`_fold_arabic` plus removal of the definite
-    article, so «البلدين» matches the entry «بلدين» (Y-6b).
+    article and one glued preposition, so «البلدين» matches «بلدين» and «لربعين»
+    matches «ربعين» (Y-6b, Phase 3 / C-5).
     """
     for match in _WORD_TOKEN_RE.finditer(text or ""):
         word = match.group(0)
-        if _without_article(_fold_arabic(word)) in _ARABIC_DUAL_NOUNS:
+        folded = _fold_arabic(word)
+        if _without_article(folded) in _ARABIC_DUAL_NOUNS:
+            return word
+        if _without_article(_strip_arabic_clitics(folded)) in _ARABIC_DUAL_NOUNS:
             return word
     return None
 

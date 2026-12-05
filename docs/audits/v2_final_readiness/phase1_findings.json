@@ -1,0 +1,89 @@
+[
+  {
+    "level": "INFO",
+    "msg": "JSON parse: all lines parsed OK",
+    "evidence": "T1=54 T2=24"
+  },
+  {
+    "level": "INFO",
+    "msg": "Counts",
+    "evidence": {
+      "track1_clean": 23,
+      "track1_perturbed": 31,
+      "track2": 24,
+      "total": 78
+    }
+  },
+  {
+    "level": "PASS",
+    "msg": "All record_ids unique",
+    "evidence": 78
+  },
+  {
+    "level": "INFO",
+    "msg": "ZWNJ (U+200C) occurrences",
+    "evidence": 611
+  },
+  {
+    "level": "INFO",
+    "msg": "Arabic yeh (U+064A) occurrences (injected residue)",
+    "evidence": 99
+  },
+  {
+    "level": "PASS",
+    "msg": "No exact duplicate summaries",
+    "evidence": null
+  },
+  {
+    "level": "INFO",
+    "msg": "Duplicate source (title+body) occurrences",
+    "evidence": 23
+  },
+  {
+    "level": "INFO",
+    "msg": "Near-duplicate source titles (>0.85 jaccard)",
+    "evidence": 39
+  },
+  {
+    "level": "PASS",
+    "msg": "All perturbed have clean counterpart",
+    "evidence": null
+  },
+  {
+    "level": "PASS",
+    "msg": "Blind IDs unique",
+    "evidence": 78
+  },
+  {
+    "level": "PASS",
+    "msg": "Blind package count matches records",
+    "evidence": 78
+  },
+  {
+    "level": "PASS",
+    "msg": "No forbidden keys in blind package",
+    "evidence": null
+  },
+  {
+    "level": "INFO",
+    "msg": "Error type distribution (perturbed)",
+    "evidence": {
+      "fabricated_claim": 8,
+      "missing_info": 8,
+      "arabic_residue": 7,
+      "number_mismatch": 3,
+      "attribution": 5
+    }
+  },
+  {
+    "level": "INFO",
+    "msg": "Validation summary from BUILD_REPORT",
+    "evidence": {
+      "VALID": 31,
+      "WEAK": 0,
+      "AMBIGUOUS": 0,
+      "INVALID": 0,
+      "SKIPPED": 17
+    }
+  }
+]

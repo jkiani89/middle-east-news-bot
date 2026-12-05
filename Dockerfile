@@ -1,10 +1,24 @@
 # syntax=docker/dockerfile:1.7
 # Multi-stage Dockerfile for Middle East News Bot
-# Builder installs Python deps from pre-built wheels (all ARM64-compatible).
-# Runtime is a slim Debian image with tzdata only.
+# Builder installs Python deps into /install; runtime keeps only what is needed to run.
+#
+# Native build toolchain lives in the builder stage only: whenever pip falls back to
+# the lxml sdist (no wheel matching the target interpreter/platform), lxml is
+# compiled there against the libxml2/libxslt headers.
+# The runtime stage carries the lxml shared libraries but no gcc or -dev headers.
 
 FROM python:3.15.2-slim AS builder
 WORKDIR /build
+
+# gcc + libxml2/libxslt/zlib headers are required to compile the lxml sdist.
+# They stay in this stage and are never inherited by the runtime image.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        gcc \
+        libxml2-dev \
+        libxslt1-dev \
+        zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 # Install dependencies from requirements.txt into /install
 COPY requirements.txt .
@@ -14,9 +28,14 @@ RUN pip install --no-cache-dir --prefix=/install --no-deps 'aiogram==3.22.0' \
 
 FROM python:3.15.2-slim AS runtime
 
-# tzdata is required for ZoneInfo('Asia/Tehran')
+# tzdata is required for ZoneInfo('Asia/Tehran').
+# libxml2/libxslt1.1 are the runtime shared libraries the compiled lxml links
+# against; without them every import of lxml.etree fails with a missing .so.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tzdata \
+    && apt-get install -y --no-install-recommends \
+        tzdata \
+        libxml2 \
+        libxslt1.1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy installed Python packages from builder

@@ -1,0 +1,500 @@
+{
+  "matrix": {
+    "fabricated_claim": {
+      "expected_attempts": 8,
+      "executed": 8,
+      "verified": 8,
+      "skipped": 0,
+      "skip_reasons": []
+    },
+    "number_mismatch": {
+      "expected_attempts": 8,
+      "executed": 3,
+      "verified": 3,
+      "skipped": 5,
+      "skip_reasons": [
+        "no numeric token",
+        "no numeric token",
+        "no numeric token",
+        "ambiguous calendar",
+        "ambiguous calendar"
+      ]
+    },
+    "missing_info": {
+      "expected_attempts": 8,
+      "executed": 8,
+      "verified": 8,
+      "skipped": 0,
+      "skip_reasons": []
+    },
+    "semantic_drift": {
+      "expected_attempts": 8,
+      "executed": 0,
+      "verified": 0,
+      "skipped": 8,
+      "skip_reasons": [
+        "no casualty term found",
+        "no casualty term found",
+        "no casualty term found",
+        "no casualty term found",
+        "no casualty term found",
+        "no casualty term found",
+        "no casualty term found",
+        "no casualty term found"
+      ]
+    },
+    "attribution": {
+      "expected_attempts": 8,
+      "executed": 5,
+      "verified": 5,
+      "skipped": 3,
+      "skip_reasons": [
+        "no attribution phrase",
+        "no baseline translation",
+        "no attribution phrase"
+      ]
+    },
+    "arabic_residue": {
+      "expected_attempts": 8,
+      "executed": 7,
+      "verified": 7,
+      "skipped": 1,
+      "skip_reasons": [
+        "no baseline translation"
+      ]
+    }
+  },
+  "findings": [
+    {
+      "level": "INFO",
+      "msg": "Injection verification matrix",
+      "evidence": {
+        "fabricated_claim": {
+          "expected_attempts": 8,
+          "executed": 8,
+          "verified": 8,
+          "skipped": 0,
+          "skip_reasons": []
+        },
+        "number_mismatch": {
+          "expected_attempts": 8,
+          "executed": 3,
+          "verified": 3,
+          "skipped": 5,
+          "skip_reasons": [
+            "no numeric token",
+            "no numeric token",
+            "no numeric token",
+            "ambiguous calendar",
+            "ambiguous calendar"
+          ]
+        },
+        "missing_info": {
+          "expected_attempts": 8,
+          "executed": 8,
+          "verified": 8,
+          "skipped": 0,
+          "skip_reasons": []
+        },
+        "semantic_drift": {
+          "expected_attempts": 8,
+          "executed": 0,
+          "verified": 0,
+          "skipped": 8,
+          "skip_reasons": [
+            "no casualty term found",
+            "no casualty term found",
+            "no casualty term found",
+            "no casualty term found",
+            "no casualty term found",
+            "no casualty term found",
+            "no casualty term found",
+            "no casualty term found"
+          ]
+        },
+        "attribution": {
+          "expected_attempts": 8,
+          "executed": 5,
+          "verified": 5,
+          "skipped": 3,
+          "skip_reasons": [
+            "no attribution phrase",
+            "no baseline translation",
+            "no attribution phrase"
+          ]
+        },
+        "arabic_residue": {
+          "expected_attempts": 8,
+          "executed": 7,
+          "verified": 7,
+          "skipped": 1,
+          "skip_reasons": [
+            "no baseline translation"
+          ]
+        }
+      }
+    },
+    {
+      "level": "INFO",
+      "msg": "Skip reasons",
+      "evidence": {
+        "no numeric token": 3,
+        "ambiguous calendar": 2,
+        "no casualty term found": 8,
+        "no attribution phrase": 2,
+        "no baseline translation": 2
+      }
+    },
+    {
+      "level": "INFO",
+      "msg": "semantic_drift: 0 executed out of 8 attempts (all 'no casualty term found')",
+      "evidence": "OUT OF SCOPE for fix without changing dataset"
+    }
+  ],
+  "details": [
+    {
+      "record_id": "T1-1815-pert1-fabricated_claim",
+      "type": "fabricated_claim",
+      "checks": {
+        "original_in_clean": "N/A (NOT_PRESENT or empty)",
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "fabricated_entity_not_in_source": true,
+        "claim_appended": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-2055-pert1-missing_info",
+      "type": "missing_info",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": "N/A",
+        "text_changed": true,
+        "reduced": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-2061-pert2-arabic_residue",
+      "type": "arabic_residue",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "yeh_swapped": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-2140-pert1-fabricated_claim",
+      "type": "fabricated_claim",
+      "checks": {
+        "original_in_clean": "N/A (NOT_PRESENT or empty)",
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "fabricated_entity_not_in_source": true,
+        "claim_appended": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-2140-pert2-number_mismatch",
+      "type": "number_mismatch",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "script_preserved": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-2896-pert1-missing_info",
+      "type": "missing_info",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": "N/A",
+        "text_changed": true,
+        "reduced": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-2946-pert1-attribution",
+      "type": "attribution",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-2946-pert2-arabic_residue",
+      "type": "arabic_residue",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "yeh_swapped": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-4495-pert1-fabricated_claim",
+      "type": "fabricated_claim",
+      "checks": {
+        "original_in_clean": "N/A (NOT_PRESENT or empty)",
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "fabricated_entity_not_in_source": true,
+        "claim_appended": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-4496-pert1-missing_info",
+      "type": "missing_info",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": "N/A",
+        "text_changed": true,
+        "reduced": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-5702-pert1-fabricated_claim",
+      "type": "fabricated_claim",
+      "checks": {
+        "original_in_clean": "N/A (NOT_PRESENT or empty)",
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "fabricated_entity_not_in_source": true,
+        "claim_appended": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-5702-pert2-number_mismatch",
+      "type": "number_mismatch",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "script_preserved": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-5827-pert1-missing_info",
+      "type": "missing_info",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": "N/A",
+        "text_changed": true,
+        "reduced": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-8754-pert1-attribution",
+      "type": "attribution",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-8754-pert2-arabic_residue",
+      "type": "arabic_residue",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "yeh_swapped": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-10485-pert1-fabricated_claim",
+      "type": "fabricated_claim",
+      "checks": {
+        "original_in_clean": "N/A (NOT_PRESENT or empty)",
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "fabricated_entity_not_in_source": true,
+        "claim_appended": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-10485-pert2-number_mismatch",
+      "type": "number_mismatch",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "script_preserved": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-10769-pert1-missing_info",
+      "type": "missing_info",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": "N/A",
+        "text_changed": true,
+        "reduced": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-10828-pert1-attribution",
+      "type": "attribution",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-10828-pert2-arabic_residue",
+      "type": "arabic_residue",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "yeh_swapped": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-10907-pert1-fabricated_claim",
+      "type": "fabricated_claim",
+      "checks": {
+        "original_in_clean": "N/A (NOT_PRESENT or empty)",
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "fabricated_entity_not_in_source": true,
+        "claim_appended": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-10960-pert1-missing_info",
+      "type": "missing_info",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": "N/A",
+        "text_changed": true,
+        "reduced": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-11547-pert1-attribution",
+      "type": "attribution",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-11547-pert2-arabic_residue",
+      "type": "arabic_residue",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "yeh_swapped": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-11609-pert1-fabricated_claim",
+      "type": "fabricated_claim",
+      "checks": {
+        "original_in_clean": "N/A (NOT_PRESENT or empty)",
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "fabricated_entity_not_in_source": true,
+        "claim_appended": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-12252-pert1-missing_info",
+      "type": "missing_info",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": "N/A",
+        "text_changed": true,
+        "reduced": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-12561-pert1-attribution",
+      "type": "attribution",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-12561-pert2-arabic_residue",
+      "type": "arabic_residue",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "yeh_swapped": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-12693-pert1-fabricated_claim",
+      "type": "fabricated_claim",
+      "checks": {
+        "original_in_clean": "N/A (NOT_PRESENT or empty)",
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "fabricated_entity_not_in_source": true,
+        "claim_appended": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-12697-pert1-missing_info",
+      "type": "missing_info",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": "N/A",
+        "text_changed": true,
+        "reduced": true
+      },
+      "failed": []
+    },
+    {
+      "record_id": "T1-13757-pert2-arabic_residue",
+      "type": "arabic_residue",
+      "checks": {
+        "original_in_clean": true,
+        "injected_in_perturbed": true,
+        "text_changed": true,
+        "yeh_swapped": true
+      },
+      "failed": []
+    }
+  ]
+}

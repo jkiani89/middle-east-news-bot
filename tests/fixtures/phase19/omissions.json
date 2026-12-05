@@ -1,0 +1,194 @@
+[
+  {
+    "case_id": "B-001",
+    "group": "B_omission",
+    "description": "Omission of agent: source names org-x, Persian drops it (injected).",
+    "source_ar": {
+      "title": "منظمة X دخلت السجن",
+      "body": "أفادت مصادر أن منظمة X دخلت بند السجن."
+    },
+    "persian": {
+      "headline_fa": "ورود به بند زندان",
+      "summary_fa": "به گفته منابع، ورود به بند زندان رخ داد."
+    },
+    "facts": [
+      {
+        "fact_id": "B-001-F1",
+        "record_id": "B-001",
+        "sentence_id": 1,
+        "anchors": {"entities": [{"glossary_id": "org-x", "kind": "organization"}], "figures": [], "dates": []},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": "org-x", "patient": null, "destination": "prison", "source": null, "cause": null},
+        "importance": {"level": "high", "assigned_by": "proposed", "reason": "agent omission"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 1, "start": 0, "end": 40, "text_excerpt": "منظمة X دخلت بند السجن"},
+        "status": "omitted",
+        "evidence": {
+          "source_evidence": {"sentence_id": 1, "start": 0, "end": 40, "text_excerpt": "منظمة X دخلت بند السجن"},
+          "persian_evidence": null,
+          "persian_text_scope": "summary",
+          "evidence_status": "absence_verified",
+          "search_coverage": {
+            "anchors_searched": ["org-x"],
+            "expected_anchors": ["org-x"],
+            "searched_anchors": ["org-x"],
+            "persian_fields_searched": ["headline_fa", "summary_fa"],
+            "persian_sentence_ids_searched": [1, 2],
+            "persian_sentences_searched": 2,
+            "complete_for_this_fact": true,
+            "reason": "org-x absent from both Persian fields"
+          },
+          "matched_dimensions": [],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "absence_verified"
+        },
+        "notes": ["injected omission of agent; scope=summary, fact is title-level"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 1, "contradicted": 0, "unsupported_addition": 0, "unknown": 0}
+  },
+  {
+    "case_id": "B-002",
+    "group": "B_omission",
+    "description": "Omission of numeric detail: figure present in source, absent in Persian (injected).",
+    "contract_status": "incomplete_example",
+    "audit_note": "No search_coverage: the 'figure absent' claim is not auditable; status kept only to illustrate current contract behavior, not a verified partially_preserved result.",
+    "source_ar": {
+      "title": "اعتقال 5 أشخاص",
+      "body": "أفادت مصادر أن 5 أشخاص اعتقلوا في الهجوم."
+    },
+    "persian": {
+      "headline_fa": "بازداشت افراد در حمله",
+      "summary_fa": "به گفته منابع، چند نفر در حمله بازداشت شدند."
+    },
+    "facts": [
+      {
+        "fact_id": "B-002-F1",
+        "record_id": "B-002",
+        "sentence_id": 1,
+        "anchors": {"entities": [], "figures": [{"value": 5.0, "unit": null, "raw": "5"}], "dates": []},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": null, "patient": null, "destination": null, "source": null, "cause": null},
+        "importance": {"level": "medium", "assigned_by": "proposed", "reason": "figure omission"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 1, "start": 0, "end": 20, "text_excerpt": "اعتقال 5 أشخاص"},
+        "status": "partially_preserved",
+        "evidence": {
+          "source_evidence": {"sentence_id": 1, "start": 0, "end": 20, "text_excerpt": "اعتقال 5 أشخاص"},
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 25, "text_excerpt": "بازداشت افراد در حمله"},
+          "persian_text_scope": "full_text",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["entity", "polarity", "modality"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "partial_figure_absent"
+        },
+        "notes": ["injected figure omission; partially_preserved requires full_text scope", "INCOMPLETE CONTRACT EXAMPLE: missing search_coverage means the figure-absence claim cannot be audited; status kept only to show current contract behavior"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 1, "omitted": 0, "contradicted": 0, "unsupported_addition": 0, "unknown": 0}
+  },
+  {
+    "case_id": "B-003",
+    "group": "B_omission",
+    "description": "Body fact tested against summary: absence cannot be claimed -> unknown (injected).",
+    "source_ar": {
+      "title": "وقوع الهجوم",
+      "body": "وقوع الهجوم في 2021 في موقع L."
+    },
+    "persian": {
+      "headline_fa": "وقوع حمله",
+      "summary_fa": "حمله رخ داد."
+    },
+    "facts": [
+      {
+        "fact_id": "B-003-F1",
+        "record_id": "B-003",
+        "sentence_id": 2,
+        "anchors": {"entities": [], "figures": [], "dates": ["2021"]},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": null, "patient": null, "destination": null, "source": null, "cause": null},
+        "importance": {"level": "low", "assigned_by": "proposed", "reason": "date omission from body fact"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 2, "start": 0, "end": 25, "text_excerpt": "وقوع الهجوم في 2021"},
+        "status": "unknown",
+        "evidence": {
+          "source_evidence": {"sentence_id": 2, "start": 0, "end": 25, "text_excerpt": "وقوع الهجوم في 2021"},
+          "persian_evidence": null,
+          "persian_text_scope": "summary",
+          "evidence_status": "not_located",
+          "search_coverage": {
+            "anchors_searched": ["2021"],
+            "expected_anchors": ["2021"],
+            "searched_anchors": ["2021"],
+            "persian_fields_searched": ["headline_fa", "summary_fa"],
+            "persian_sentence_ids_searched": [1],
+            "persian_sentences_searched": 1,
+            "complete_for_this_fact": false,
+            "reason": "body fact tested against summary; scope insufficient to claim absence"
+          },
+          "matched_dimensions": [],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "persian_text_scope_insufficient"
+        },
+        "notes": ["injected: body fact vs summary -> must stay unknown, not omitted"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 0, "unsupported_addition": 0, "unknown": 1}
+  },
+  {
+    "case_id": "B-004",
+    "group": "B_omission",
+    "description": "Omission of cause: cause is unverifiable in v1 -> unknown (injected).",
+    "source_ar": {
+      "title": "الهجوم بسبب X",
+      "body": "وقوع الهجوم بسبب خلافات سياسية."
+    },
+    "persian": {
+      "headline_fa": "وقوع حمله",
+      "summary_fa": "حمله رخ داد."
+    },
+    "facts": [
+      {
+        "fact_id": "B-004-F1",
+        "record_id": "B-004",
+        "sentence_id": 1,
+        "anchors": {"entities": [], "figures": [], "dates": []},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": null, "patient": null, "destination": null, "source": null, "cause": "political dispute"},
+        "importance": {"level": "medium", "assigned_by": "proposed", "reason": "cause omission (unverifiable in v1)"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 1, "start": 0, "end": 30, "text_excerpt": "الهجوم بسبب X"},
+        "status": "unknown",
+        "evidence": {
+          "source_evidence": {"sentence_id": 1, "start": 0, "end": 30, "text_excerpt": "الهجوم بسبب X"},
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 10, "text_excerpt": "حمله رخ داد"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["entity", "polarity", "modality"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": ""
+        },
+        "notes": ["injected cause omission; cause is unverifiable in v1 -> unknown, not omitted"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 0, "unsupported_addition": 0, "unknown": 1}
+  }
+]

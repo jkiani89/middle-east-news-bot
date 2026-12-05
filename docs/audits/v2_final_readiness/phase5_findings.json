@@ -1,0 +1,79 @@
+[
+  {
+    "level": "PASS",
+    "msg": "Blind ID format (V2-xxxxxxxx)",
+    "evidence": 78
+  },
+  {
+    "level": "PASS",
+    "msg": "No confidential filename in BUILD_REPORT.json",
+    "evidence": null
+  },
+  {
+    "level": "PASS",
+    "msg": "No confidential filename in TRACK1_DATASET.jsonl",
+    "evidence": null
+  },
+  {
+    "level": "PASS",
+    "msg": "No confidential filename in TRACK2_DATASET.jsonl",
+    "evidence": null
+  },
+  {
+    "level": "PASS",
+    "msg": "No confidential filename in BLIND_REVIEW_PACKAGE_v2.json",
+    "evidence": null
+  },
+  {
+    "level": "PASS",
+    "msg": "Blind package leaked keys",
+    "evidence": null
+  },
+  {
+    "level": "PASS",
+    "msg": "No seed/mapping keywords in BUILD_REPORT.json",
+    "evidence": null
+  },
+  {
+    "level": "PASS",
+    "msg": "No seed/mapping keywords in TRACK1_DATASET.jsonl",
+    "evidence": null
+  },
+  {
+    "level": "PASS",
+    "msg": "No seed/mapping keywords in TRACK2_DATASET.jsonl",
+    "evidence": null
+  },
+  {
+    "level": "INFO",
+    "msg": "BUILD_REPORT top-level keys",
+    "evidence": [
+      "algorithm_version",
+      "build_id",
+      "build_timestamp",
+      "builder_script",
+      "builder_sha256",
+      "counts",
+      "experiment_id",
+      "input_hashes",
+      "per_type",
+      "python_version",
+      "validation_summary"
+    ]
+  },
+  {
+    "level": "PASS",
+    "msg": "BUILD_REPORT has no confidential sections",
+    "evidence": null
+  },
+  {
+    "level": "INFO",
+    "msg": "experiment_id in blind",
+    "evidence": "NIM-AR-REVIEW-2026-01-V2"
+  },
+  {
+    "level": "INFO",
+    "msg": "experiment_id in report",
+    "evidence": "NIM-AR-REVIEW-2026-01-V2"
+  }
+]

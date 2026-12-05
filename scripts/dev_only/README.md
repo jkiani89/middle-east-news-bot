@@ -12,6 +12,7 @@
 | test_live_daily_report.py | آزمون زنده تولید گزارش روزانه |
 | test_live_event_clustering.py | آزمون زنده خوشه‌بندی رویدادها |
 | test_phase3_dedup_live.py | آزمون زنده تکرارزدایی |
+| test_p0a_marker.py | آزمون محلی P0-A: حفظ Markerها در Telegraph (بدون API خارجی) |
 | test_phase4_end_to_end.py | آزمون سرتاسری فاز 4 |
 | test_prompt_injection.py | آزمون OWASP prompt injection روی Gemini زنده |
 | test_false_positive_benchmark.py | بنچمارک false-positive |

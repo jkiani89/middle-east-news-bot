@@ -476,7 +476,7 @@ EDITORIAL_SYSTEM_PROMPT = """
 
 ۱۲.۲ ترجمه و واژگان:
    - هر اصطلاح عربی را به معادل فارسی معیار برگردان؛ توکن‌های عربی («ال...») را در متن فارسی باقی نگذار، مگر داخل نقل‌قول برای نام خاص.
-   - واژه‌ها و عبارت‌های عمومی عربی که در فارسی معادل دارند را هرگز به همان شکل عربی باقی نگذار؛ معادل فارسی معیار بنویس (برای نمونه: «فواتیر»←«قبوض»، «موقف»←«موضع»، «ممر ملاحی»←«مسیر کشتیرانی»، «شؤون»←«امور»، «محصنه»←«مستحکم»، «إيواء»←«پناهگاه»، «مصدر مطلع»←«منبع آگاه»، «مهرجان الدوحة السينمائي»←«جشنواره فیلم دوحه»). اگر معادل یک‌کلمه‌ای ندارد، معنی را به فارسی روان توضیح بده، نه صرفاً آوانویسی.
+   - واژه‌ها و عبارت‌های عمومی عربی که در فارسی معادل دارند را هرگز به همان شکل عربی باقی نگذار؛ معادل فارسی معیار بنویس (برای نمونه: «فواتیر»←«قبوض»، «موقف»←«موضع»، «ممر ملاحی»←«مسیر کشتیرانی»، «شؤون»←«امور»، «محصنه»←«مستحکم»، «إيواء»←«پناهگاه»، «مصدر مطلع»←«منبع آگاه»، «مصادر الهجمات»←«منابع حملات» (در زمینه حملات/منابع حملات، نه «مباحث حملات»)، «مهرجان الدوحة السينمائي»←«جشنواره فیلم دوحه»). اگر معادل یک‌کلمه‌ای ندارد، معنی را به فارسی روان توضیح بده، نه صرفاً آوانویسی.
    - نام‌های خاص (اشخاص، سازمان‌ها، رسانه‌ها، مکان‌ها، عنوان‌های رسمی) را با شکل استاندارد فارسی حفظ کن؛ وجود واژه مشترک عربی و فارسی به‌تنهایی دلیل خطا نیست.
    - از تلفظ‌های نادرست پرهیز کن: «اسپیس‌ایکس» (نه «سپس‌ایکس»)، «واشنگتن» (نه «واشنتن»)، «تنگه هرمز» (نه «مضیق»)، «کماندو» (نه «کوماندو»).
    - اطلاعات مرتبط هر شخص را بدون ادغام یا جابه‌جایی حفظ کن.
@@ -590,6 +590,8 @@ def _flagged_arabic_tokens(residue: dict[str, Any]) -> set[str]:
         *(signals.get("al_tokens") or []),
         *(signals.get("markers") or []),
         *(signals.get("parenthetical_gloss") or []),
+        *(signals.get("source_overlap_tokens") or []),
+        *(signals.get("source_overlap_phrases") or []),
     ]
     return {normalize_letters(str(token)).casefold() for token in raw if str(token).strip()}
 
@@ -801,19 +803,26 @@ async def analyze_article(
     residue = detect_arabic_residue(
         analysis.headline_fa, analysis.summary_fa, source_text=_source_text
     )
+    _overlap_tokens_before = (residue.get("signals") or {}).get("source_overlap_tokens") or []
+    _overlap_phrases_before = (residue.get("signals") or {}).get("source_overlap_phrases") or []
+    _source_overlap_before = bool(_overlap_tokens_before or _overlap_phrases_before)
     language_meta: dict[str, Any] = {
         "applied": False,
         "blocking_before": residue["blocking"],
-        "source_overlap_before": bool(
-            (residue.get("signals") or {}).get("source_overlap_tokens")
-            or (residue.get("signals") or {}).get("source_overlap_phrases")
+        "source_overlap_before": _source_overlap_before,
+        "source_overlap_tokens_before": list(_overlap_tokens_before),
+        "source_overlap_phrases_before": list(_overlap_phrases_before),
+        "repair_triggered_by": (
+            "blocking"
+            if residue["blocking"]
+            else ("source_overlap" if _source_overlap_before else "none")
         ),
         "signals": residue["signals"],
     }
-    # Repair triggers on blocking residue only (as before). Source-overlap hits are
-    # tracked as WARN by RC-A and do not spend a repair call; the prompt edit above
-    # is the primary fix, and expanding the repair trigger would change WARN semantics.
-    if residue["blocking"] and MAX_LANGUAGE_REPAIR_ATTEMPTS:
+    # Phase 6: reliable source-overlap evidence may trigger a bounded repair call,
+    # in addition to the existing blocking condition. Source-overlap alone never
+    # authorizes acceptance: _repair_field_decision gates still decide per field.
+    if (residue["blocking"] or _source_overlap_before) and MAX_LANGUAGE_REPAIR_ATTEMPTS:
         logger.warning(
             "Untranslated Arabic survived analysis (score %d, signals %s); spending one "
             "language-repair call.",
@@ -876,12 +885,17 @@ async def analyze_article(
             }
             merged = analysis.model_copy(update=changed) if changed else analysis
             after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=_source_text)
+            _overlap_tokens_after = (after.get("signals") or {}).get("source_overlap_tokens") or []
+            _overlap_phrases_after = (after.get("signals") or {}).get("source_overlap_phrases") or []
             language_meta.update(
                 {
                     "attempted": True,
                     "applied": bool(changed),
                     "blocking_after": after["blocking"],
                     "signals_after": after["signals"],
+                    "source_overlap_after": bool(_overlap_tokens_after or _overlap_phrases_after),
+                    "source_overlap_tokens_after": list(_overlap_tokens_after),
+                    "source_overlap_phrases_after": list(_overlap_phrases_after),
                     "fields": decisions,
                     "normalization": repair_normalization_meta,
                 }

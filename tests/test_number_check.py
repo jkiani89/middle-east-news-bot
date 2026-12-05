@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from app.ai.number_check import MODEL_BODY_CHAR_LIMIT, check_numbers, extract_numbers
+from app.ai.number_check import MODEL_BODY_CHAR_LIMIT, _extract, check_numbers, extract_numbers
 
 
 def _check(headline: str, summary: str, source: str, *, title: str = "", mode: str = "log"):
@@ -382,6 +382,33 @@ def test_jalali_only_article_is_unverifiable_not_mismatch() -> None:
     assert report["blocking"] is False
 
 
+def test_phase10_dual_building_is_unverifiable_not_blocking() -> None:
+    """Phase 10: «دو ساختمان» grounded via Arabic dual «بنايتين» is non-blocking."""
+    report = _check(
+        "",
+        "پروژه شامل دو ساختمان مسکونی است.",
+        "الجيش الإسرائيلي يبلغ ملاك بنايتين غربي الخليل بقرار هدمهما",
+    )
+    assert report["status"] in ("clean", "unverifiable"), report["unmatched"]
+    assert report["blocking"] is False
+
+
+def test_phase10_bilateral_phrase_is_consumed() -> None:
+    """Phase 10: «دو طرف» is a linguistic construct, not a factual count."""
+    items, _ = _extract("مقام‌های دو طرف به تبادل نظر پرداختند.", source_side=False)
+    assert 2.0 not in [v for vals, _, _ in items for v in vals]
+
+
+def test_phase10_word_scale_combination_matches() -> None:
+    """Phase 10: «صد هزار» (word+scale) matches «100 ألف» (digit+scale)."""
+    report = _check(
+        "",
+        "نزدیک به صد هزار نفر آواره شده‌اند.",
+        "نزح 100 ألف شخص حتى الآن",
+    )
+    assert report["status"] == "clean", report["unmatched"]
+
+
 def test_number_check_stays_local_and_needs_no_model_call(monkeypatch: pytest.MonkeyPatch) -> None:
     import socket
 
@@ -648,3 +675,168 @@ def test_zwnj_nouns_are_still_not_numbers() -> None:
         assert 3.0 not in values
         assert 2.0 not in values
 
+
+# ── Phase 3 / C-5: the eight Phase-1 numeric mismatches, one test each ────────
+# Every case below is a real row from the frozen Phase 1 evaluation (articles
+# results.jsonl). Seven were measurement artefacts of this checker and one is a
+# genuine unsupported figure that also exists in the pre-Phase-1 output; the tests
+# pin both kinds so a later change cannot silently re-label them.
+# Source sentences are trimmed to the decisive clause.
+
+
+def test_scale_after_reads_tanween_alef_after_a_digit() -> None:
+    """12980: source «نحو 79 ألفاً» is 79,000, not 79."""
+    assert (79_000.0, "79", {"scaled"}) in extract_numbers("نحو 79 ألفاً")
+    report = _check(
+        "۷۹ هزار نفر از آن‌ها به استان عدن پناه برده‌اند",
+        "حدود ۳۷۵ هزار نفر آواره شده‌اند.",
+        "نزح نحو 375 ألف شخص، استقبلت محافظة عدن منهم نحو 79 ألفاً.",
+    )
+    assert report["status"] == "clean", report["unmatched"]
+
+
+def test_scale_after_still_flags_a_wrong_magnitude() -> None:
+    """The new «ألفاً» reading must not swallow a real scale error."""
+    report = _check(
+        "۷۹۰ هزار نفر آواره شدند",
+        "گزارش شد.",
+        "استقبلت محافظة عدن منهم نحو 79 ألفاً.",
+    )
+    assert report["status"] == "mismatch"
+    assert report["unmatched"][0]["reason_code"] == "scale_mismatch"
+
+
+def test_clitic_prefixed_arabic_unit_matches_persian_word_number() -> None:
+    """12434: «بست طائرات» is «بـ» + «ست» (six), so «شش فروند» is grounded."""
+    source_items, _ = _extract("هجوما بست طائرات مسيرة", source_side=True)
+    assert ([6.0], "بست", {"word"}) in source_items
+    # The same reading must not leak into the Persian output side, where «بست» is a verb.
+    assert 6.0 not in [value for value, _, _ in extract_numbers("بست طائرات مسيرة")]
+    report = _check(
+        "",
+        "ارتش آمریکا حمله شش فروند پهپاد را دفع کرد.",
+        "صدّ الجيش الأمريكي هجوما بست طائرات مسيرة استهدفت قواته في قاعدة جوية بريطانية.",
+    )
+    assert report["status"] == "clean", report["unmatched"]
+
+
+def test_clitic_reading_does_not_excuse_a_different_number() -> None:
+    """«بست» means six; a draft that says seven is still wrong."""
+    report = _check("", "حمله هفت پهپاد دفع شد.", "هجوما بست طائرات مسيرة")
+    assert report["status"] == "mismatch"
+    assert report["unmatched"][0]["reason_code"] == "not_in_source"
+
+
+@pytest.mark.parametrize(
+    ("id_label", "draft", "source"),
+    [
+        (
+            "11729",
+            "ده‌ها هزار آواره در شهرهای الأبیض و الدمازین با کمبود غذا مواجه هستند.",
+            "في الأبيض والدمازين.. عشرات آلاف النازحين السودانيين بلا طعام ولا مأوى",
+        ),
+        (
+            "12386",
+            "کمیته اضطراری زمستان خواستار شفاف‌سازی درباره سرنوشت ده‌ها هزار چادر شد.",
+            "مطالبة الأمم المتحدة بكشف مصير عشرات آلاف الخيام ومحاسبة المسؤولين عن تعطيلها.",
+        ),
+    ],
+)
+def test_magnitude_idiom_tens_of_thousands_matches(id_label: str, draft: str, source: str) -> None:
+    """Tens-of-thousands is an anchor on the source side, never a bare 10."""
+    source_items, _ = _extract(source, source_side=True)
+    assert ([10_000], "عشرات آلاف", {"word"}) in source_items
+    # The draft phrase is consumed, so it is neither a figure nor a stray «ده».
+    assert [value for value, _, _ in extract_numbers(draft)] == []
+    report = _check("", draft, source)
+    assert report["status"] == "clean", (id_label, report["unmatched"])
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("عشرات آلاف الخيام", 10_000),
+        ("عشرات الآلاف من الضحايا", 10_000),
+        ("بمئات الآلاف من الأشخاص", 100_000),
+        ("المئات من القتلى", 100),
+    ],
+)
+def test_magnitude_idiom_reads_the_arabic_article_and_preposition(
+    source: str, expected: float
+) -> None:
+    """12181: «الآلاف» and glued «بمئات» carry the same magnitude as «آلاف»."""
+    # Each occurrence carries the list of its readings; a magnitude has exactly one.
+    readings = [value for value, _, _ in _extract(source, source_side=True)[0]]
+    assert readings == [[expected]]
+
+
+def test_approximate_quantity_needs_no_exact_source_figure() -> None:
+    """11892/12181: «صدها هزار» is an approximation, so «300 ألف» must not block it."""
+    report = _check("", "صدها هزار نفر آواره شده‌اند.", "نزح 300 ألف شخص حتى الآن")
+    assert report["status"] == "clean", report["unmatched"]
+
+
+def test_magnitude_idiom_does_not_excuse_a_concrete_figure() -> None:
+    # A concrete figure still has to be in the source; the anchor does not cover it,
+    # and the source offers no scaled figure, so the specific label is scale_mismatch.
+    report = _check("", "۳۷ هزار چادر وارد شد.", "عشرات آلاف الخيام")
+    assert report["status"] == "mismatch"
+    assert report["blocking"] is True
+    assert report["unmatched"][0]["reason_code"] == "scale_mismatch"
+
+
+def test_dual_quantity_source_allows_persian_two() -> None:
+    """11828: «لربعين متتاليين» (two consecutive quarters) states 2 without a digit."""
+    report = _check(
+        "",
+        "کاهش تولید ناخالص داخلی فرانسه طی دو فصل متوالی نشان می‌دهد که رشد اقتصادی دور از انتظار است.",
+        "تراجع الناتج المحلي الإجمالي في فرنسا لربعين متتاليين يُظهر أن تحقيق النمو بات مستبعدا.",
+    )
+    assert report["status"] == "unverifiable"
+    assert report["blocking"] is False
+    assert report["reason_codes"] == {"arabic_dual_possible": 1}
+    assert report["unmatched"][0]["dual_token"] == "لربعين"
+
+
+def test_ratio_idiom_is_never_a_figure() -> None:
+    """13014: «بیش از دو برابری» / «يتخطى الضعف» is a ratio, not a count."""
+    assert extract_numbers("بیش از دو برابری") == []
+    assert extract_numbers("بمعدل يتخطى الضعف") == []
+    report = _check(
+        "",
+        "این اقدام به افزایش بیش از دو برابری شمار حساب‌های مسدودشده منجر شده است.",
+        "وهو ما أدى إلى ارتفاع عدد الحسابات المحظورة بمعدل يتخطى الضعف.",
+    )
+    assert report["status"] == "clean", report["unmatched"]
+
+
+def test_unsupported_casualty_two_still_blocks() -> None:
+    """11678: source reports «قتلى وجرحى» with no count, so «دو تن» is unsupported.
+
+    This one is a genuine finding, present identically in the pre-Phase-1 output:
+    the new leniency for spelled numbers must not whitewash it.
+    """
+    report = _check(
+        "",
+        "وزارت دفاع سوریه اعلام کرد که دو تن از نظامیان این کشور در حومه شمالی درعا کشته شده‌اند.",
+        "شهدت عدة مناطق سورية تصعيدا أمنيا أسفر عن سقوط قتلى وجرحى.",
+    )
+    assert report["status"] == "mismatch"
+    assert report["blocking"] is True
+    assert report["unmatched"][0] == {
+        "value": "2",
+        "reason_code": "not_in_source",
+        "token": "دو",
+        "dual_token": None,
+    }
+
+
+def test_descriptive_enumeration_two_is_reported() -> None:
+    """12656: the draft says «دو روش» while the source never states a count."""
+    report = _check(
+        "",
+        "در این مطلب به دو روش استخراج صنعتی و حرفی و اهلی پرداخته شده است.",
+        "يتناول التقرير الاستخراج الصناعي والحرفي في دول أفريقيا.",
+    )
+    assert report["status"] == "mismatch"
+    assert report["unmatched"][0]["reason_code"] == "not_in_source"

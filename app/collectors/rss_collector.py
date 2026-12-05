@@ -283,16 +283,26 @@ async def fetch_feed(
         summary = (entry.get("summary") or entry.get("description") or "").strip()
         article_text = summary
         text_source = "rss_summary"
+        # Phase 14: "text_source == rss_summary" covers three very different cases — a
+        # feed with no body, a Google News stub that cannot be fetched, and a failed
+        # extraction. They used to be indistinguishable, so omission caused by a failed
+        # extraction could never be told apart from a genuinely short item. This record
+        # is additive: ``text_source`` keeps its two existing values.
+        extraction: dict[str, object] = {
+            "attempted": False,
+            "extracted_chars": 0,
+            "kept": "rss_summary",
+            "reason": "not_attempted",
+        }
 
         # Fallback to Trafilatura full-text extraction if requested or summary is too short (< threshold_len)
         target_url = canonical or raw_url
         if is_google_news_wrapper_url(target_url):
             # No request: Google News answers with a JS redirect stub that Trafilatura
             # always discards. The feed's own title/summary is the usable text here.
-            logger.debug(
-                "Google News wrapper link kept as RSS text (no fetch): %s", target_url
-            )
+            extraction["reason"] = "google_news_wrapper"
         elif should_extract_full or (len(summary) < threshold_len and bool(target_url)):
+            extraction["attempted"] = True
             full_text = await fetch_article_full_text(target_url, client=client, timeout=req_timeout)
             len_summary = len(summary)
             len_extracted = len(full_text) if full_text else 0
@@ -302,9 +312,16 @@ async def fetch_feed(
                 len_summary,
                 len_extracted,
             )
+            extraction["extracted_chars"] = len_extracted
             if full_text and len(full_text) > len_summary:
                 article_text = full_text
                 text_source = "full_body"
+                extraction["kept"] = "full_body"
+                extraction["reason"] = "full_body"
+            else:
+                extraction["reason"] = (
+                    "empty_extraction" if not full_text else "extraction_shorter_than_summary"
+                )
 
         content_hash = make_hash(title, article_text)
 
@@ -315,6 +332,7 @@ async def fetch_feed(
             "published_at": published,
             "text": article_text,
             "text_source": text_source,
+            "extraction": extraction,
             "content_hash": content_hash,
         })
 

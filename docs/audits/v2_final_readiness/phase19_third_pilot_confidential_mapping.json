@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "phase": "phase19_third_pilot_confidential_mapping",
+  "note": "CONFIDENTIAL: do not share with adjudicator",
+  "mappings": [
+    {
+      "blind_id": "B3-01",
+      "record_id": "T2-13757",
+      "fact_id": "T2-13757:s5:f4",
+      "base_record": "T2-13757",
+      "machine_status": "contradicted",
+      "status_reason": "figure_mismatch",
+      "candidates_count": 1
+    },
+    {
+      "blind_id": "B3-02",
+      "record_id": "T1-10485-clean",
+      "fact_id": "T1-10485-clean:s3:f2",
+      "base_record": "T1-10485",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0
+    },
+    {
+      "blind_id": "B3-03",
+      "record_id": "T1-10769-clean",
+      "fact_id": "T1-10769-clean:s6:f2",
+      "base_record": "T1-10769",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0
+    },
+    {
+      "blind_id": "B3-04",
+      "record_id": "T1-10828-clean",
+      "fact_id": "T1-10828-clean:s2:f2",
+      "base_record": "T1-10828",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0
+    },
+    {
+      "blind_id": "B3-05",
+      "record_id": "T1-10960-clean",
+      "fact_id": "T1-10960-clean:s5:f3",
+      "base_record": "T1-10960",
+      "machine_status": "unknown",
+      "status_reason": "persian_counterpart_ambiguous",
+      "candidates_count": 2
+    },
+    {
+      "blind_id": "B3-06",
+      "record_id": "T1-12697-clean",
+      "fact_id": "T1-12697-clean:s9:f6",
+      "base_record": "T1-12697",
+      "machine_status": "unknown",
+      "status_reason": "anchor_not_located",
+      "candidates_count": 1
+    },
+    {
+      "blind_id": "B3-07",
+      "record_id": "T1-5702-clean",
+      "fact_id": "T1-5702-clean:s7:f2",
+      "base_record": "T1-5702",
+      "machine_status": "unknown",
+      "status_reason": "anchor_not_located",
+      "candidates_count": 1
+    },
+    {
+      "blind_id": "B3-08",
+      "record_id": "T1-10907-clean",
+      "fact_id": "T1-10907-clean:s1:f1",
+      "base_record": "T1-10907",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0
+    },
+    {
+      "blind_id": "B3-09",
+      "record_id": "T1-11547-clean",
+      "fact_id": "T1-11547-clean:s1:f1",
+      "base_record": "T1-11547",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0
+    }
+  ]
+}

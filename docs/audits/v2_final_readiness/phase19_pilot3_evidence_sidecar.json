@@ -1,0 +1,459 @@
+{
+  "version": 1,
+  "phase": "phase19_pilot3_evidence_sidecar",
+  "status": "proposed_non_destructive",
+  "created_by": "read-only audit",
+  "description": "Persian evidence retrieved for Pilot 3 blind samples B3-01..B3-09. Does not include machine labels, AI adjudication, confidential mapping, or scoring output.",
+  "samples": [
+    {
+      "blind_id": "B3-01",
+      "record_id": "T2-13757",
+      "fact_id": "T2-13757:s5:f4",
+      "fact_id_provenance": "REPORTED from phase19_third_pilot.json (machine pilot); not independently verified in this audit.",
+      "persian_article_identifier": "T2-13757::translation_fa (headline_fa + summary_fa)",
+      "persian_article_identifier_provenance": "VERIFIED in V2 dataset record",
+      "source_record_path": "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK2_DATASET.jsonl",
+      "source_title_verified": "بإمكانيات معدومة.. غزة تستنفر لمواجهة منخفض جوي جديد",
+      "persian_headline_verified": "اعلام آماده‌باش دولت در غزه برای مقابله با طوفان و کمبود شدید تجهیزات امدادی",
+      "evidence_status": "full_article_or_sufficient_retrieval",
+      "persian_text_scope_available": "headline+summary (no full article stored in V2 dataset; summary is the complete available Persian text)",
+      "full_text_retrieval_status": "VERIFIED: full available Persian text (headline+summary) retrieved from V2 dataset; no full article exists in repository data; no external retrieval performed.",
+      "retrieved_persian_excerpts": [
+        {
+          "location": "translation_fa.headline_fa",
+          "text": "اعلام آماده‌باش دولت در غزه برای مقابله با طوفان و کمبود شدید تجهیزات امدادی"
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 1",
+          "text": "دفتر اطلاع‌رسانی دولتی در نوار غزه از اعلام حالت آماده‌باش کامل برای مقابله با پیامدهای سامانه بارشی پیش‌رو خبر داد و اعلام کرد که از ابتدای نوامبر تنها ۹۳ کامیون حامل چادر و تجهیزات زمستانی وارد این منطقه شده است. به ادعای این دفتر، این آمار در تضاد با ادعای وزارت امور خارجه اسرائیل درباره ورود مقادیر انبوهی از تجهیزات پناهگاهی است."
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 2",
+          "text": "همچنین، سازمان ملل متحد پیش‌تر تأکید کرده بود که بیش از ۱۵۰ هزار چادر آماده در انتظار دریافت مجوزهای ورود به غزه هستند. این نهاد دولتی در غزه نسبت به خطرات جدی سامانه بارشی جدید و باران‌های سیل‌آسا در سایه تخریب گسترده زیرساخت‌ها و شبکه‌های زهکشی هشدار داد."
+        }
+      ],
+      "original_location_refs": [
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK2_DATASET.jsonl:T2-13757 (translation_fa.headline_fa)",
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK2_DATASET.jsonl:T2-13757 (translation_fa.summary_fa)"
+      ],
+      "retrieval_provenance": "Direct read-only lookup of record_id in V2 TRACK dataset JSONL; no DB access (DB unavailable); no external search.",
+      "search_terms": [
+        "۱۵۰ هزار چادر",
+        "مجوز",
+        "ورود به غزه",
+        "فرحان حق",
+        "۱۲ نوامبر",
+        "سازمان ملل"
+      ],
+      "search_scope": "Full available Persian text (headline + all summary paragraphs) inspected for all terms; source fact excerpt compared.",
+      "missing_evidence": [
+        "None identified beyond dataset scope; full original article not stored."
+      ],
+      "unresolved_context_questions": [
+        "Whether the full original article contains additional attribution to Farhan Haq and date 12 November beyond the summary; only summary is available."
+      ]
+    },
+    {
+      "blind_id": "B3-02",
+      "record_id": "T1-10485-clean",
+      "fact_id": "T1-10485-clean:s3:f2",
+      "fact_id_provenance": "REPORTED from phase19_third_pilot.json (machine pilot); not independently verified in this audit.",
+      "persian_article_identifier": "T1-10485-clean::translation_fa (headline_fa + summary_fa)",
+      "persian_article_identifier_provenance": "VERIFIED in V2 dataset record",
+      "source_record_path": "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl",
+      "source_title_verified": "قفزة أسعار الطاقة في بريطانيا تثقل كاهل الأسر وتختبر دعم الحكومة",
+      "persian_headline_verified": "افزایش قیمت انرژی در بریتانیا و واکنش مجلس عوام به حمایت‌های دولتی",
+      "evidence_status": "full_article_or_sufficient_retrieval",
+      "persian_text_scope_available": "headline+summary (no full article stored in V2 dataset; summary is the complete available Persian text)",
+      "full_text_retrieval_status": "VERIFIED: full available Persian text (headline+summary) retrieved from V2 dataset; no full article exists in repository data; no external retrieval performed.",
+      "retrieved_persian_excerpts": [
+        {
+          "location": "translation_fa.headline_fa",
+          "text": "افزایش قیمت انرژی در بریتانیا و واکنش مجلس عوام به حمایت‌های دولتی"
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 1",
+          "text": "به گزارش الجزیره، هیئت تنظیم مقررات انرژی بریتانیا (أوفجیم) از افزایش ۲۶ درصدی سقف فواتیر گاز و برق از مطلع ژانویه ۲۰۲۷ خبر داد که موجی از انتقادات و بحث‌ها را درباره کفایت حمایت‌های دولتی در مجلس عوام برانگیخت. این افزایش که به دلیل رشد قیمت جهانی گاز پس از جنگ در خاورمیانه رخ داده، حدود ۲۲ میلیون خانوار را تحت تأثیر قرار داده و نهادهای مدنی را نسبت به ناتوانی خانواده‌ها در پرداخت هزینه‌های گرمایشی نگران کرده است. نخست‌وزیر بریتانیا از بسته‌های حمایتی دولت دفاع کرد، در حالی که احزاب مخالف و نهادهای اقتصادی خواستار اقدامات بیشتری برای کاهش فشار بر اقشار آسیب‌پذیر و بنگاه‌های تجاری شدند."
+        }
+      ],
+      "original_location_refs": [
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10485-clean (translation_fa.headline_fa)",
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10485-clean (translation_fa.summary_fa)"
+      ],
+      "retrieval_provenance": "Direct read-only lookup of record_id in V2 TRACK dataset JSONL; no DB access (DB unavailable); no external search.",
+      "search_terms": [
+        "أوفجیم",
+        "Ofgem",
+        "۱۷۲۳",
+        "۲۱۶۶",
+        "۲۲۵۱",
+        "۲۸۲۹",
+        "سقف",
+        "انگلستان",
+        "اسکاتلند",
+        "ولز",
+        "مصرف"
+      ],
+      "search_scope": "Full available Persian text (headline + all summary paragraphs) inspected for all terms; source fact excerpt compared.",
+      "missing_evidence": [
+        "Full original Persian article beyond headline+summary is not stored in the V2 dataset."
+      ],
+      "unresolved_context_questions": [
+        "The summary does not contain the Ofgem numbers/quantities; full original article unavailable in dataset. Need determine if numbers appear elsewhere (omitted vs not_judgable)."
+      ]
+    },
+    {
+      "blind_id": "B3-03",
+      "record_id": "T1-10769-clean",
+      "fact_id": "T1-10769-clean:s6:f2",
+      "fact_id_provenance": "REPORTED from phase19_third_pilot.json (machine pilot); not independently verified in this audit.",
+      "persian_article_identifier": "T1-10769-clean::translation_fa (headline_fa + summary_fa)",
+      "persian_article_identifier_provenance": "VERIFIED in V2 dataset record",
+      "source_record_path": "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl",
+      "source_title_verified": "تأهب للاحتياط وقدماء المحاربين وطائرات بالملاجئ.. لماذا تستعد بريطانيا للحرب؟",
+      "persian_headline_verified": "آمادگی نظامی بریتانیا؛ استدعای احتمالی نیروهای ذخیره و تحصین پایگاه‌ها در برابر تهدیدات امنیتی",
+      "evidence_status": "full_article_or_sufficient_retrieval",
+      "persian_text_scope_available": "headline+summary (no full article stored in V2 dataset; summary is the complete available Persian text)",
+      "full_text_retrieval_status": "VERIFIED: full available Persian text (headline+summary) retrieved from V2 dataset; no full article exists in repository data; no external retrieval performed.",
+      "retrieved_persian_excerpts": [
+        {
+          "location": "translation_fa.headline_fa",
+          "text": "آمادگی نظامی بریتانیا؛ استدعای احتمالی نیروهای ذخیره و تحصین پایگاه‌ها در برابر تهدیدات امنیتی"
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 1",
+          "text": "مقامات بریتانیایی از جمله وزارت دفاع و وزیر شؤون المحاربين القدامى (وزیر امور کهنه‌سربازان) از اتخاذ تدابیر جدید برای افزایش آمادگی دفاعی کشور خبر دادند. این اقدامات شامل ارسال نامه به هزاران نفر از نیروهای ذخیره استراتژیک برای به‌روزرسانی اطلاعات، و همچنین آغاز انتقال هواپیماهای نظامی به پناهگاه‌های محصنه به دلیل نگرانی از حملات پهپادی است."
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 2",
+          "text": "به ادعای گزارش‌های رسانه‌ای و هشدار مقامات اطلاعاتی، این تغییرات واکنشی به افزایش تنش‌ها و خطرات ناشی از جنگ‌های هجбри و فعالیت‌های منسوب به روسیه در اروپا است. با این حال، مقامات تأکید کرده‌اند که این اقدامات جنبه پیشگیرانه داشته و به معنای آمادگی برای تهاجم نظامی قریب‌الوقوع نیست."
+        }
+      ],
+      "original_location_refs": [
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10769-clean (translation_fa.headline_fa)",
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10769-clean (translation_fa.summary_fa)"
+      ],
+      "retrieval_provenance": "Direct read-only lookup of record_id in V2 TRACK dataset JSONL; no DB access (DB unavailable); no external search.",
+      "search_terms": [
+        "تلگراف",
+        "روساء فروع",
+        "سه نیرو",
+        "پیشین",
+        "به‌روزرسانی",
+        "اطلاعات تماس",
+        "شغل",
+        "مهارت"
+      ],
+      "search_scope": "Full available Persian text (headline + all summary paragraphs) inspected for all terms; source fact excerpt compared.",
+      "missing_evidence": [
+        "Full original Persian article beyond headline+summary is not stored in the V2 dataset."
+      ],
+      "unresolved_context_questions": [
+        "The summary mentions updating information but not explicitly 'heads of three armed services' or 'employment/skills after leaving service'; full article unavailable."
+      ]
+    },
+    {
+      "blind_id": "B3-04",
+      "record_id": "T1-10828-clean",
+      "fact_id": "T1-10828-clean:s2:f2",
+      "fact_id_provenance": "REPORTED from phase19_third_pilot.json (machine pilot); not independently verified in this audit.",
+      "persian_article_identifier": "T1-10828-clean::translation_fa (headline_fa + summary_fa)",
+      "persian_article_identifier_provenance": "VERIFIED in V2 dataset record",
+      "source_record_path": "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl",
+      "source_title_verified": "\"مهمة صعبة\".. رئيسة الاتحاد النرويجي تكشف حسابات الإطاحة بإنفانتينو من رئاسة الفيفا",
+      "persian_headline_verified": "رئیس فدراسیون فوتبال نروژ: برکناری اینفانتینو از ریاست فیفا دشوار است",
+      "evidence_status": "full_article_or_sufficient_retrieval",
+      "persian_text_scope_available": "headline+summary (no full article stored in V2 dataset; summary is the complete available Persian text)",
+      "full_text_retrieval_status": "VERIFIED: full available Persian text (headline+summary) retrieved from V2 dataset; no full article exists in repository data; no external retrieval performed.",
+      "retrieved_persian_excerpts": [
+        {
+          "location": "translation_fa.headline_fa",
+          "text": "رئیس فدراسیون فوتبال نروژ: برکناری اینفانتینو از ریاست فیفا دشوار است"
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 1",
+          "text": "به گزارش الجزیره عربی، لیزه کلافینیس، رئیس فدراسیون فوتبال نروژ، در نشست با خبرنگاران در اسلو اعلام کرد که تلاش برای برکناری جیانی اینفانتینو از ریاست فدراسیون بین‌المللی فوتبال (فیفا) با توجه به حمایت گسترده قاره‌ای از وی، ماموریتی دشوار به شمار می‌رود. با این حال، وی با اشاره به رای‌گیری مخفی اتحادیه‌های ملی، تأکید کرد که رقابت برای انتخابات مارس ۲۰۲۷ همچنان باز است."
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 2",
+          "text": "اینفانتینو در این انتخابات با فیلیپ دیالو، رئیس فدراسیون فرانسه، و کوزو تاشیما، رئیس فخری فدراسیون ژاپن، رقابت می‌کند. دیالو از حمایت یوفا برخوردار است، در حالی که اینفانتینو از سوی اتحادیه‌های فوتبال در آفریقا، آسیا و آمریکای جنوبی حمایت می‌شود. کلافینیس از منتقدان عملکرد اینفانتینو است و پیش‌تر خواستار استعفای وی به دلیل مناقشات پیرامون جام جهانی ۲۰۲۶ و اعطای جایزه به دونالد ترامپ شده بود."
+        }
+      ],
+      "original_location_refs": [
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10828-clean (translation_fa.headline_fa)",
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10828-clean (translation_fa.summary_fa)"
+      ],
+      "retrieval_provenance": "Direct read-only lookup of record_id in V2 TRACK dataset JSONL; no DB access (DB unavailable); no external search.",
+      "search_terms": [
+        "کلاونس",
+        "اینفانتینو",
+        "حمایت",
+        "قاره‌ای",
+        "دشوار",
+        "فیفا",
+        "AFP",
+        "یوروسپورت"
+      ],
+      "search_scope": "Full available Persian text (headline + all summary paragraphs) inspected for all terms; source fact excerpt compared.",
+      "missing_evidence": [
+        "None identified beyond dataset scope; full original article not stored."
+      ],
+      "unresolved_context_questions": [
+        "The summary contains the broad support explanation; attribution to AFP/Eurosport date present. Full article unavailable but summary appears sufficient."
+      ]
+    },
+    {
+      "blind_id": "B3-05",
+      "record_id": "T1-10960-clean",
+      "fact_id": "T1-10960-clean:s5:f3",
+      "fact_id_provenance": "REPORTED from phase19_third_pilot.json (machine pilot); not independently verified in this audit.",
+      "persian_article_identifier": "T1-10960-clean::translation_fa (headline_fa + summary_fa)",
+      "persian_article_identifier_provenance": "VERIFIED in V2 dataset record",
+      "source_record_path": "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl",
+      "source_title_verified": "تفاهم هرمز.. ما الذي يعطل الاتفاق بين طهران وواشنطن؟",
+      "persian_headline_verified": "عباس عراقجی: تلاش میانجیگران برای حل‌وفصل اختلافات تهران و واشنگتن ادامه دارد",
+      "evidence_status": "full_article_or_sufficient_retrieval",
+      "persian_text_scope_available": "headline+summary (no full article stored in V2 dataset; summary is the complete available Persian text)",
+      "full_text_retrieval_status": "VERIFIED: full available Persian text (headline+summary) retrieved from V2 dataset; no full article exists in repository data; no external retrieval performed.",
+      "retrieved_persian_excerpts": [
+        {
+          "location": "translation_fa.headline_fa",
+          "text": "عباس عراقجی: تلاش میانجیگران برای حل‌وفصل اختلافات تهران و واشنگتن ادامه دارد"
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 1",
+          "text": "به گزارش الجزیره عربی، عباس عراقجی، وزیر خارجه ایران، اعلام کرد که میانجیگران قطری و پاکستانی همچنان در حال انتقال ایده‌ها و پیشنهادها میان تهران و واشنگتن هستند، اما موقف اصلی ایران تغییر نکرده و بازگشایی تنگه هرمز منوط به برآورده شدن مطالبات این کشور است. به ادعای یک مصدر مطلع ایرانی، ایران و عمان بر سر تعیین یک ممر ملاحی سوم در تنگه هرمز توافق کرده‌اند، اما امضای آن تا پیش از پذیرش شرایط هفت‌گانه ایران از سوی ایالات متحده آمریکا به تعویق افتاده است."
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 2",
+          "text": "محمدباقر قالیباف، رئیس مجلس و رئیس هیئت مذاکره‌کننده ایران، پیش‌تر بر رفع محاصره، لغو تحریم‌های نفتی، آزادی پول‌های مسدودشده، پایان دادن به جنگ و عدم مداخله در امور داخلی به عنوان شروط تهران تأکید کرده بود. در همین حال، مقامات قطری از جمله نخست‌وزیر این کشور در دیدار با مقامات ارشد ایالات متحده آمریکا، از جمله جیه دي فانس و ماركو روبيو، بر لزوم احیای روند مذاکرات و جلوگیری از تنش بیشتر تأکید کردند."
+        }
+      ],
+      "original_location_refs": [
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10960-clean (translation_fa.headline_fa)",
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10960-clean (translation_fa.summary_fa)"
+      ],
+      "retrieval_provenance": "Direct read-only lookup of record_id in V2 TRACK dataset JSONL; no DB access (DB unavailable); no external search.",
+      "search_terms": [
+        "مسقط",
+        "امضا",
+        "تهران",
+        "امضای توافق",
+        "هفت شرط",
+        "ایالات متحده",
+        "منبع"
+      ],
+      "search_scope": "Full available Persian text (headline + all summary paragraphs) inspected for all terms; source fact excerpt compared.",
+      "missing_evidence": [
+        "None identified beyond dataset scope; full original article not stored."
+      ],
+      "unresolved_context_questions": [
+        "Referent of 'source' and agreement identity; summary contains the Muscat/Tehran/7 conditions fact. Attribution is 'a knowledgeable Iranian source'."
+      ]
+    },
+    {
+      "blind_id": "B3-06",
+      "record_id": "T1-12697-clean",
+      "fact_id": "T1-12697-clean:s9:f6",
+      "fact_id_provenance": "REPORTED from phase19_third_pilot.json (machine pilot); not independently verified in this audit.",
+      "persian_article_identifier": "T1-12697-clean::translation_fa (headline_fa + summary_fa)",
+      "persian_article_identifier_provenance": "VERIFIED in V2 dataset record",
+      "source_record_path": "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl",
+      "source_title_verified": "1.4 مليون يعيشون في 200 ألف خيمة مهترئة.. نازحو غزة بمواجهة قسوة الشتاء الرابع",
+      "persian_headline_verified": "وضعیت دشوار آوارگان غزه در آستانه فصل سرما و کمبود چادر و تجهیزات گرمایشی",
+      "evidence_status": "full_article_or_sufficient_retrieval",
+      "persian_text_scope_available": "headline+summary (no full article stored in V2 dataset; summary is the complete available Persian text)",
+      "full_text_retrieval_status": "VERIFIED: full available Persian text (headline+summary) retrieved from V2 dataset; no full article exists in repository data; no external retrieval performed.",
+      "retrieved_persian_excerpts": [
+        {
+          "location": "translation_fa.headline_fa",
+          "text": "وضعیت دشوار آوارگان غزه در آستانه فصل سرما و کمبود چادر و تجهیزات گرمایشی"
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 1",
+          "text": "طبق گزارش الجزیره، با فرا رسیدن فصل سرما، ۱.۴ میلیون فلسطینی در غزه در شرایطی دشوار و در خیمه‌های فرسوده زندگی می‌کنند و با خطر جدی غرق شدن مراکز ایواء و ریزش ساختمان‌ها روبرو هستند."
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 2",
+          "text": "به گزارش سازمان ملل متحد و کمیته اضطراب زمستانی در غزه، اسرائیل از ورود خیمه‌ها، تجهیزات گرمایشی و کمک‌های بشردوستانه جلوگیری می‌کند و مانع از اجرای مفاد بشردوستانه طرح صلح دونالد ترمب رئیس‌جمهور ایالات متحده آمریکا می‌شود."
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 3",
+          "text": "همچنین، یسرائيل کاتس، وزیر دفاع اسرائیل، از برنامه‌ریزی برای جابه‌جایی یک میلیون فلسطینی به سمت جنوب غزه به بهانه خلع سلاح حماس خبر داده است که این امر نگرانی‌ها از تشدید بحران انسانی را افزایش می‌دهد."
+        }
+      ],
+      "original_location_refs": [
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-12697-clean (translation_fa.headline_fa)",
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-12697-clean (translation_fa.summary_fa)"
+      ],
+      "retrieval_provenance": "Direct read-only lookup of record_id in V2 TRACK dataset JSONL; no DB access (DB unavailable); no external search.",
+      "search_terms": [
+        "ترامپ",
+        "پروتکل انسانی",
+        "اسرائیل",
+        "۱۰۰ هزار چادر",
+        "۹ هزار کامیون",
+        "سازمان ملل",
+        "سازمان‌های بین‌المللی"
+      ],
+      "search_scope": "Full available Persian text (headline + all summary paragraphs) inspected for all terms; source fact excerpt compared.",
+      "missing_evidence": [
+        "Full original Persian article beyond headline+summary is not stored in the V2 dataset."
+      ],
+      "unresolved_context_questions": [
+        "Whether the Israeli claim (100k tents, 9k trucks) and UN/international coordination attribution appear in full Persian article; summary paraphrases without explicit numbers."
+      ]
+    },
+    {
+      "blind_id": "B3-07",
+      "record_id": "T1-5702-clean",
+      "fact_id": "T1-5702-clean:s7:f2",
+      "fact_id_provenance": "REPORTED from phase19_third_pilot.json (machine pilot); not independently verified in this audit.",
+      "persian_article_identifier": "T1-5702-clean::translation_fa (headline_fa + summary_fa)",
+      "persian_article_identifier_provenance": "VERIFIED in V2 dataset record",
+      "source_record_path": "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl",
+      "source_title_verified": "زيلينسكي يلتقي وزير الدفاع البريطاني ويطلب تأمين صواريخ باتريوت لبلاده",
+      "persian_headline_verified": "دیدار رئیس‌جمهور اوکراین و وزیر دفاع بریتانیا و تبادل حملات هوایی",
+      "evidence_status": "full_article_or_sufficient_retrieval",
+      "persian_text_scope_available": "headline+summary (no full article stored in V2 dataset; summary is the complete available Persian text)",
+      "full_text_retrieval_status": "VERIFIED: full available Persian text (headline+summary) retrieved from V2 dataset; no full article exists in repository data; no external retrieval performed.",
+      "retrieved_persian_excerpts": [
+        {
+          "location": "translation_fa.headline_fa",
+          "text": "دیدار رئیس‌جمهور اوکراین و وزیر دفاع بریتانیا و تبادل حملات هوایی"
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 1",
+          "text": "ولودیمیر زلنسکی، رئیس‌جمهور اوکراین، در دیدار با وس استریتینگ، وزیر دفاع بریتانیا، درباره تقویت توان دفاعی اوکراین و تأمین موشک‌های پاتریوت گفتگو کرد. بریتانیا بسته کمک شتوکی شامل ۵۰۰ میلیون پوند استرلینگ برای تقویت ارتش اوکراین تخصیص داده است."
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 2",
+          "text": "همزمان، مقامات روسیه و اوکراین از تلفات انسانی در پی حملات متقابل هوایی و موشکی خبر دادند. وزارت دفاع روسیه اعلام کرد سامانه‌های پدافند هوایی این کشور تعداد زیادی پهپاد اوکراینی را سرنگون کرده‌اند، در حالی که مقامات اوکراینی از کشته و زخمی شدن شهروندان بر اثر حملات گسترده روسیه به مناطق مختلف خبر دادند."
+        }
+      ],
+      "original_location_refs": [
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-5702-clean (translation_fa.headline_fa)",
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-5702-clean (translation_fa.summary_fa)"
+      ],
+      "retrieval_provenance": "Direct read-only lookup of record_id in V2 TRACK dataset JSONL; no DB access (DB unavailable); no external search.",
+      "search_terms": [
+        "روسیه",
+        "۶",
+        "کودک",
+        "لوهانسک",
+        "اوکراین",
+        "۴",
+        "ده‌ها زخمی",
+        "پهپاد"
+      ],
+      "search_scope": "Full available Persian text (headline + all summary paragraphs) inspected for all terms; source fact excerpt compared.",
+      "missing_evidence": [
+        "Full original Persian article beyond headline+summary is not stored in the V2 dataset."
+      ],
+      "unresolved_context_questions": [
+        "Summary lacks the specific numbers/child/location; only general reciprocal casualties. Full article unavailable."
+      ]
+    },
+    {
+      "blind_id": "B3-08",
+      "record_id": "T1-10907-clean",
+      "fact_id": "T1-10907-clean:s1:f1",
+      "fact_id_provenance": "REPORTED from phase19_third_pilot.json (machine pilot); not independently verified in this audit.",
+      "persian_article_identifier": "T1-10907-clean::translation_fa (headline_fa + summary_fa)",
+      "persian_article_identifier_provenance": "VERIFIED in V2 dataset record",
+      "source_record_path": "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl",
+      "source_title_verified": "من مكة إلى إسلام آباد.. كيف تطور التحالف السعودي التركي الباكستاني؟",
+      "persian_headline_verified": "برگزاری سومین نشست کمیته مشترک «اتفاقیه مکه» در اسلام‌آباد با حضور مقامات عربستان، ترکیه و پاکستان",
+      "evidence_status": "full_article_or_sufficient_retrieval",
+      "persian_text_scope_available": "headline+summary (no full article stored in V2 dataset; summary is the complete available Persian text)",
+      "full_text_retrieval_status": "VERIFIED: full available Persian text (headline+summary) retrieved from V2 dataset; no full article exists in repository data; no external retrieval performed.",
+      "retrieved_persian_excerpts": [
+        {
+          "location": "translation_fa.headline_fa",
+          "text": "برگزاری سومین نشست کمیته مشترک «اتفاقیه مکه» در اسلام‌آباد با حضور مقامات عربستان، ترکیه و پاکستان"
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 1",
+          "text": "پایتخت پاکستان، اسلام‌آباد، میزبان سومین نشست کمیته منبثق از «اتفاقیه مکه برای دفاع مشترک» با حضور وزرای خارجه و دفاع عربستان سعودی، ترکیه و پاکستان است تا ضمن بررسی روند اجرای این توافق، هماهنگی‌های نظامی و امنیتی میان سه کشور تقویت شود. طبق گزارش‌ها، این نشست همچنین به بررسی تحولات مربوط به درگیری میان عربستان سعودی و جنبش انصارالله یمن می‌پردازد."
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 2",
+          "text": "بر اساس اطلاعات ارائه‌شده در این گزارش، «اتفاقیه مکه» در ماه اوت گذشته با هدف ایجاد بازدارندگی مشترک و دفاع جمعی میان سه کشور امضا شد. در ماه‌های اخیر، گام‌هایی همچون تأسیس دبیرخانه دائمی در ریاض، تعیین نخستین دبیرکل و برنامه‌ریزی برای نشر نیروهای نظامی مشترک به اجرا درآمده است. مقامات ترکیه و پاکستان تأکید کرده‌اند که این توافق ماهیت دفاعی دارد و مقامات هر سه کشور بر لزوم ترجمه تعهدات به همکاری‌های عملی تأکید کرده‌اند."
+        }
+      ],
+      "original_location_refs": [
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10907-clean (translation_fa.headline_fa)",
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-10907-clean (translation_fa.summary_fa)"
+      ],
+      "retrieval_provenance": "Direct read-only lookup of record_id in V2 TRACK dataset JSONL; no DB access (DB unavailable); no external search.",
+      "search_terms": [
+        "سومین نشست",
+        "مکه",
+        "اسلام‌آباد",
+        "جمعه",
+        "شنبه",
+        "وزرای خارجه",
+        "دفاع",
+        "عربستان",
+        "ترکیه",
+        "پاکستان",
+        "هماهنگی نظامی"
+      ],
+      "search_scope": "Full available Persian text (headline + all summary paragraphs) inspected for all terms; source fact excerpt compared.",
+      "missing_evidence": [
+        "None identified beyond dataset scope; full original article not stored."
+      ],
+      "unresolved_context_questions": [
+        "Summary contains all core details including Friday/Saturday and ministers; appears sufficient."
+      ]
+    },
+    {
+      "blind_id": "B3-09",
+      "record_id": "T1-11547-clean",
+      "fact_id": "T1-11547-clean:s1:f1",
+      "fact_id_provenance": "REPORTED from phase19_third_pilot.json (machine pilot); not independently verified in this audit.",
+      "persian_article_identifier": "T1-11547-clean::translation_fa (headline_fa + summary_fa)",
+      "persian_article_identifier_provenance": "VERIFIED in V2 dataset record",
+      "source_record_path": "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl",
+      "source_title_verified": "من الكوميديا إلى الرعب النفسي.. هشام فقيه يطارد أشباح الطفولة في فيلمه الأول \"سلالة\"",
+      "persian_headline_verified": "اکران فیلم «سلالة» اثر هشام فقيه در مهرجان الدوحة السينمائي ونگاهی به روند رشد سینمای سعودی",
+      "evidence_status": "full_article_or_sufficient_retrieval",
+      "persian_text_scope_available": "headline+summary (no full article stored in V2 dataset; summary is the complete available Persian text)",
+      "full_text_retrieval_status": "VERIFIED: full available Persian text (headline+summary) retrieved from V2 dataset; no full article exists in repository data; no external retrieval performed.",
+      "retrieved_persian_excerpts": [
+        {
+          "location": "translation_fa.headline_fa",
+          "text": "اکران فیلم «سلالة» اثر هشام فقيه در مهرجان الدوحة السينمائي ونگاهی به روند رشد سینمای سعودی"
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 1",
+          "text": "به گزارش الجزیره عربی، هشام فقيه، کارگردان سعودی، فیلم بلند روایی خود به نام «سلالة» را در مهرجان الدوحة السينمائي به نمایش گذاشت و قرار است این فیلم در تاریخ ۲۳ دسامبر ۲۰۲۶ در دور سینماهای عربستان سعودی اکران شود. این فیلم ترکیبی از اسطوره‌های محلی و ژانر وحشت است و داستان مردی را روایت می‌کند که به خانه دوران کودکی خود بازمی‌گردد."
+        },
+        {
+          "location": "translation_fa.summary_fa paragraph 2",
+          "text": "به ادعای کارگردان، با وجود اینکه داستان فیلم در عربستان جریان دارد، بخش عمده‌ای از آن به دلیل هزینه‌های تولید در اردن فیلم‌برداری شده است. همچنین گزارش‌ها و آمارهای هیئت فیلم سعودی نشان می‌دهد که بازار سینمای این کشور در سال‌های اخیر رشد قابل توجهی داشته و فروش بلیت و درآمدهای سینمایی افزایش یافته است."
+        }
+      ],
+      "original_location_refs": [
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-11547-clean (translation_fa.headline_fa)",
+        "data/experiments/ar_fa_translation_2026-12/NIM_AR_REVIEW_2026_01_V2/TRACK1_DATASET.jsonl:T1-11547-clean (translation_fa.summary_fa)"
+      ],
+      "retrieval_provenance": "Direct read-only lookup of record_id in V2 TRACK dataset JSONL; no DB access (DB unavailable); no external search.",
+      "search_terms": [
+        "هشام فقیه",
+        "اولین فیلم بلند",
+        "سلالة",
+        "جشنواره دوحه",
+        "۲۳ دسامبر ۲۰۲۶",
+        "سینمای سعودی"
+      ],
+      "search_scope": "Full available Persian text (headline + all summary paragraphs) inspected for all terms; source fact excerpt compared.",
+      "missing_evidence": [
+        "None identified beyond dataset scope; full original article not stored."
+      ],
+      "unresolved_context_questions": [
+        "Summary contains debut status and planned Saudi release date; appears sufficient."
+      ]
+    }
+  ]
+}
