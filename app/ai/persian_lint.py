@@ -428,6 +428,60 @@ def _normalize_for_overlap(text: str) -> str:
     return text.translate(_MAP)
 
 
+# Phase 20-A: legitimate proper nouns / operation names that must not be treated as
+# untranslated Arabic residue merely because they also appear in the Arabic source.
+# Normalised with the same overlap normaliser so multi-word phrases match.
+_PROTECTED_PROPER_NOUN_FORMS: tuple[str, ...] = (
+    "ردع العدوان",
+    "ردع عدوان",
+    "عبدالله الأسعد",
+    "الأسعد",
+    "عبدالله",
+    "اسعد",
+    "ردع",
+    "عدوان",
+)
+
+
+def _normalize_protected_form(value: str) -> str:
+    return _normalize_for_overlap(value or "").casefold().replace("\u200c", " ").strip()
+
+
+def _protected_proper_nouns() -> frozenset[str]:
+    return frozenset(_normalize_protected_form(value) for value in _PROTECTED_PROPER_NOUN_FORMS)
+
+
+def is_protected_proper_noun(value: str) -> bool:
+    """Whether a token/phrase is a protected proper noun or part of one."""
+    protected = _protected_proper_nouns()
+    norm = _normalize_protected_form(value)
+    if not norm:
+        return False
+    if norm in protected:
+        return True
+    stripped = norm[2:] if norm.startswith("ال") and len(norm) > 4 else norm
+    if stripped in protected:
+        return True
+    parts = norm.split()
+    for part in parts:
+        candidate = part[2:] if part.startswith("ال") and len(part) > 4 else part
+        if candidate in protected:
+            return True
+    # A token that is a constituent of a protected phrase is protected too.
+    for item in protected:
+        if norm in item.split() or stripped in item.split():
+            return True
+    return False
+
+
+def __getattr__(name: str):
+    if name == "PROTECTED_PROPER_NOUNS":
+        return frozenset(
+            _normalize_protected_form(value) for value in _PROTECTED_PROPER_NOUN_FORMS
+        )
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def _source_overlap_tokens(
     headline: str,
     summary: str,
@@ -493,6 +547,7 @@ def _source_overlap_tokens(
 
     # Phrase (bigram) hits: two consecutive shared tokens, stronger evidence.
     phrase_hits: set[str] = set()
+    _protected_phrase_seen = False
     source_bigrams = {(source_tokens[i], source_tokens[i + 1]) for i in range(len(source_tokens) - 1)}
     output_bigrams = {(output_tokens[i], output_tokens[i + 1]) for i in range(len(output_tokens) - 1)}
     for a, b in source_bigrams & output_bigrams:
@@ -504,7 +559,15 @@ def _source_overlap_tokens(
 
         if any(ch in _PSL2 for ch in a + b):
             continue
-        phrase_hits.add(f"{a} {b}")
+        phrase = f"{a} {b}"
+        if is_protected_proper_noun(phrase):
+            _protected_phrase_seen = True
+            continue
+        phrase_hits.add(phrase)
+    # Constituents of a protected proper noun are only suppressed when the full
+    # protected phrase is actually present; otherwise ordinary uses stay flagged.
+    if _protected_phrase_seen:
+        token_hits = {token for token in token_hits if not is_protected_proper_noun(token)}
 
     return sorted(token_hits), sorted(phrase_hits)
 

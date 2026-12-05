@@ -10,7 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError,
 
 from app.ai.faithfulness import loses_negation
 from app.ai.number_check import MODEL_BODY_CHAR_LIMIT, extract_numbers
-from app.ai.persian_lint import detect_arabic_residue
+from app.ai.persian_lint import (
+    _normalize_for_overlap,
+    _protected_proper_nouns,
+    _source_overlap_tokens,
+    detect_arabic_residue,
+    is_protected_proper_noun,
+)
 from app.ai.persian_text import (
     ARABIC_ORTHOGRAPHY_LETTERS,
     looks_arabic,
@@ -583,17 +589,34 @@ def _normalize_model_payload(data: Any) -> tuple[Any, dict]:
     return {**data, "headline_fa": new_headline, "summary_fa": new_summary}, meta
 
 
-def _flagged_arabic_tokens(residue: dict[str, Any]) -> set[str]:
+def _flagged_arabic_tokens(residue: dict[str, Any], text: str = "") -> set[str]:
     """The Arabic tokens the detector actually reported, letter-normalised."""
     signals = residue.get("signals") or {}
+    phrases = signals.get("source_overlap_phrases") or []
+    normalized_text = _normalize_for_overlap(text or "")
+    protected_phrase_present = any(
+        " " in item and _normalize_for_overlap(item) in normalized_text
+        for item in _protected_proper_nouns() if " " in item
+    ) or any(is_protected_proper_noun(str(item)) and " " in str(item) for item in phrases)
     raw = [
         *(signals.get("al_tokens") or []),
         *(signals.get("markers") or []),
         *(signals.get("parenthetical_gloss") or []),
         *(signals.get("source_overlap_tokens") or []),
-        *(signals.get("source_overlap_phrases") or []),
+        *phrases,
     ]
-    return {normalize_letters(str(token)).casefold() for token in raw if str(token).strip()}
+    result: set[str] = set()
+    for token in raw:
+        item = str(token).strip()
+        if not item:
+            continue
+        if is_protected_proper_noun(item):
+            # Protected phrases are never flagged. Their constituents are only
+            # suppressed when the full protected phrase is present.
+            if " " in item or protected_phrase_present:
+                continue
+        result.add(normalize_letters(item).casefold())
+    return result
 
 
 def _build_language_repair_prompt(
@@ -659,11 +682,33 @@ def _repair_field_decision(
     """
     if not candidate.strip():
         return False, "empty"
+    normalized_candidate = normalize_letters(candidate).casefold().replace("\u200c", " ")
     words = {normalize_letters(word).casefold() for word in candidate.split()}
-    if flagged and words & flagged:
-        return False, "still_arabic"
+    # Phrase-level check: do not rely on candidate.split() alone.
+    for item in flagged:
+        normalized_item = _normalize_for_overlap(str(item)).casefold().replace("\u200c", " ").strip()
+        if not normalized_item:
+            continue
+        if " " in normalized_item and normalized_item in normalized_candidate:
+            return False, "still_arabic"
+        if normalized_item in words:
+            return False, "still_arabic"
     if detect_arabic_residue(candidate, "")["blocking"]:
         return False, "still_arabic"
+    # Post-candidate residual overlap against the source (phrase-aware).
+    try:
+        overlap_tokens, overlap_phrases = _source_overlap_tokens(
+            candidate, "", source_text or "", None
+        )
+        residual = [
+            item
+            for item in (overlap_tokens or []) + (overlap_phrases or [])
+            if not is_protected_proper_noun(str(item))
+        ]
+        if residual:
+            return False, "still_arabic"
+    except Exception:  # noqa: BLE001 - validation must not crash the repair path
+        pass
     if _introduces_ungrounded_numbers(current, candidate, source_text):
         return False, "ungrounded_number"
     if len(candidate.strip()) < max(20, len(current.strip()) // 2):
@@ -808,6 +853,8 @@ async def analyze_article(
     _source_overlap_before = bool(_overlap_tokens_before or _overlap_phrases_before)
     language_meta: dict[str, Any] = {
         "applied": False,
+        "repair_validated": False,
+        "repair_outcome": "not_triggered",
         "blocking_before": residue["blocking"],
         "source_overlap_before": _source_overlap_before,
         "source_overlap_tokens_before": list(_overlap_tokens_before),
@@ -863,10 +910,14 @@ async def analyze_article(
                 rejection,
             )
             language_meta["repair_rejected"] = rejection
+            language_meta["repair_outcome"] = "invalid_payload"
+            language_meta["repair_validated"] = False
         else:
             repaired = _normalize_structured_names(candidate)
             source_text = f"{title or ''}\n{(body or '')[:MODEL_BODY_CHAR_LIMIT]}"
-            flagged = _flagged_arabic_tokens(residue)
+            flagged = _flagged_arabic_tokens(
+                residue, f"{source_text}\n{analysis.headline_fa}\n{analysis.summary_fa}"
+            )
             updates: dict[str, Any] = {}
             decisions: dict[str, str] = {}
             for field in ("headline_fa", "summary_fa"):
@@ -887,10 +938,35 @@ async def analyze_article(
             after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=_source_text)
             _overlap_tokens_after = (after.get("signals") or {}).get("source_overlap_tokens") or []
             _overlap_phrases_after = (after.get("signals") or {}).get("source_overlap_phrases") or []
+            # Phase 20-A: post-repair validation. A repair is successful only when the
+            # specific flagged residue is actually resolved; an HTTP 200 alone is not
+            # enough. A failed validation reverts to the original output.
+            repair_validated = (
+                not after.get("blocking", False)
+                and not (_overlap_tokens_after or _overlap_phrases_after)
+            )
+            if changed and not repair_validated:
+                merged = analysis
+                changed = {}
+                after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=_source_text)
+                _overlap_tokens_after = (after.get("signals") or {}).get("source_overlap_tokens") or []
+                _overlap_phrases_after = (after.get("signals") or {}).get("source_overlap_phrases") or []
+            if candidate is None:
+                repair_outcome = "invalid_payload"
+            elif not changed and not updates:
+                repair_outcome = "unchanged"
+            elif changed and repair_validated:
+                repair_outcome = "accepted"
+            elif updates and not changed:
+                repair_outcome = "unchanged"
+            else:
+                repair_outcome = "rejected_post_validation"
             language_meta.update(
                 {
                     "attempted": True,
                     "applied": bool(changed),
+                    "repair_validated": bool(repair_validated),
+                    "repair_outcome": repair_outcome,
                     "blocking_after": after["blocking"],
                     "signals_after": after["signals"],
                     "source_overlap_after": bool(_overlap_tokens_after or _overlap_phrases_after),
