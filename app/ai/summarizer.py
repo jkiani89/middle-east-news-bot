@@ -938,19 +938,28 @@ async def analyze_article(
             after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=_source_text)
             _overlap_tokens_after = (after.get("signals") or {}).get("source_overlap_tokens") or []
             _overlap_phrases_after = (after.get("signals") or {}).get("source_overlap_phrases") or []
-            # Phase 20-A: post-repair validation. A repair is successful only when the
-            # specific flagged residue is actually resolved; an HTTP 200 alone is not
-            # enough. A failed validation reverts to the original output.
-            repair_validated = (
-                not after.get("blocking", False)
-                and not (_overlap_tokens_after or _overlap_phrases_after)
-            )
-            if changed and not repair_validated:
-                merged = analysis
-                changed = {}
-                after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=_source_text)
-                _overlap_tokens_after = (after.get("signals") or {}).get("source_overlap_tokens") or []
-                _overlap_phrases_after = (after.get("signals") or {}).get("source_overlap_phrases") or []
+            # Phase 20-A: post-repair validation. Validate each field that actually
+            # changed, independently of fields that were not repaired. A failed field
+            # is reverted to its original value; other repaired fields are preserved.
+            changed_before = dict(changed)
+            changed_field_valid: dict[str, bool] = {}
+            for field in changed_before:
+                field_text = changed_before[field]
+                field_residue = detect_arabic_residue(field_text, "", source_text=source_text)
+                field_overlap_tokens, field_overlap_phrases = _source_overlap_tokens(
+                    field_text, "", source_text or "", None
+                )
+                changed_field_valid[field] = (
+                    not field_residue.get("blocking", False)
+                    and not (field_overlap_tokens or field_overlap_phrases)
+                )
+            for field in [name for name in changed_before if not changed_field_valid[name]]:
+                changed.pop(field, None)
+            merged = analysis.model_copy(update=changed) if changed else analysis
+            after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=_source_text)
+            _overlap_tokens_after = (after.get("signals") or {}).get("source_overlap_tokens") or []
+            _overlap_phrases_after = (after.get("signals") or {}).get("source_overlap_phrases") or []
+            repair_validated = bool(changed_before) and all(changed_field_valid.values())
             if candidate is None:
                 repair_outcome = "invalid_payload"
             elif not changed and not updates:
