@@ -6,6 +6,7 @@ exclude = [
     ".venv",
     "alembic/versions",
     "scripts/dev_only",
+    "docs/audits",
     "data",
     "__pycache__",
     "*.egg-info",
