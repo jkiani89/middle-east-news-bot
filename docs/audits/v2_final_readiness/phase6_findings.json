@@ -1,0 +1,117 @@
+[
+  {
+    "level": "PASS",
+    "msg": "test_v2_modules.py exit code",
+    "evidence": 0
+  },
+  {
+    "level": "INFO",
+    "msg": "Unit+rollback tests",
+    "evidence": {
+      "total": "37",
+      "passed": "37",
+      "failed": "0"
+    }
+  },
+  {
+    "level": "PASS",
+    "msg": "Validator reproducibility (identical output)",
+    "evidence": 0
+  },
+  {
+    "level": "PASS",
+    "msg": "Validator exit code 0",
+    "evidence": 0
+  },
+  {
+    "level": "PASS",
+    "msg": "audit_v1_integrity exit code",
+    "evidence": 0
+  },
+  {
+    "level": "INFO",
+    "msg": "v1 integrity status",
+    "evidence": "PASS"
+  },
+  {
+    "level": "INFO",
+    "msg": "build_datasets_v2 functions referenced in tests",
+    "evidence": [
+      "_is_solar_hijri_leap",
+      "_validate_gregorian",
+      "_validate_hijri",
+      "_validate_solar_hijri",
+      "inject_arabic_residue",
+      "inject_attribution",
+      "inject_fabricated_claim",
+      "inject_missing_info",
+      "inject_number_mismatch",
+      "inject_semantic_drift",
+      "publish_with_rollback"
+    ]
+  },
+  {
+    "level": "INFO",
+    "msg": "validate_injection_v2 functions referenced in tests",
+    "evidence": [
+      "_digit_script",
+      "validate_record"
+    ]
+  },
+  {
+    "level": "INFO",
+    "msg": "build module public funcs",
+    "evidence": [
+      "Path",
+      "_detect_role",
+      "_digit_script",
+      "_int_to_persian",
+      "_is_ascii_digit",
+      "_is_gregorian_leap",
+      "_is_hijri_leap",
+      "_is_persian_digit",
+      "_is_solar_hijri_leap",
+      "_persian_to_int",
+      "_validate_gregorian",
+      "_validate_hijri",
+      "_validate_solar_hijri",
+      "acquire_lock",
+      "build",
+      "inject_arabic_residue",
+      "inject_attribution",
+      "inject_fabricated_claim",
+      "inject_missing_info",
+      "inject_number_mismatch",
+      "inject_semantic_drift",
+      "parse_translation",
+      "publish_with_rollback",
+      "release_lock",
+      "sha256_file"
+    ]
+  },
+  {
+    "level": "INFO",
+    "msg": "build module funcs not directly tested",
+    "evidence": [
+      "Path",
+      "_detect_role",
+      "_digit_script",
+      "_int_to_persian",
+      "_is_ascii_digit",
+      "_is_gregorian_leap",
+      "_is_hijri_leap",
+      "_is_persian_digit",
+      "_persian_to_int"
+    ]
+  },
+  {
+    "level": "INFO",
+    "msg": "Negative-test keyword presence",
+    "evidence": 6
+  },
+  {
+    "level": "PASS",
+    "msg": "All protected file SHA-256 unchanged",
+    "evidence": 8
+  }
+]

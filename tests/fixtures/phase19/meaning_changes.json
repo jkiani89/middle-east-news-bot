@@ -1,0 +1,174 @@
+[
+  {
+    "case_id": "C-001",
+    "group": "C_meaning_change",
+    "description": "Negation flipped: source negative, Persian positive -> contradicted (injected).",
+    "source_ar": {
+      "title": "لم يدخل السجن",
+      "body": "أفادت مصادر أن منظمة X لم تدخل بند السجن."
+    },
+    "persian": {
+      "headline_fa": "سازمان X وارد بند زندان شد",
+      "summary_fa": "به گفته منابع، سازمان X به بند زندان وارد شد."
+    },
+    "facts": [
+      {
+        "fact_id": "C-001-F1",
+        "record_id": "C-001",
+        "sentence_id": 1,
+        "anchors": {"entities": [{"glossary_id": "org-x", "kind": "organization"}], "figures": [], "dates": []},
+        "polarity": "negative",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": "org-x", "patient": null, "destination": "prison", "source": null, "cause": null},
+        "importance": {"level": "high", "assigned_by": "proposed", "reason": "polarity flip"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 1, "start": 0, "end": 40, "text_excerpt": "لم يدخل السجن"},
+        "status": "contradicted",
+        "evidence": {
+          "source_evidence": {"sentence_id": 1, "start": 0, "end": 40, "text_excerpt": "لم يدخل السجن"},
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 30, "text_excerpt": "سازمان X وارد بند زندان شد"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["entity"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "polarity_mismatch"
+        },
+        "notes": ["injected polarity flip; entity present but polarity differs"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 1, "unsupported_addition": 0, "unknown": 0}
+  },
+  {
+    "case_id": "C-002",
+    "group": "C_meaning_change",
+    "description": "Figure changed: 5 -> 12 (injected).",
+    "source_ar": {
+      "title": "اعتقال 5 أشخاص",
+      "body": "أفادت مصادر أن 5 أشخاص اعتقلوا."
+    },
+    "persian": {
+      "headline_fa": "بازداشت ۱۲ نفر",
+      "summary_fa": "به گفته منابع، ۱۲ نفر بازداشت شدند."
+    },
+    "facts": [
+      {
+        "fact_id": "C-002-F1",
+        "record_id": "C-002",
+        "sentence_id": 1,
+        "anchors": {"entities": [], "figures": [{"value": 5.0, "unit": null, "raw": "5"}], "dates": []},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": null, "patient": null, "destination": null, "source": null, "cause": null},
+        "importance": {"level": "high", "assigned_by": "proposed", "reason": "figure change"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 1, "start": 0, "end": 20, "text_excerpt": "اعتقال 5 أشخاص"},
+        "status": "contradicted",
+        "evidence": {
+          "source_evidence": {"sentence_id": 1, "start": 0, "end": 20, "text_excerpt": "اعتقال 5 أشخاص"},
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 15, "text_excerpt": "بازداشت ۱۲ نفر"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["polarity", "modality"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "figure_mismatch"
+        },
+        "notes": ["injected figure change; anchor present, value differs"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 1, "unsupported_addition": 0, "unknown": 0}
+  },
+  {
+    "case_id": "C-003",
+    "group": "C_meaning_change",
+    "description": "Modality strengthened: alleged -> asserted (injected).",
+    "source_ar": {
+      "title": "ادعى مسؤول أن الهجوم وقع",
+      "body": "ادعى مسؤول أن الهجوم وقع."
+    },
+    "persian": {
+      "headline_fa": "حمله رخ داد",
+      "summary_fa": "حمله رخ داد."
+    },
+    "facts": [
+      {
+        "fact_id": "C-003-F1",
+        "record_id": "C-003",
+        "sentence_id": 1,
+        "anchors": {"entities": [], "figures": [], "dates": []},
+        "polarity": "positive",
+        "modality": "alleged",
+        "attribution": "official",
+        "event_type": "speech",
+        "roles": {"agent": "official", "patient": null, "destination": null, "source": null, "cause": null},
+        "importance": {"level": "medium", "assigned_by": "proposed", "reason": "certainty strengthened"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 1, "start": 0, "end": 30, "text_excerpt": "ادعى مسؤول أن الهجوم وقع"},
+        "status": "contradicted",
+        "evidence": {
+          "source_evidence": {"sentence_id": 1, "start": 0, "end": 30, "text_excerpt": "ادعى مسؤول أن الهجوم وقع"},
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 10, "text_excerpt": "حمله رخ داد"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["polarity", "attribution"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "modality_mismatch"
+        },
+        "notes": ["injected modality strengthening; entity/attribution present but certainty changed"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 1, "unsupported_addition": 0, "unknown": 0}
+  },
+  {
+    "case_id": "C-004",
+    "group": "C_meaning_change",
+    "description": "Verb/role change unprovable in v1 -> unknown (injected).",
+    "source_ar": {
+      "title": "هجم X على Y",
+      "body": "هجمت منظمة X على منظمة Y."
+    },
+    "persian": {
+      "headline_fa": "سازمان X از سازمان Y حمایت کرد",
+      "summary_fa": "به گفته منابع، سازمان X از سازمان Y حمایت کرد."
+    },
+    "facts": [
+      {
+        "fact_id": "C-004-F1",
+        "record_id": "C-004",
+        "sentence_id": 1,
+        "anchors": {"entities": [{"glossary_id": "org-x", "kind": "organization"}, {"glossary_id": "org-y", "kind": "organization"}], "figures": [], "dates": []},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": "org-x", "patient": "org-y", "destination": null, "source": null, "cause": null},
+        "importance": {"level": "high", "assigned_by": "proposed", "reason": "verb/role change"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 1, "start": 0, "end": 25, "text_excerpt": "هجمت منظمة X على منظمة Y"},
+        "status": "unknown",
+        "evidence": {
+          "source_evidence": {"sentence_id": 1, "start": 0, "end": 25, "text_excerpt": "هجمت منظمة X على منظمة Y"},
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 35, "text_excerpt": "سازمان X از سازمان Y حمایت کرد"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["entity", "polarity", "modality"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": ""
+        },
+        "notes": ["injected verb/role change; event and roles unverifiable in v1 -> unknown"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 0, "unsupported_addition": 0, "unknown": 1}
+  }
+]

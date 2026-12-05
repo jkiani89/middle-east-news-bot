@@ -1,0 +1,311 @@
+{
+  "version": 1,
+  "phase": "phase19_step7_second_pilot",
+  "selection_rule": {
+    "data": "V2 Track1/Track2 clean records only (read-only)",
+    "ordering": "records sorted by record_id; facts in source order",
+    "excluded": "first pilot 8 exact (record_id, fact_id)",
+    "categories": "first 3 distinct base records per status: contradicted, omitted, unknown",
+    "no_cherry_picking": true,
+    "machine_is_not_ground_truth": true,
+    "human_judging": "not started; pending separate approval"
+  },
+  "human_criteria": [
+    "preserved: Persian counterpart exists with matching anchors",
+    "partially_preserved: core event preserved but some details omitted/changed",
+    "omitted: no Persian counterpart found",
+    "contradicted: Persian counterpart exists but conflicts on a verifiable dimension",
+    "not_judgable: insufficient context to decide"
+  ],
+  "limitations": [
+    "Single annotator pilot; no statistical validity claimed.",
+    "Machine statuses are predictions, not ground truth.",
+    "Clean records only; perturbed variants excluded."
+  ],
+  "samples": [
+    {
+      "sample_id": "S1",
+      "record_id": "T1-10960-clean",
+      "fact_id": "T1-10960-clean:s1:f1",
+      "base_record": "T1-10960",
+      "machine_status": "contradicted",
+      "status_reason": "figure_mismatch",
+      "candidates_count": 2,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "طهران- أعلن وزير الخارجية الإيراني عباس عراقجي الخميس أن الوسطاء القطريين والباكستانيين يواصلون نقل الأفكار والمقترحات بين طهران وواشنطن، معتبرا أنها قد تفتح مسارات للحل، لكنه أكد أن موقف بلاده الأساسي لم يتغير، وأن فتح مضيق هرمز مرتبط بتلبية مطالبها.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "term-hormuz",
+            "kind": "term",
+            "surface_source": null,
+            "surface_persian": "تنگه هرمز"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": "به گزارش الجزیره عربی، عباس عراقجی، وزیر خارجه ایران، اعلام کرد که میانجیگران قطری و پاکستانی همچنان در حال انتقال ایده‌ها و پیشنهادها میان تهران و واشنگتن هستند، اما موقف اصلی ایران تغییر نکرده و بازگشایی تنگه هرمز منوط به برآورده شدن مطالبات این کشور است. به ادعای یک مصدر مطلع ایرانی، ایران و عمان بر سر تعیین یک ممر ملاحی سوم در تنگه هرمز توافق کرده‌اند، اما امضای آن تا پیش از پذیرش شرایط هفت‌گانه ایران از سوی ایالات متحده آمریکا به تعویق افتاده است.",
+      "identity_anchors": [
+        "term-hormuz"
+      ],
+      "source_title": "تفاهم هرمز.. ما الذي يعطل الاتفاق بين طهران وواشنطن؟",
+      "persian_headline": "عباس عراقجی: تلاش میانجیگران برای حل‌وفصل اختلافات تهران و واشنگتن ادامه دارد",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "S2",
+      "record_id": "T1-2946-clean",
+      "fact_id": "T1-2946-clean:s11:f3",
+      "base_record": "T1-2946",
+      "machine_status": "contradicted",
+      "status_reason": "figure_mismatch",
+      "candidates_count": 1,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "- أعلن الناطق باسم قوات التحالف اعتراض وتدمير مسيّرة في منطقة الرياض أطلقتها جماعة الحوثيين.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "term-drone",
+            "kind": "term",
+            "surface_source": null,
+            "surface_persian": "پهپاد"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": "به گزارش الجزیره عربی، تحولات نظامی در یمن با وقوع انفجارهایی در صنعا و درگیری میان نیروهای دولتی و گروه انصارالله (حوثی‌ها) در جبهه‌های مختلف از جمله تعز، مرب و الجوف تشدید شده است. متعاقب این تحولات، سخنگوی نظامی الحوثی‌ها مدعی شد که دو ایستگاه پمپاژ در خط لوله نفت «شرق-غرب» در غرب ریاض با پنج پهپاد مورد هدف قرار گرفته و حریق بزرگی رخ داده است، و ائتلاف نیز از انهدام یک پهپاد در منطقه ریاض خبر داد.",
+      "identity_anchors": [
+        "term-drone"
+      ],
+      "source_title": "اليمن مباشر.. انفجارات تهز صنعاء والحوثيون يستهدفون خط \"شرق غرب\" بالسعودية",
+      "persian_headline": "انفجارها در صنعا و ادعای الحوثی‌ها درباره حمله به خط لوله نفتی در عربستان سعودی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "S3",
+      "record_id": "T2-10960",
+      "fact_id": "T2-10960:s1:f1",
+      "base_record": "T2-10960",
+      "machine_status": "contradicted",
+      "status_reason": "figure_mismatch",
+      "candidates_count": 2,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "طهران- أعلن وزير الخارجية الإيراني عباس عراقجي الخميس أن الوسطاء القطريين والباكستانيين يواصلون نقل الأفكار والمقترحات بين طهران وواشنطن، معتبرا أنها قد تفتح مسارات للحل، لكنه أكد أن موقف بلاده الأساسي لم يتغير، وأن فتح مضيق هرمز مرتبط بتلبية مطالبها.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "term-hormuz",
+            "kind": "term",
+            "surface_source": null,
+            "surface_persian": "تنگه هرمز"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": "به گزارش الجزیره عربی، عباس عراقجی، وزیر امور خارجه ایران، اعلام کرد که میانجیگران قطری و پاکستانی به انتقال پیشنهادها میان تهران و ایالات متحده آمریکا ادامه می‌دهند، اما موضع اصلی ایران تغییری نکرده و بازگشایی تنگه هرمز منوط به پذیرش مطالبات این کشور است. از سوی دیگر، یک مصدر ایرانی آگاه به الجزیره نت گفت که ایران و عمان به توافقی درباره تعیین یک ممر ملاحی سوم در تنگه هرمز دست یافته‌اند، اما امضای آن منوط به پذیرش شروط هفت‌گانه تهران از سوی ایالات متحده است.",
+      "identity_anchors": [
+        "term-hormuz"
+      ],
+      "source_title": "تفاهم هرمز.. ما الذي يعطل الاتفاق بين طهران وواشنطن؟",
+      "persian_headline": "عباس عراقجی: تلاش میانجیگران برای حل‌وفصل مسائل میان تهران و واشنطن ادامه دارد",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "S4",
+      "record_id": "T1-10485-clean",
+      "fact_id": "T1-10485-clean:s1:f1",
+      "base_record": "T1-10485",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "تستعد ملايين الأسر في بريطانيا لارتفاع فواتير الغاز والكهرباء في ذروة الشتاء، بعدما أعلنت هيئة تنظيم الطاقة أوفجيم أمس الأربعاء رفع سقف الأسعار 26% من مطلع يناير/كانون الثاني 2027.",
+      "source_anchors": {
+        "figures": [
+          {
+            "value": 26.0,
+            "unit": null,
+            "raw": "26.0"
+          }
+        ],
+        "dates": [
+          "چهارشنبه"
+        ]
+      },
+      "persian_candidate_excerpt": null,
+      "identity_anchors": [],
+      "source_title": "قفزة أسعار الطاقة في بريطانيا تثقل كاهل الأسر وتختبر دعم الحكومة",
+      "persian_headline": "افزایش قیمت انرژی در بریتانیا و واکنش مجلس عوام به حمایت‌های دولتی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "S5",
+      "record_id": "T1-10769-clean",
+      "fact_id": "T1-10769-clean:s5:f1",
+      "base_record": "T1-10769",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وفي خطوة غير مسبوقة منذ الحرب الباردة، أرسلت وزارة الدفاع البريطانية رسائل إلى نحو 100 ألف من أفراد الاحتياط الإستراتيجي، تطلب منهم الاستعداد لاحتمال استدعائهم للخدمة إذا اقتضت الظروف ذلك.",
+      "source_anchors": {
+        "figures": [
+          {
+            "value": 100000.0,
+            "unit": null,
+            "raw": "100000.0"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": null,
+      "identity_anchors": [],
+      "source_title": "تأهب للاحتياط وقدماء المحاربين وطائرات بالملاجئ.. لماذا تستعد بريطانيا للحرب؟",
+      "persian_headline": "آمادگی نظامی بریتانیا؛ استدعای احتمالی نیروهای ذخیره و تحصین پایگاه‌ها در برابر تهدیدات امنیتی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "S6",
+      "record_id": "T1-10828-clean",
+      "fact_id": "T1-10828-clean:s1:f1",
+      "base_record": "T1-10828",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "عدّت رئيسة الاتحاد النرويجي لكرة القدم ليزه كلافينيس أن الإطاحة بالسويسري جياني إنفانتينو من رئاسة الاتحاد الدولي لكرة القدم (فيفا) ستكون \"صعبة\"، رغم استمرار المنافسة على المنصب قبل الانتخابات المقررة في مارس/آذار 2027.",
+      "source_anchors": {
+        "dates": [
+          "مارس"
+        ]
+      },
+      "persian_candidate_excerpt": null,
+      "identity_anchors": [],
+      "source_title": "\"مهمة صعبة\".. رئيسة الاتحاد النرويجي تكشف حسابات الإطاحة بإنفانتينو من رئاسة الفيفا",
+      "persian_headline": "رئیس فدراسیون فوتبال نروژ: برکناری اینفانتینو از ریاست فیفا دشوار است",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "S7",
+      "record_id": "T1-12697-clean",
+      "fact_id": "T1-12697-clean:s6:f4",
+      "base_record": "T1-12697",
+      "machine_status": "unknown",
+      "status_reason": "anchor_not_located",
+      "candidates_count": 1,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وفي حين تتراجع قدرة الناس على مقاومة قسوة الظروف، تتزايد المخاوف على حياتهم، حيث أودى المنخفض الجوي الذي ضرب القطاع مطلع الشهر الجاري بحياة عدة أشخاص، وخلف أضرارا كبيرة، إذ أكد تقرير لمكتب الأمم المتحدة للشؤون الإنسانية (أوتشا)، تضرر مساكن 46 ألف أسرة.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "united-nations",
+            "kind": "organization",
+            "surface_source": null,
+            "surface_persian": "سازمان ملل متحد"
+          }
+        ],
+        "figures": [
+          {
+            "value": 46000.0,
+            "unit": null,
+            "raw": "46000.0"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": "به گزارش سازمان ملل متحد و کمیته اضطراب زمستانی در غزه، اسرائیل از ورود خیمه‌ها، تجهیزات گرمایشی و کمک‌های بشردوستانه جلوگیری می‌کند و مانع از اجرای مفاد بشردوستانه طرح صلح دونالد ترمب رئیس‌جمهور ایالات متحده آمریکا می‌شود.",
+      "identity_anchors": [
+        "united-nations"
+      ],
+      "source_title": "1.4 مليون يعيشون في 200 ألف خيمة مهترئة.. نازحو غزة بمواجهة قسوة الشتاء الرابع",
+      "persian_headline": "وضعیت دشوار آوارگان غزه در آستانه فصل سرما و کمبود چادر و تجهیزات گرمایشی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "S8",
+      "record_id": "T1-2140-clean",
+      "fact_id": "T1-2140-clean:s2:f2",
+      "base_record": "T1-2140",
+      "machine_status": "unknown",
+      "status_reason": "anchor_not_located",
+      "candidates_count": 1,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وأبدى قاليباف، خلال اتصال هاتفي مع رئيس مجلس النواب اللبناني نبيه بري، اهتمام إيران بالملف اللبناني، ضمن متابعة مطالبها وشروطها خلال مسار المفاوضات مع الولايات المتحدة.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "united-states",
+            "kind": "country",
+            "surface_source": null,
+            "surface_persian": "ایالات متحده آمریکا"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": "محمدباقر قالیباف، رئیس مجلس شورای اسلامی ایران، در گفتگوی تلفنی با نبيه بری، رئیس مجلس نمایندگان لبنان، اظهار داشت که تا زمانی که جنگ اسرائیل علیه لبنان پایان نیابد، منطقه به آرامش نخواهد رسید. او تأکید کرد که این موضوع در جریان پیگیری مطالبات ایران در مسیر مذاکرات با ایالات متحده آمریکا نیز مدنظر قرار دارد.",
+      "identity_anchors": [
+        "united-states"
+      ],
+      "source_title": "قاليباف: لا هدوء في المنطقة قبل إنهاء الحرب الإسرائيلية على لبنان",
+      "persian_headline": "قالیباف: بازگشت آرامش به منطقه در گرو پایان جنگ اسرائیل علیه لبنان است",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "S9",
+      "record_id": "T1-2896-clean",
+      "fact_id": "T1-2896-clean:s4:f2",
+      "base_record": "T1-2896",
+      "machine_status": "unknown",
+      "status_reason": "anchor_not_located",
+      "candidates_count": 1,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وحمّلت حماس الاحتلال \"المسؤولية الكاملة عن سلامة الأسيرات\"، ودعت اللجنة الدولية للصليب الأحمر والأمم المتحدة والمؤسسات الحقوقية إلى \"التحرك العاجل لوقف هذه الانتهاكات، وفتح تحقيق دولي لمحاسبة المسؤولين عنها، وعدم الاكتفاء ببيانات الإدانة أو الصمت أمام جرائم الاحتلال المتواصلة بحق الأسرى والأسيرات\".",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "united-nations",
+            "kind": "organization",
+            "surface_source": null,
+            "surface_persian": "سازمان ملل متحد"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": "به ادعای جنبش مقاومت اسلامی (حماس) و دفتر اعلام الاسیر، مدیریت زندان الدامون اسرائیل اسیران زن فلسطینی را وادار کرده است تا حجاب خود را بردارند و تحت تهدید و ضرب‌وشتم عکس‌برداری شوند. حماس ضمن محکوم کردن این اقدام، مسئولیت کامل سلامت اسیران را متوجه اسرائیل دانست و خواستار مداخله فوری نهادهای بین‌المللی از جمله کمیته بین‌المللی صلیب سرخ و سازمان ملل متحد شد.",
+      "identity_anchors": [
+        "united-nations"
+      ],
+      "source_title": "نُزع حجابهن وصُوّرن تحت التهديد.. حماس تندد باعتداء جديد على أسيرات في سجن الدامون",
+      "persian_headline": "حماس مدیریت زندان‌های اسرائیل را به اجبار اسیران زن در زندان الدامون به برداشتن حجاب متهم کرد",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    }
+  ],
+  "pilot_summary": {
+    "total_samples": 9,
+    "machine_status_counts": {
+      "contradicted": 3,
+      "omitted": 3,
+      "unknown": 3
+    }
+  }
+}

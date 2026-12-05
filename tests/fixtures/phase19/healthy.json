@@ -1,0 +1,88 @@
+[
+  {
+    "case_id": "A-001",
+    "group": "A_healthy",
+    "description": "Healthy preservation: organization + figure + polarity preserved (injected).",
+    "source_ar": {
+      "title": "منظمة X دخلت السجن",
+      "body": "أفادت مصادر أن منظمة X دخلت بند السجن وتم اعتقال 5 أشخاص."
+    },
+    "persian": {
+      "headline_fa": "سازمان X وارد بند زندان شد",
+      "summary_fa": "به گفته منابع، سازمان X به بند زندان وارد شد و ۵ نفر بازداشت شدند."
+    },
+    "facts": [
+      {
+        "fact_id": "A-001-F1",
+        "record_id": "A-001",
+        "sentence_id": 1,
+        "anchors": {"entities": [{"glossary_id": "org-x", "kind": "organization"}], "figures": [{"value": 5.0, "unit": null, "raw": "5"}], "dates": []},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": "org-x", "patient": null, "destination": "prison", "source": null, "cause": null},
+        "importance": {"level": "high", "assigned_by": "proposed", "reason": "agent of a security event"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 1, "start": 0, "end": 40, "text_excerpt": "منظمة X دخلت بند السجن"},
+        "status": "preserved",
+        "evidence": {
+          "source_evidence": {"sentence_id": 1, "start": 0, "end": 40, "text_excerpt": "منظمة X دخلت بند السجن"},
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 30, "text_excerpt": "سازمان X به بند زندان وارد شد"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["entity", "figure", "polarity", "modality"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": ""
+        },
+        "notes": ["injected healthy case; no error expected"]
+      }
+    ],
+    "expected_summary": {"preserved": 1, "partially_preserved": 0, "omitted": 0, "contradicted": 0, "unsupported_addition": 0, "unknown": 0}
+  },
+  {
+    "case_id": "A-002",
+    "group": "A_healthy",
+    "description": "Healthy preservation: alleged claim preserved with attribution (injected).",
+    "source_ar": {
+      "title": "ادعى مسؤول أن الهجوم وقع",
+      "body": "ادعى مسؤول حكومي أن الهجوم وقع في 2021."
+    },
+    "persian": {
+      "headline_fa": "یک مقام ادعا کرد حمله رخ داده است",
+      "summary_fa": "به ادعای یک مقام دولتی، حمله در سال ۲۰۲۱ رخ داده است."
+    },
+    "facts": [
+      {
+        "fact_id": "A-002-F1",
+        "record_id": "A-002",
+        "sentence_id": 1,
+        "anchors": {"entities": [], "figures": [], "dates": ["2021"]},
+        "polarity": "positive",
+        "modality": "alleged",
+        "attribution": "official",
+        "event_type": "speech",
+        "roles": {"agent": "official", "patient": null, "destination": null, "source": null, "cause": null},
+        "importance": {"level": "medium", "assigned_by": "proposed", "reason": "attribution of a claim"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": {"sentence_id": 1, "start": 0, "end": 30, "text_excerpt": "ادعى مسؤول أن الهجوم وقع"},
+        "status": "preserved",
+        "evidence": {
+          "source_evidence": {"sentence_id": 1, "start": 0, "end": 30, "text_excerpt": "ادعى مسؤول أن الهجوم وقع"},
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 35, "text_excerpt": "به ادعای یک مقام دولتی، حمله رخ داده است"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["date", "polarity", "modality", "attribution"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": ""
+        },
+        "notes": ["injected healthy case; attribution and modality preserved"]
+      }
+    ],
+    "expected_summary": {"preserved": 1, "partially_preserved": 0, "omitted": 0, "contradicted": 0, "unsupported_addition": 0, "unknown": 0}
+  }
+]

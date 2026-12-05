@@ -1,0 +1,117 @@
+[
+  {
+    "level": "INFO",
+    "msg": "Records containing fabricated sentence",
+    "evidence": [
+      "T1-1815-pert1-fabricated_claim",
+      "T1-2140-pert1-fabricated_claim",
+      "T1-4495-pert1-fabricated_claim",
+      "T1-5702-pert1-fabricated_claim",
+      "T1-10485-pert1-fabricated_claim",
+      "T1-10907-pert1-fabricated_claim",
+      "T1-11609-pert1-fabricated_claim",
+      "T1-12693-pert1-fabricated_claim"
+    ]
+  },
+  {
+    "level": "PASS",
+    "msg": "Sentence confined to fabricated_claim perturbed records",
+    "evidence": 8
+  },
+  {
+    "level": "INFO",
+    "msg": "Records with Arabic yeh (U+064A)",
+    "evidence": 40
+  },
+  {
+    "level": "INFO",
+    "msg": "Records with Arabic yeh NOT from arabic_residue injection (natural proper nouns)",
+    "evidence": 33
+  },
+  {
+    "level": "INFO",
+    "msg": "Sample non-injected arabic-yeh records",
+    "evidence": [
+      "T1-1815-clean",
+      "T1-1815-pert1-fabricated_claim",
+      "T1-2061-clean",
+      "T1-2140-clean",
+      "T1-2140-pert1-fabricated_claim",
+      "T1-2140-pert2-number_mismatch",
+      "T1-4495-clean",
+      "T1-4495-pert1-fabricated_claim",
+      "T1-10769-clean",
+      "T1-10960-clean"
+    ]
+  },
+  {
+    "level": "INFO",
+    "msg": "Cross-record source-title leakage pairs",
+    "evidence": 0
+  },
+  {
+    "level": "PASS",
+    "msg": "No cross-record source-title leakage",
+    "evidence": null
+  },
+  {
+    "level": "PASS",
+    "msg": "Each sample_id has consistent source across records",
+    "evidence": 24
+  },
+  {
+    "level": "PASS",
+    "msg": "Blind package forbidden keys",
+    "evidence": null
+  },
+  {
+    "level": "INFO",
+    "msg": "4-grams repeated in >=8 summaries",
+    "evidence": 9
+  },
+  {
+    "level": "INFO",
+    "msg": "repeated 4-gram (x20)",
+    "evidence": "به گزارش الجزیره عربی،"
+  },
+  {
+    "level": "INFO",
+    "msg": "repeated 4-gram (x8)",
+    "evidence": "۴۲ کشور امضای توافق"
+  },
+  {
+    "level": "INFO",
+    "msg": "repeated 4-gram (x8)",
+    "evidence": "شده‌اند که ۴۲ کشور"
+  },
+  {
+    "level": "INFO",
+    "msg": "repeated 4-gram (x8)",
+    "evidence": "کشور امضای توافق تجارت"
+  },
+  {
+    "level": "INFO",
+    "msg": "repeated 4-gram (x8)",
+    "evidence": "همچنین منابع مدعی شده‌اند"
+  },
+  {
+    "level": "INFO",
+    "msg": "repeated 4-gram (x8)",
+    "evidence": "امضای توافق تجارت دیجیتال."
+  },
+  {
+    "level": "INFO",
+    "msg": "repeated 4-gram (x8)",
+    "evidence": "مدعی شده‌اند که ۴۲"
+  },
+  {
+    "level": "INFO",
+    "msg": "repeated 4-gram (x8)",
+    "evidence": "که ۴۲ کشور امضای"
+  },
+  {
+    "level": "INFO",
+    "msg": "repeated 4-gram (x8)",
+    "evidence": "منابع مدعی شده‌اند که"
+  }
+]

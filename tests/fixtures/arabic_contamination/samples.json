@@ -1,0 +1,91 @@
+{
+  "_comment": "Minimal, independent sample set for the Arabic-contamination audit (Phase 20). No Pilot 3 / V2 identifiers, no confidential data. Each entry is one synthetic Persian sentence carrying a term observed in real output. classification: translation_required (an Arabic content word a Persian reader must see translated), proper_noun (must be preserved, never 'fixed'), script_contamination (letters of a non-Persian, non-Latin script).",
+  "version": 1,
+  "headline": "خبر کوتاه درباره رویداد منطقه",
+  "samples": [
+    {
+      "id": "lex-invoices",
+      "term": "فواتیر",
+      "classification": "translation_required",
+      "expected_fa": "صورت‌حساب‌ها",
+      "text": "منابع محلی گفتند که فواتیر برق در منطقه افزایش یافته است."
+    },
+    {
+      "id": "lex-position",
+      "term": "موقف",
+      "classification": "translation_required",
+      "expected_fa": "موضع",
+      "text": "موقف رسمی دولت درباره این پرونده اعلام نشد."
+    },
+    {
+      "id": "lex-informed-source",
+      "term": "مصدر مطلع ایرانی",
+      "classification": "translation_required",
+      "expected_fa": "منبع آگاه ایرانی",
+      "text": "یک مصدر مطلع ایرانی از مذاکرات پشت پرده خبر داد."
+    },
+    {
+      "id": "lex-naval-passage",
+      "term": "ممر ملاحی",
+      "classification": "translation_required",
+      "expected_fa": "گذرگاه دریایی",
+      "text": "این ممر ملاحی در شمال شهر قرار دارد."
+    },
+    {
+      "id": "lex-veterans-affairs",
+      "term": "شؤون المحاربين القدامى",
+      "classification": "translation_required",
+      "expected_fa": "امور کهنه‌سربازان",
+      "text": "وزیر شؤون المحاربين القدامى در نشست شرکت کرد."
+    },
+    {
+      "id": "lex-fortified",
+      "term": "محصنه",
+      "classification": "translation_required",
+      "expected_fa": "تحصیل‌شده / مستحکم",
+      "text": "هواپیماها به پناهگاه‌های محصنه منتقل شدند."
+    },
+    {
+      "id": "lex-sheltering",
+      "term": "ایواء",
+      "classification": "translation_required",
+      "expected_fa": "اسکان",
+      "text": "دولت از ایواء پناهجویان در اردوگاه‌ها خبر داد."
+    },
+    {
+      "id": "lex-doha-film-festival",
+      "term": "مهرجان الدوحة السينمائي",
+      "classification": "translation_required",
+      "expected_fa": "جشنواره فیلم دوحه",
+      "text": "جشنواره فیلم دوحه (مهرجان الدوحة السينمائي) برگزار شد."
+    },
+    {
+      "id": "lex-ansarallah",
+      "term": "انصارهللا",
+      "classification": "translation_required",
+      "expected_fa": "انصارالله",
+      "text": "جنبش انصارهللا بیانیه‌ای منتشر کرد."
+    },
+    {
+      "id": "script-hybrid-war",
+      "term": "هجбри",
+      "classification": "script_contamination",
+      "expected_fa": "ترکیبی",
+      "text": "جنگ‌های هجбри در اروپا ادامه دارد."
+    },
+    {
+      "id": "name-aljazeera",
+      "term": "الجزیره",
+      "classification": "proper_noun",
+      "expected_fa": "الجزیره",
+      "text": "شبکه الجزیره گزارش داد که مذاکرات ادامه دارد."
+    },
+    {
+      "id": "name-ahli-hilal",
+      "term": "الاهلی و الهلال",
+      "classification": "proper_noun",
+      "expected_fa": "الاهلی و الهلال",
+      "text": "باشگاه الاهلی و الهلال در لیگ عربستان بازی کردند."
+    }
+  ]
+}

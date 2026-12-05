@@ -1,0 +1,182 @@
+[
+  {
+    "case_id": "D-001",
+    "group": "D_addition",
+    "description": "Unsupported addition: new organization not in source (injected).",
+    "contract_status": "unproven_example",
+    "audit_note": "No source_evidence/source_search_coverage: 'no registered anchor' is not proof of absence in source; status kept as registered value only.",
+    "source_ar": {
+      "title": "وقوع الهجوم",
+      "body": "وقوع الهجوم في 2021."
+    },
+    "persian": {
+      "headline_fa": "سازمان Y اعلام کرد حمله رخ داد",
+      "summary_fa": "به گفته سازمان Y، حمله در سال ۲۰۲۱ رخ داد."
+    },
+    "facts": [
+      {
+        "fact_id": "D-001-F1",
+        "record_id": "D-001",
+        "sentence_id": 1,
+        "anchors": {"entities": [{"glossary_id": "org-y", "kind": "organization"}], "figures": [], "dates": []},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": "org-y",
+        "event_type": "speech",
+        "roles": {"agent": "org-y", "patient": null, "destination": null, "source": null, "cause": null},
+        "importance": {"level": "medium", "assigned_by": "proposed", "reason": "unsupported addition of org"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": null,
+        "status": "unsupported_addition",
+        "evidence": {
+          "source_evidence": null,
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 25, "text_excerpt": "سازمان Y اعلام کرد حمله رخ داد"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": [],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "unsupported_addition_no_source_anchor"
+        },
+        "notes": ["injected unsupported addition; no source anchor for org-y (source_search_coverage not yet in schema)", "UNPROVEN EXAMPLE: no source_evidence/source_search_coverage; 'no registered anchor' is not proof of absence in source"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 0, "unsupported_addition": 1, "unknown": 0}
+  },
+  {
+    "case_id": "D-002",
+    "group": "D_addition",
+    "description": "Unsupported addition: new figure not in source (injected).",
+    "contract_status": "unproven_example",
+    "audit_note": "No source_evidence/source_search_coverage: 'no registered anchor' is not proof of absence in source; status kept as registered value only.",
+    "source_ar": {
+      "title": "وقوع الهجوم",
+      "body": "وقوع الهجوم."
+    },
+    "persian": {
+      "headline_fa": "۱۲ کشته در حمله",
+      "summary_fa": "در حمله ۱۲ نفر کشته شدند."
+    },
+    "facts": [
+      {
+        "fact_id": "D-002-F1",
+        "record_id": "D-002",
+        "sentence_id": 1,
+        "anchors": {"entities": [], "figures": [{"value": 12.0, "unit": null, "raw": "12"}], "dates": []},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": null, "patient": null, "destination": null, "source": null, "cause": null},
+        "importance": {"level": "high", "assigned_by": "proposed", "reason": "unsupported addition of figure"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": null,
+        "status": "unsupported_addition",
+        "evidence": {
+          "source_evidence": null,
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 15, "text_excerpt": "۱۲ کشته در حمله"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["figure"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "unsupported_addition_no_source_anchor"
+        },
+        "notes": ["injected unsupported addition of figure; no source anchor (source_search_coverage not yet in schema)", "UNPROVEN EXAMPLE: no source_evidence/source_search_coverage; 'no registered anchor' is not proof of absence in source"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 0, "unsupported_addition": 1, "unknown": 0}
+  },
+  {
+    "case_id": "D-003",
+    "group": "D_addition",
+    "description": "Unsupported addition: new date not in source (injected).",
+    "contract_status": "unproven_example",
+    "audit_note": "No source_evidence/source_search_coverage: 'no registered anchor' is not proof of absence in source; status kept as registered value only.",
+    "source_ar": {
+      "title": "وقوع الهجوم",
+      "body": "وقوع الهجوم."
+    },
+    "persian": {
+      "headline_fa": "حمله در ۲۰۲۱",
+      "summary_fa": "حمله در سال ۲۰۲۱ رخ داد."
+    },
+    "facts": [
+      {
+        "fact_id": "D-003-F1",
+        "record_id": "D-003",
+        "sentence_id": 1,
+        "anchors": {"entities": [], "figures": [], "dates": ["2021"]},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": null, "patient": null, "destination": null, "source": null, "cause": null},
+        "importance": {"level": "medium", "assigned_by": "proposed", "reason": "unsupported addition of date"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": null,
+        "status": "unsupported_addition",
+        "evidence": {
+          "source_evidence": null,
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 12, "text_excerpt": "حمله در ۲۰۲۱"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": ["date"],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "unsupported_addition_no_source_anchor"
+        },
+        "notes": ["injected unsupported addition of date; no source anchor", "UNPROVEN EXAMPLE: no source_evidence/source_search_coverage; 'no registered anchor' is not proof of absence in source"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 0, "unsupported_addition": 1, "unknown": 0}
+  },
+  {
+    "case_id": "D-004",
+    "group": "D_addition",
+    "description": "Unsupported addition: new cause/result not in source (injected).",
+    "contract_status": "unproven_example",
+    "audit_note": "No source_evidence/source_search_coverage: 'no registered anchor' is not proof of absence in source; status kept as registered value only.",
+    "source_ar": {
+      "title": "وقوع الهجوم",
+      "body": "وقوع الهجوم."
+    },
+    "persian": {
+      "headline_fa": "حمله به دلیل اختلافات رخ داد",
+      "summary_fa": "حمله به دلیل اختلافات سیاسی رخ داد."
+    },
+    "facts": [
+      {
+        "fact_id": "D-004-F1",
+        "record_id": "D-004",
+        "sentence_id": 1,
+        "anchors": {"entities": [], "figures": [], "dates": []},
+        "polarity": "positive",
+        "modality": "asserted",
+        "attribution": null,
+        "event_type": "physical_action",
+        "roles": {"agent": null, "patient": null, "destination": null, "source": null, "cause": "political dispute"},
+        "importance": {"level": "medium", "assigned_by": "proposed", "reason": "unsupported addition of cause"},
+        "annotation_origin": "injected",
+        "confidence": 1.0,
+        "source_span": null,
+        "status": "unsupported_addition",
+        "evidence": {
+          "source_evidence": null,
+          "persian_evidence": {"sentence_id": 1, "start": 0, "end": 30, "text_excerpt": "حمله به دلیل اختلافات سیاسی رخ داد"},
+          "persian_text_scope": "summary",
+          "evidence_status": "located",
+          "search_coverage": null,
+          "matched_dimensions": [],
+          "unverified_dimensions": ["event", "roles", "cause", "tense_order", "relations"],
+          "status_reason": "unsupported_addition_no_source_anchor"
+        },
+        "notes": ["injected unsupported addition of cause; cause unverifiable but addition is a new claim", "UNPROVEN EXAMPLE: no source_evidence/source_search_coverage; 'no registered anchor' is not proof of absence in source"]
+      }
+    ],
+    "expected_summary": {"preserved": 0, "partially_preserved": 0, "omitted": 0, "contradicted": 0, "unsupported_addition": 1, "unknown": 0}
+  }
+]

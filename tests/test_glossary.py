@@ -324,3 +324,45 @@ def test_arabic_editorial_audit_glossary_entries_do_not_false_match() -> None:
     assert match_entries(glossary, "توديع الضيوف في المطار") == []
     assert match_entries(glossary, "تقرير اقتصادي عام عن الأسواق الخليجية") == []
     assert match_entries(glossary, "گزارش هواشناسی تهران و وضعیت ترافیک") == []
+def test_new_name_entries_are_present_and_usable() -> None:
+    """C-3: Canada, Volkswagen and Great Wall Motor are approved name entries.
+
+    Each one is a name entry (not a prompt-only term) with a Persian canonical form and
+    both a Latin and an Arabic source form, so an English article and an Arabic one get
+    the same spelling guidance.
+    """
+    glossary = load_glossary()
+    by_id = {entry.id: entry for entry in glossary.entries}
+
+    assert by_id["canada"].kind == "country"
+    assert by_id["canada"].canonical_fa == "کانادا"
+    assert by_id["volkswagen"].kind == "organization"
+    assert by_id["volkswagen"].canonical_fa == "فولکس‌واگن"
+    assert by_id["great-wall-motor"].kind == "organization"
+    assert by_id["great-wall-motor"].canonical_fa == "گریت وال موتور"
+    for entry_id, latin, arabic in (
+        ("canada", "Canada", "كندا"),
+        ("volkswagen", "Volkswagen", "فولكس فاجن"),
+        ("great-wall-motor", "Great Wall Motors", "جريت وول"),
+    ):
+        entry = by_id[entry_id]
+        assert entry.review_required is False
+        assert latin in entry.source_forms
+        assert arabic in entry.source_forms
+        assert all(form.strip() for form in entry.source_forms)
+
+
+def test_new_name_entries_match_their_own_names_and_not_the_china_wall() -> None:
+    """C-3: the guidance follows the text, and the Great Wall of China stays itself."""
+    glossary = load_glossary()
+
+    assert [e.id for e in match_entries(glossary, "Canada imposed tariffs on EV imports")] == ["canada"]
+    assert [e.id for e in match_entries(glossary, "أعلنت كندا عن رسوم جمركية")] == ["canada"]
+    assert [e.id for e in match_entries(glossary, "فولكس فاجن توقف الإنتاج")] == ["volkswagen"]
+    assert [e.id for e in match_entries(glossary, "جريت وول تسجل أرباحا قياسية")] == ["great-wall-motor"]
+    # The wall is not the carmaker: the entry must not fire on the landmark.
+    assert match_entries(glossary, "Great Wall of China attracts tourists") == []
+
+    block, meta = glossary_for_prompt("Volkswagen reported record sales")
+    assert "فولکس" in block
+    assert "volkswagen" in meta["entries"]

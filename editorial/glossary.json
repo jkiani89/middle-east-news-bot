@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "updated": "2026-11-30",
   "note": "Two sections in one file. person/place/organization/country/other entries are spelling guidance for names. 'term' entries (Phase P1) are Arabic-to-Persian terminology guidance injected as a separate prompt block; entries with context_required=true are prompt-only and are never added to the deterministic replacement table. review_required entries are never injected into a prompt.",
   "entries": [
@@ -29,6 +29,17 @@
       "variants_fa": [
         "آمریکا"
       ],
+      "review_required": false
+    },
+    {
+      "id": "canada",
+      "kind": "country",
+      "canonical_fa": "کانادا",
+      "source_forms": [
+        "Canada",
+        "كندا"
+      ],
+      "variants_fa": [],
       "review_required": false
     },
     {
@@ -179,6 +190,37 @@
         "الهيئة العامه للإحصاء"
       ],
       "variants_fa": [],
+      "review_required": false
+    },
+    {
+      "id": "volkswagen",
+      "kind": "organization",
+      "canonical_fa": "فولکس‌واگن",
+      "source_forms": [
+        "Volkswagen",
+        "VW",
+        "فولكس فاجن",
+        "فولكس فاغن"
+      ],
+      "variants_fa": [
+        "فولکس واگن"
+      ],
+      "review_required": false
+    },
+    {
+      "id": "great-wall-motor",
+      "kind": "organization",
+      "canonical_fa": "گریت وال موتور",
+      "source_forms": [
+        "Great Wall Motor",
+        "Great Wall Motors",
+        "GWM",
+        "جريت وول",
+        "جريت وال"
+      ],
+      "variants_fa": [
+        "گریت وال"
+      ],
       "review_required": false
     },
     {

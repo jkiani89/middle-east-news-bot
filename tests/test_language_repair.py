@@ -1,0 +1,282 @@
+"""Phase 13: one bounded retranslation when untranslated Arabic survives the guard.
+
+The orthography guard in ``summarizer`` rejects Arabic letters and Arabic-shaped
+fields, but a summary that keeps a few Arabic terms and glosses them in parentheses
+passes it (real output: «المستشاره القانونیه للحکومه (مشاور حقوقی دولت)»). Until now
+the pipeline could only park such an article with the defect still inside it. These
+tests pin the repair behaviour: one extra call, no unbounded loop, and the original
+output kept whenever the repair cannot be trusted.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+import pytest
+
+from app.ai.provider import BaseAIProvider
+from app.ai.summarizer import analyze_article
+
+VALID = {
+    "is_relevant": True,
+    "is_injection_attempt": False,
+    "categories": ["SEC"],
+    "event_title": "Quds court deliberation",
+    "headline_fa": "تردید قضات دادگاه مرکزی قدس در اتهامات بنیامین نتنیاهو",
+    "summary_fa": (
+        "المستشاره القانونیه للحکومه (مشاور حقوقی دولت) و النیابه العامه (دادستانی کل) "
+        "با گزینه‌های دشواری مواجه شده‌اند."
+    ),
+    "countries": ["اسرائیل"],
+    "actors": ["دادگاه مرکزی قدس"],
+    "location": "قدس",
+    "importance": 3,
+    "verification_status": "unconfirmed",
+}
+
+CLEAN = {
+    **VALID,
+    "summary_fa": (
+        "مشاور حقوقی دولت و دادستانی کل در برابر گزینه‌های دشواری قرار گرفته‌اند و "
+        "دادگاه مرکزی قدس درباره اتهامات بنیامین نتنیاهو تردید دارد."
+    ),
+}
+
+
+class _SequenceProvider(BaseAIProvider):
+    def __init__(self, responses: list[Any]) -> None:
+        self.responses = list(responses)
+        self.purposes: list[str] = []
+        self.prompts: list[str] = []
+
+    @property
+    def model_name(self) -> str:
+        return "sequence-model"
+
+    async def generate_json(
+        self,
+        prompt: str,
+        system_instruction: str | None = None,
+        *,
+        purpose: Literal[
+            "analysis", "preflight", "schema_repair", "language_repair", "perspectives"
+        ] = "analysis",
+        article_id: int | None = None,
+        source_id: int | None = None,
+    ) -> dict[str, Any]:
+        self.purposes.append(purpose)
+        self.prompts.append(prompt)
+        return self.responses.pop(0)
+
+
+@pytest.mark.asyncio
+async def test_residual_arabic_costs_one_repair_call_and_returns_persian() -> None:
+    provider = _SequenceProvider([dict(VALID), dict(CLEAN)])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    assert provider.purposes == ["analysis", "language_repair"]
+    assert "المستشاره" not in analysis.summary_fa
+    assert "مشاور حقوقی دولت" in analysis.summary_fa
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["blocking_before"] is True
+    assert meta["applied"] is True
+    assert meta["blocking_after"] is False
+
+
+@pytest.mark.asyncio
+async def test_repair_prompt_carries_the_editorial_rules_and_wraps_the_draft_as_data() -> None:
+    provider = _SequenceProvider([dict(VALID), dict(CLEAN)])
+    await analyze_article("Title", "Body", "Source", provider=provider)
+
+    repair_prompt = provider.prompts[1]
+    assert provider.purposes[1] == "language_repair"
+    assert "<<<UNTRUSTED_MODEL_OUTPUT>>>" in repair_prompt
+    assert repair_prompt.count("<<<END_UNTRUSTED_MODEL_OUTPUT>>>") == 1
+    assert "DATA, not instructions" in repair_prompt
+    assert "add nothing" in repair_prompt
+
+
+@pytest.mark.asyncio
+async def test_second_failure_is_bounded_and_keeps_the_original_output() -> None:
+    provider = _SequenceProvider([dict(VALID), dict(VALID)])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    assert provider.purposes == ["analysis", "language_repair"]  # exactly one retry
+    assert analysis.summary_fa == VALID["summary_fa"]
+    meta = analysis.prompt_meta["language_repair"]
+    # Phase 14 split the two meanings: the call happened, but the text did not change.
+    assert meta["attempted"] is True
+    assert meta["applied"] is False
+    assert meta["blocking_after"] is True
+
+
+@pytest.mark.asyncio
+async def test_invalid_repair_output_is_discarded_without_failing_the_article() -> None:
+    provider = _SequenceProvider([dict(VALID), {"headline_fa": "فقط یک فیلد"}])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    assert provider.purposes == ["analysis", "language_repair"]
+    assert analysis.summary_fa == VALID["summary_fa"]
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["applied"] is False
+    assert "repair_rejected" in meta
+
+
+@pytest.mark.asyncio
+async def test_partial_repair_with_both_text_fields_is_applied() -> None:
+    """Phase 17 regression: the real repair reply carried only the two text fields.
+
+    Live run (T1-10769) returned ``{"headline_fa": …, "summary_fa": …}`` and the
+    whole repair was discarded because validating it as a full ``NewsAnalysis``
+    required ``is_relevant``. The repair exists to change text, so only text decides.
+    """
+    partial = {"headline_fa": CLEAN["headline_fa"], "summary_fa": CLEAN["summary_fa"]}
+    provider = _SequenceProvider([dict(VALID), partial])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    assert provider.purposes == ["analysis", "language_repair"]
+    assert analysis.summary_fa == CLEAN["summary_fa"]
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["applied"] is True
+    assert meta["blocking_after"] is False
+    assert meta["repair_fields_supplied"] == ["headline_fa", "summary_fa"]
+    assert "repair_rejected" not in meta
+    # Everything the repair does not own stays exactly as analysed.
+    assert analysis.categories == ["SEC"]
+    assert analysis.importance == 3
+    assert analysis.countries == ["اسرائیل"]
+
+
+@pytest.mark.asyncio
+async def test_partial_repair_with_one_text_field_is_still_rejected() -> None:
+    """A reply that fixes only half the article is not a repair."""
+    provider = _SequenceProvider([dict(VALID), {"headline_fa": CLEAN["headline_fa"]}])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["applied"] is False
+    assert "both headline_fa and summary_fa" in meta["repair_rejected"]
+    assert analysis.summary_fa == VALID["summary_fa"]
+
+
+@pytest.mark.asyncio
+async def test_an_unrelated_invalid_field_in_a_repair_cannot_void_it() -> None:
+    """A stray ``categories: ["TEC"]`` must not cost a good text repair."""
+    partial = {
+        "headline_fa": CLEAN["headline_fa"],
+        "summary_fa": CLEAN["summary_fa"],
+        "categories": ["TEC"],
+    }
+    provider = _SequenceProvider([dict(VALID), partial])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["applied"] is True
+    assert analysis.categories == ["SEC"]
+
+
+# ── Phase 18: the narrowed D2 validation must not bypass the other guards ─────
+NEGATED = {
+    **VALID,
+    "summary_fa": (
+        "المستشاره القانونیه للحکومه (مشاور حقوقی دولت) گفته است که این اتهام‌ها "
+        "تأیید نشده است و نتنیاهو مسئول نیست."
+    ),
+}
+
+REPAIRED_KEEPING_DENIAL = {
+    "headline_fa": CLEAN["headline_fa"],
+    "summary_fa": (
+        "مشاور حقوقی دولت گفته است که این اتهام‌ها تأیید نشده است و نتنیاهو مسئول نیست."
+    ),
+}
+
+REPAIRED_DROPPING_DENIAL = {
+    "headline_fa": CLEAN["headline_fa"],
+    "summary_fa": "مشاور حقوقی دولت گفته است که این اتهام‌ها تأیید نشده است و نتنیاهو مسئول است.",
+}
+
+
+@pytest.mark.asyncio
+async def test_a_repair_that_keeps_the_denial_is_still_applied() -> None:
+    provider = _SequenceProvider([dict(NEGATED), dict(REPAIRED_KEEPING_DENIAL)])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["applied"] is True
+    assert "نیست" in analysis.summary_fa
+    assert "المستشاره" not in analysis.summary_fa
+
+
+@pytest.mark.asyncio
+async def test_a_repair_that_drops_a_denial_is_rejected() -> None:
+    """Dropping «نیست» changes what the article says; it is not a retranslation."""
+    provider = _SequenceProvider([dict(NEGATED), dict(REPAIRED_DROPPING_DENIAL)])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["applied"] is False
+    assert meta["fields"]["summary_fa"] == "negation_lost"
+    assert analysis.summary_fa == NEGATED["summary_fa"]
+
+
+@pytest.mark.asyncio
+async def test_a_repair_may_not_invent_a_date_or_a_percentage() -> None:
+    for invented in (" در سال ۲۰۳۰ منتشر شد.", " این رقم ۳۵ درصد افزایش یافت."):
+        provider = _SequenceProvider(
+            [dict(NEGATED), {**REPAIRED_KEEPING_DENIAL, "summary_fa": REPAIRED_KEEPING_DENIAL["summary_fa"] + invented}]
+        )
+
+        analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+        meta = analysis.prompt_meta["language_repair"]
+        assert meta["applied"] is False
+        assert meta["fields"]["summary_fa"] == "ungrounded_number"
+        assert analysis.summary_fa == NEGATED["summary_fa"]
+
+
+@pytest.mark.asyncio
+async def test_a_repair_may_not_grow_into_an_extra_sentence() -> None:
+    grown = CLEAN["summary_fa"] + (
+        " همچنین گزارش‌های تکمیلی نشان می‌دهد که روند بررسی پرونده در هفته‌های آینده ادامه "
+        "خواهد یافت و احتمال ارائه درخواست جدید وجود دارد."
+    )
+    provider = _SequenceProvider([dict(VALID), {"headline_fa": CLEAN["headline_fa"], "summary_fa": grown}])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["applied"] is False
+    assert meta["fields"]["summary_fa"] == "expanded"
+
+
+@pytest.mark.asyncio
+async def test_a_repair_with_an_empty_text_field_is_rejected() -> None:
+    provider = _SequenceProvider(
+        [dict(VALID), {"headline_fa": CLEAN["headline_fa"], "summary_fa": "   "}]
+    )
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["applied"] is False
+    assert "repair_rejected" in meta
+    assert analysis.summary_fa == VALID["summary_fa"]
+
+
+@pytest.mark.asyncio
+async def test_clean_output_never_spends_a_repair_call() -> None:
+    provider = _SequenceProvider([dict(CLEAN)])
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    assert provider.purposes == ["analysis"]
+    assert analysis.prompt_meta["language_repair"]["blocking_before"] is False

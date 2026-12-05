@@ -7,7 +7,13 @@ from typing import Any, Literal
 import pytest
 from pydantic import ValidationError
 
-from app.ai.persian_text import normalize_structured_field
+from app.ai.persian_text import (
+    field_decision,
+    looks_arabic,
+    measure,
+    normalize_pair,
+    normalize_structured_field,
+)
 from app.ai.provider import AIProviderError, BaseAIProvider
 from app.ai.summarizer import (
     EDITORIAL_SYSTEM_PROMPT,
@@ -36,7 +42,7 @@ def test_prompt_meta_is_private_and_prompt_version_is_stable() -> None:
     """prompt_meta must not reach the JSON schema or the model-facing dump."""
     # Bumped deliberately after Kurdistan geography & Arabic-to-Persian translation rules,
     # then again when the terminology block entered the version hash (Phase P1).
-    assert PROMPT_VERSION == "v2-a997fecd"
+    assert PROMPT_VERSION == "v2-c979cd2a"
     assert "prompt_meta" not in NewsAnalysis.model_json_schema()["properties"]
 
     analysis = NewsAnalysis(
@@ -225,3 +231,62 @@ async def test_arabic_paragraph_with_a_single_persian_letter_stays_rejected() ->
 
     with pytest.raises(ValidationError):
         await analyze_article("Title", "Body", "Source", provider=provider)
+
+# Phase 3 / C-1: the measured headline of article 12484 is Arabic prose, not Persian
+# written with Arabic letters, so the orthography ratio alone is not enough evidence.
+def test_article_12484_headline_reads_as_arabic() -> None:
+    headline = "تبادل رفات قتلى في اليمن بوساطة الصليب الأحمر وسط تصاعد المواجهات"
+    assert looks_arabic(headline) is True
+    applied, reason = field_decision(headline)
+    assert applied is False
+    assert reason == "looks_arabic"
+
+
+@pytest.mark.asyncio
+async def test_arabic_headline_is_not_laundered_by_a_persian_summary() -> None:
+    """Regression (12484): one decision per pair let the summary rescue the headline."""
+    payload = {
+        **VALID,
+        "headline_fa": "تبادل رفات قتلى في اليمن بوساطة الصليب الأحمر وسط تصاعد المواجهات",
+        "summary_fa": (
+            "کمیته بین‌المللی صلیب سرخ اعلام کرد که تبادل اجساد میان طرف‌های درگیر در یمن "
+            "با میانجی‌گری این نهاد انجام شد و منابع محلی از ادامه درگیری‌ها در استان‌های شمالی خبر دادند."
+        ),
+    }
+    provider = _SequenceProvider([payload, payload])
+
+    with pytest.raises(ValidationError, match="Arabic orthography"):
+        await analyze_article("Title", "Body", "Source", provider=provider)
+
+
+@pytest.mark.asyncio
+async def test_persian_lettered_arabic_field_is_rejected_by_the_language_rule() -> None:
+    """Orthography metrics pass on this Arabic sentence; only the language rule blocks it."""
+    headline = "شهد لبنان تصعیدا عسکریا غیر مسبوق وقال مسؤول ان الوضع خطیر"
+    assert measure(headline).arabic_only == 0
+    payload = {
+        **VALID,
+        "headline_fa": headline,
+        "summary_fa": "مقام‌ها گفتند که این نشست در تهران برگزار شد و ادامه خواهد یافت.",
+    }
+    provider = _SequenceProvider([payload, payload])
+
+    with pytest.raises(ValidationError, match="untranslated Arabic"):
+        await analyze_article("Title", "Body", "Source", provider=provider)
+
+
+def test_normalisation_is_decided_per_field_and_measured_afterwards() -> None:
+    headline = "اين تصميم پس از يك نشست در تهران گرفته شد"
+    summary = "تبادل رفات قتلى في اليمن بوساطة الصليب الأحمر"
+    new_headline, new_summary, meta = normalize_pair(headline, summary)
+
+    assert "ي" not in new_headline
+    assert new_headline.startswith("این تصمیم")
+    assert new_summary == summary
+    assert meta["fields"]["headline"]["applied"] is True
+    assert meta["fields"]["summary"]["applied"] is False
+    assert meta["fields"]["summary"]["reason"] == "looks_arabic"
+    assert meta["looks_arabic"] == {"headline": False, "summary": True}
+    # The guard is measured on what is stored, not only on what the model sent.
+    assert meta["post_normalization"]["headline"]["arabic_only_letters"] == 0
+    assert meta["post_normalization"]["headline"]["looks_arabic"] is False

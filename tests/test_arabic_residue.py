@@ -104,3 +104,37 @@ def test_context_required_terms_stay_prompt_only() -> None:
     once = canonicalize_approved_names(text)
     assert "تنگه هرمز" not in once
     assert once == canonicalize_approved_names(once)
+
+
+def test_cyrillic_run_inside_a_persian_sentence_blocks() -> None:
+    """Real published output: «جنگ‌های هجбри». Three Cyrillic letters inside a long
+    Persian summary passed every existing gate, because the orthography guard measures a
+    ratio over the whole field and the residue detector only looked for Arabic markers."""
+    result = detect_arabic_residue(
+        "آمادگی نظامی بریتانیا در پی افزایش تهدیدها",
+        "این تغییرات واکنشی به افزایش تنش‌ها و خطرات ناشی از جنگ‌های هجбри و فعالیت‌های "
+        "منسوب به روسیه در اروپا است. مقامات تأکید کرده‌اند که این اقدامات جنبه پیشگیرانه دارد.",
+    )
+    assert result["blocking"] is True
+    assert result["level"] == "block"
+    assert "هجбри" in result["signals"]["foreign_script"]
+
+
+def test_latin_acronyms_are_not_foreign_script() -> None:
+    """NATO, EU, AP and model names are legitimate in Persian copy; only non-Latin,
+    non-Perso-Arabic scripts count as contamination."""
+    result = detect_arabic_residue(
+        "نشست فرماندهان ناتو در بروکسل",
+        "نمایندگان NATO و اتحادیه اروپا (EU) با اشاره به گزارش AP دیدار کردند.",
+    )
+    assert result["signals"]["foreign_script"] == []
+    assert result["blocking"] is False
+
+
+def test_persian_quotation_marks_and_half_spaces_are_not_foreign_script() -> None:
+    result = detect_arabic_residue(
+        "گزارش وزارت دفاع",
+        "سخنگو گفت: «هیچ‌کدام از این ادعاها تأیید نشده است» و افزود که بررسی ادامه دارد.",
+    )
+    assert result["signals"]["foreign_script"] == []
+    assert result["level"] == "none"

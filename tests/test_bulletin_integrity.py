@@ -594,5 +594,5 @@ def test_live_digest_badge_in_report():
 def test_prompt_version_and_editorial_prompt_untouched():
     # Bumped deliberately after Kurdistan geography & Arabic-to-Persian translation rules,
     # then again when the terminology block entered the version hash (Phase P1).
-    assert PROMPT_VERSION == "v2-a997fecd"
+    assert PROMPT_VERSION == "v2-c979cd2a"
     assert "نقش تو دستیار تحلیل‌گر ارشد و بی‌طرف اخبار خاورمیانه" in EDITORIAL_SYSTEM_PROMPT

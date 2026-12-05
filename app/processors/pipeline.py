@@ -9,6 +9,7 @@ from sqlalchemy import and_, case, distinct, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.coverage_check import safe_check_coverage
 from app.ai.number_check import safe_check_numbers
 from app.ai.persian_lint import detect_arabic_residue, lint_persian_output
 from app.ai.provider import BaseAIProvider, get_ai_provider, is_retryable_ai_error
@@ -83,6 +84,31 @@ def resolve_verification_status(model_status: str, source_count: int) -> str:
             return model_status
         return "partially_confirmed"
     return "unconfirmed"
+
+
+def _suppress_irrelevant_summary(result: NewsAnalysis, payload_dict: dict) -> None:
+    """C-4: an irrelevant verdict must not leave a publishable summary behind.
+
+    The model answers ``is_relevant: false`` with an ordinary summary of the story it
+    has just ruled out of scope. A rejected article creates no Summary row, but a topic
+    match can still carry its text through the publishing path, so the field is cleared
+    where the verdict is known rather than relying on every downstream gate to re-check
+    the flag. Only the character count stays in the payload: the audit trail needs to
+    show that text was suppressed, not reproduce it.
+
+    The injection branch keeps its text. It is quarantined (status
+    ``flagged_for_review``, event status ``flagged``) and never publishes, and stripping
+    it would remove the evidence a human reviewer opens the article to read.
+    """
+    if result.is_relevant or result.is_injection_attempt:
+        return
+    suppressed = (result.summary_fa or "").strip()
+    payload_dict["irrelevant_summary"] = {
+        "suppressed": True,
+        "chars": len(suppressed),
+    }
+    result.summary_fa = ""
+    payload_dict["summary_fa"] = ""
 
 
 YEMEN_TOPIC_KEY = "ye"
@@ -515,6 +541,19 @@ async def _hydrate_article_body(article: Article) -> None:
         logger.info("Extracted full body for article ID %s (%d chars).", article.id, len(full_text))
 
 
+def should_flag_title_only(mode: str | None, original_text: str | None) -> bool:
+    """Whether a body-less item must be parked instead of summarised (Phase 15 policy A).
+
+    A summary cannot be faithful to a body that does not exist: with only a headline the
+    model must invent the substance. ``title_only_mode = "flag"`` therefore parks the
+    item before any model call, and the default ``"publish"`` preserves the old
+    behaviour so the change is reversible through configuration alone.
+    """
+    if (mode or "publish").strip().lower() != "flag":
+        return False
+    return not (original_text or "").strip()
+
+
 @dataclass(slots=True)
 class _AnalysisAttempt:
     """The network half of one article, finished off the batch's critical path."""
@@ -525,6 +564,7 @@ class _AnalysisAttempt:
     result: NewsAnalysis | None = None
     error: Exception | None = None
     transient: bool = False
+    skipped_title_only: bool = False
 
 
 class _ConcurrentAnalysis:
@@ -581,6 +621,17 @@ class _ConcurrentAnalysis:
         async with self._semaphore:
             try:
                 await _hydrate_article_body(article)
+                # Phase 15 (policy A): no body means no faithful summary is possible, so
+                # the item is parked before the model is paid for. Full-text hydration
+                # runs first, so an item whose body was just recovered is analysed normally.
+                if should_flag_title_only(settings.title_only_mode, article.original_text):
+                    attempt.skipped_title_only = True
+                    logger.warning(
+                        "Article ID %d has no source body (title only); parking it for review "
+                        "without a model call (title_only_mode=flag).",
+                        article.id,
+                    )
+                    return attempt
                 # Phase Y-11: cheap, log-only relevance check over exactly the text the
                 # model is about to see. It never rejects, changes a status or calls the model.
                 attempt.prefilter = prefilter_analysis(
@@ -747,6 +798,21 @@ async def process_collected_articles(
             # must not consume one of the article's remaining retries.
             article.attempt_count = (article.attempt_count or 0) + 1
             article.last_attempt_at = datetime.now(UTC)
+
+            if attempt.skipped_title_only:
+                # Policy A: intelligence is kept, publication is blocked, and the row
+                # stays available for a later run once a real body can be fetched.
+                article.status = "flagged_for_review"
+                article.ai_payload = {
+                    "flag_reason": "title_only",
+                    "source_completeness": "title_only",
+                    "policy": "title_only_flag",
+                    "note": "no source body; re-queue after the full text is available",
+                }
+                processed_count += 1
+                await session.commit()
+                continue
+
             immediate_analysis: ImmediateAnalysis | None = None
             immediate_admin_only = False
             perspective_event_id: int | None = None
@@ -836,6 +902,36 @@ async def process_collected_articles(
                 mode=settings.number_check_mode,
             )
             payload_dict["number_check"] = number_check
+            # Phase 3 (C-2): coverage of the source's figures, dates, entities and
+            # political/military detail. Diagnostic only: it never blocks a publication
+            # and never changes the output text, so it cannot lengthen a summary.
+            payload_dict["coverage_check"] = safe_check_coverage(
+                headline=result.headline_fa,
+                summary=result.summary_fa,
+                source_title=article.title or "",
+                source_body=article.original_text or "",
+            )
+            # Phase 19 (3f): source-to-translation fact coverage (diagnostic only).
+            if getattr(settings, "fact_status_enabled", False):
+                try:
+                    from app.ai.fact_status_runner import run_fact_status
+
+                    payload_dict["fact_status"] = run_fact_status(
+                        record_id=str(article.id),
+                        title=article.title or "",
+                        body=article.original_text or "",
+                        headline=result.headline_fa or "",
+                        summary=result.summary_fa or "",
+                    )
+                except Exception as exc:  # noqa: BLE001 - diagnostic only
+                    logger.exception(
+                        "Fact status runner failed for article ID %d: %s", article.id, exc
+                    )
+                    payload_dict["fact_status"] = {
+                        "enabled": True,
+                        "status": "error",
+                        "error": f"{type(exc).__name__}: {exc}"[:200],
+                    }
             # Phase Y-8: log-only watchlist for Arabic-flavoured Persian words. It never
             # changes the status or blocks a publication.
             payload_dict["persian_lint"] = lint_persian_output(
@@ -844,8 +940,27 @@ async def process_collected_articles(
             # Phase P1: scored untranslated-Arabic gate. It never blocks on a bare «ال»
             # count, and the status change happens further down, where every other gate
             # lives, so this stays a measurement here.
-            arabic_residue = detect_arabic_residue(result.headline_fa, result.summary_fa)
+            arabic_residue = detect_arabic_residue(
+                result.headline_fa,
+                result.summary_fa,
+                source_text=f"{article.title or ''}\n{article.original_text or ''}",
+            )
             payload_dict["arabic_residue"] = arabic_residue
+            # Phase 19 RC-A (B): source-overlap is diagnostic only. It never changes
+            # blocking/publishing/retry; it only emits a structured WARN so that real
+            # false-positive/false-negative rates can be measured over a 7-day window.
+            overlap_tokens = arabic_residue.get("signals", {}).get("source_overlap_tokens") or []
+            overlap_phrases = arabic_residue.get("signals", {}).get("source_overlap_phrases") or []
+            if overlap_tokens or overlap_phrases:
+                logger.warning(
+                    "Arabic source-overlap (WARN only, no publish effect) for article ID %d: "
+                    "tokens=%d phrases=%d token_list=%s phrase_list=%s",
+                    article.id,
+                    len(overlap_tokens),
+                    len(overlap_phrases),
+                    overlap_tokens[:5],
+                    overlap_phrases[:5],
+                )
             payload_dict["prefilter"] = prefilter
             content_quality = classify_content_quality(
                 article.title, article.original_text, article.text_source
@@ -913,6 +1028,9 @@ async def process_collected_articles(
             topic = matched_topics[0] if matched_topics else None
             payload_dict["topic_key"] = topic.key if topic else None
             payload_dict["topic_keys"] = [t.key for t in matched_topics]
+            # C-4: after topic matching (so the rescue decision still sees the full
+            # analysis) and before anything is stored or published.
+            _suppress_irrelevant_summary(result, payload_dict)
             article.ai_payload = payload_dict
 
             if result.is_injection_attempt:
@@ -1083,6 +1201,17 @@ async def process_collected_articles(
                     result.countries,
                     result.actors,
                     result.location,
+                )
+                article.status = "rejected"
+            elif not result.is_relevant:
+                # C-4: a topic match used to be enough to publish an irrelevant story. Its
+                # summary is suppressed now, so publishing it here would ship a blank item;
+                # the model's verdict decides instead of the topic label.
+                logger.info(
+                    "Article ID %d rejected: irrelevant verdict (matched_topics=%s) left no "
+                    "publishable summary.",
+                    article.id,
+                    [t.key for t in matched_topics],
                 )
                 article.status = "rejected"
             else:

@@ -1,0 +1,380 @@
+{
+  "version": 1,
+  "phase": "phase19_step4_pilot3_preparation",
+  "selection_rule": {
+    "data": "V2 Track1/Track2 clean records only (read-only)",
+    "ordering": "records sorted by record_id; facts in source order",
+    "excluded": "first pilot 8 + second pilot 9 exact (record_id, fact_id)",
+    "categories": "first 3 distinct base records per status: contradicted, omitted, unknown (new machine)",
+    "no_cherry_picking": true,
+    "machine_is_not_ground_truth": true,
+    "human_judging": "not started; pending independent adjudication"
+  },
+  "human_criteria": [
+    "preserved: Persian counterpart exists with matching anchors",
+    "partially_preserved: core event preserved but some details omitted/changed",
+    "omitted: no Persian counterpart found after sufficient search",
+    "contradicted: Persian counterpart exists but conflicts on a verifiable dimension",
+    "not_judgable: insufficient context to decide"
+  ],
+  "limitations": [
+    "Single annotator pilot; no statistical validity claimed.",
+    "Machine statuses are predictions, not ground truth.",
+    "Clean records only; perturbed variants excluded.",
+    "Blind adjudication must hide machine labels and candidate metadata."
+  ],
+  "samples": [
+    {
+      "sample_id": "P3-1",
+      "record_id": "T2-13757",
+      "fact_id": "T2-13757:s5:f4",
+      "base_record": "T2-13757",
+      "machine_status": "contradicted",
+      "status_reason": "figure_mismatch",
+      "candidates_count": 1,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وتتقاطع معطيات المكتب الحكومي مع تأكيدات سابقة للأمم المتحدة، حيث أشار فرحان حق، نائب المتحدث باسم الأمين العام، في 12 نوفمبر/تشرين الثاني الجاري، إلى وجود أكثر من 150 ألف خيمة جاهزة بانتظار الموافقات والتصاريح الإسرائيلية لإدخالها إلى القطاع.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "united-nations",
+            "kind": "organization",
+            "surface_source": null,
+            "surface_persian": "سازمان ملل متحد"
+          }
+        ],
+        "figures": [
+          {
+            "value": 12.0,
+            "unit": null,
+            "raw": "12.0"
+          },
+          {
+            "value": 150000.0,
+            "unit": null,
+            "raw": "150000.0"
+          }
+        ],
+        "dates": [
+          "نوامبر"
+        ]
+      },
+      "persian_candidate_excerpt": "همچنین، سازمان ملل متحد پیش‌تر تأکید کرده بود که بیش از ۱۵۰ هزار چادر آماده در انتظار دریافت مجوزهای ورود به غزه هستند. این نهاد دولتی در غزه نسبت به خطرات جدی سامانه بارشی جدید و باران‌های سیل‌آسا در سایه تخریب گسترده زیرساخت‌ها و شبکه‌های زهکشی هشدار داد.",
+      "identity_anchors": [
+        "united-nations"
+      ],
+      "source_title": "بإمكانيات معدومة.. غزة تستنفر لمواجهة منخفض جوي جديد",
+      "persian_headline": "اعلام آماده‌باش دولت در غزه برای مقابله با طوفان و کمبود شدید تجهیزات امدادی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "P3-2",
+      "record_id": "T1-10485-clean",
+      "fact_id": "T1-10485-clean:s3:f2",
+      "base_record": "T1-10485",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وحسب أوفجيم، يرفع القرار الفاتورة السنوية المقدّرة للأسرة التي تستهلك كميات نموذجية من الغاز والكهرباء وتسدد بالخصم المباشر من 1723 جنيها إسترلينيا (2251 دولارا) إلى 2166 جنيها إسترلينيا (2829 دولارا)، ويسري السقف حتى نهاية مارس/آذار في إنجلترا وإسكتلندا وويلز، ويحدد الحد الأقصى لسعر الوحدة والرسوم الثابتة في التعرفات الافتراضية، فيما تتوقف الفاتورة الفعلية على الاستهلاك.",
+      "source_anchors": {
+        "figures": [
+          {
+            "value": 1723.0,
+            "unit": null,
+            "raw": "1723.0"
+          },
+          {
+            "value": 2251.0,
+            "unit": null,
+            "raw": "2251.0"
+          },
+          {
+            "value": 2166.0,
+            "unit": null,
+            "raw": "2166.0"
+          },
+          {
+            "value": 2829.0,
+            "unit": null,
+            "raw": "2829.0"
+          }
+        ],
+        "dates": [
+          "مارس"
+        ]
+      },
+      "persian_candidate_excerpt": null,
+      "identity_anchors": [],
+      "source_title": "قفزة أسعار الطاقة في بريطانيا تثقل كاهل الأسر وتختبر دعم الحكومة",
+      "persian_headline": "افزایش قیمت انرژی در بریتانیا و واکنش مجلس عوام به حمایت‌های دولتی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "P3-3",
+      "record_id": "T1-10769-clean",
+      "fact_id": "T1-10769-clean:s6:f2",
+      "base_record": "T1-10769",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وذكرت صحيفة تلغراف -في تقرير لمحررة شؤون الدفاع دانيل شيريدان- أن الرسائل الموقعة من رؤساء فروع القوات المسلحة الثلاثة دعت العسكريين السابقين إلى تحديث بيانات الاتصال ومعلومات الوظائف والمهارات التي اكتسبوها بعد مغادرة الخدمة.",
+      "source_anchors": {
+        "figures": [
+          {
+            "value": 3.0,
+            "unit": null,
+            "raw": "3.0"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": null,
+      "identity_anchors": [],
+      "source_title": "تأهب للاحتياط وقدماء المحاربين وطائرات بالملاجئ.. لماذا تستعد بريطانيا للحرب؟",
+      "persian_headline": "آمادگی نظامی بریتانیا؛ استدعای احتمالی نیروهای ذخیره و تحصین پایگاه‌ها در برابر تهدیدات امنیتی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "P3-4",
+      "record_id": "T1-10828-clean",
+      "fact_id": "T1-10828-clean:s2:f2",
+      "base_record": "T1-10828",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وقالت كلافينيس، المعروفة بانتقاداتها المتكررة لسياسات إنفانتينو، اليوم الخميس، خلال لقاء مع صحفيين أجانب في العاصمة أوسلو، إن رئيس الفيفا الحالي يحظى بدعم واسع من اتحادات قارية عدة، ما يجعل منافسته مهمة معقدة، وفق ما نقلته وكالة الصحافة الفرنسية (أ ف ب) في تقرير نشره موقع \"يوروسبورت\" يوم 26 نوفمبر/تشرين الثاني 2026.",
+      "source_anchors": {
+        "figures": [
+          {
+            "value": 26.0,
+            "unit": null,
+            "raw": "26.0"
+          }
+        ],
+        "dates": [
+          "نوامبر"
+        ]
+      },
+      "persian_candidate_excerpt": null,
+      "identity_anchors": [],
+      "source_title": "\"مهمة صعبة\".. رئيسة الاتحاد النرويجي تكشف حسابات الإطاحة بإنفانتينو من رئاسة الفيفا",
+      "persian_headline": "رئیس فدراسیون فوتبال نروژ: برکناری اینفانتینو از ریاست فیفا دشوار است",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "P3-5",
+      "record_id": "T1-10960-clean",
+      "fact_id": "T1-10960-clean:s5:f3",
+      "base_record": "T1-10960",
+      "machine_status": "unknown",
+      "status_reason": "persian_counterpart_ambiguous",
+      "candidates_count": 2,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وأضاف المصدر أن مسقط ترغب في توقيع الاتفاق، بينما ترفض طهران التوقيع قبل قبول الولايات المتحدة شروطها السبعة.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "united-states",
+            "kind": "country",
+            "surface_source": null,
+            "surface_persian": "ایالات متحده آمریکا"
+          }
+        ],
+        "figures": [
+          {
+            "value": 7.0,
+            "unit": null,
+            "raw": "7.0"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": "به گزارش الجزیره عربی، عباس عراقجی، وزیر خارجه ایران، اعلام کرد که میانجیگران قطری و پاکستانی همچنان در حال انتقال ایده‌ها و پیشنهادها میان تهران و واشنگتن هستند، اما موقف اصلی ایران تغییر نکرده و بازگشایی تنگه هرمز منوط به برآورده شدن مطالبات این کشور است. به ادعای یک مصدر مطلع ایرانی، ایران و عمان بر سر تعیین یک ممر ملاحی سوم در تنگه هرمز توافق کرده‌اند، اما امضای آن تا پیش از پذیرش شرایط هفت‌گانه ایران از سوی ایالات متحده آمریکا به تعویق افتاده است.",
+      "identity_anchors": [
+        "united-states"
+      ],
+      "source_title": "تفاهم هرمز.. ما الذي يعطل الاتفاق بين طهران وواشنطن؟",
+      "persian_headline": "عباس عراقجی: تلاش میانجیگران برای حل‌وفصل اختلافات تهران و واشنگتن ادامه دارد",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "P3-6",
+      "record_id": "T1-12697-clean",
+      "fact_id": "T1-12697-clean:s9:f6",
+      "base_record": "T1-12697",
+      "machine_status": "unknown",
+      "status_reason": "anchor_not_located",
+      "candidates_count": 1,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "فقد تضمنت خطة ترمب للسلام التزاما ببروتوكول إنساني تتنصل منه إسرائيل، التي تزعم سماحها بدخول 100 ألف خيمة و9 آلاف شاحنة محملة بمستلزمات لمواجهة الشتاء بالتنسيق مع الأمم المتحدة والمنظمات الدولية.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "united-nations",
+            "kind": "organization",
+            "surface_source": null,
+            "surface_persian": "سازمان ملل متحد"
+          },
+          {
+            "glossary_id": "donald-trump",
+            "kind": "person",
+            "surface_source": null,
+            "surface_persian": "دونالد ترامپ"
+          }
+        ],
+        "figures": [
+          {
+            "value": 100000.0,
+            "unit": null,
+            "raw": "100000.0"
+          },
+          {
+            "value": 9000.0,
+            "unit": null,
+            "raw": "9000.0"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": "به گزارش سازمان ملل متحد و کمیته اضطراب زمستانی در غزه، اسرائیل از ورود خیمه‌ها، تجهیزات گرمایشی و کمک‌های بشردوستانه جلوگیری می‌کند و مانع از اجرای مفاد بشردوستانه طرح صلح دونالد ترمب رئیس‌جمهور ایالات متحده آمریکا می‌شود.",
+      "identity_anchors": [
+        "united-nations"
+      ],
+      "source_title": "1.4 مليون يعيشون في 200 ألف خيمة مهترئة.. نازحو غزة بمواجهة قسوة الشتاء الرابع",
+      "persian_headline": "وضعیت دشوار آوارگان غزه در آستانه فصل سرما و کمبود چادر و تجهیزات گرمایشی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "P3-7",
+      "record_id": "T1-5702-clean",
+      "fact_id": "T1-5702-clean:s7:f2",
+      "base_record": "T1-5702",
+      "machine_status": "unknown",
+      "status_reason": "anchor_not_located",
+      "candidates_count": 1,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "وتأتي هذه المباحثات في ظل تصعيد ميداني، فقد أعلنت السلطات الروسية، السبت، مقتل 6 أشخاص، بينهم طفل، بهجوم أوكراني استهدف منطقة سكنية في لوغانسك، في حين أعلنت السلطات الأوكرانية مقتل 4 أشخاص وإصابة العشرات جراء هجمات روسية استهدفت مناطق عدة في البلاد، وسط تبادل مكثف للهجمات بالطائرات المسيّرة.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "term-drone",
+            "kind": "term",
+            "surface_source": null,
+            "surface_persian": "پهپاد"
+          }
+        ],
+        "figures": [
+          {
+            "value": 6.0,
+            "unit": null,
+            "raw": "6.0"
+          },
+          {
+            "value": 4.0,
+            "unit": null,
+            "raw": "4.0"
+          }
+        ],
+        "dates": [
+          "شنبه"
+        ]
+      },
+      "persian_candidate_excerpt": "همزمان، مقامات روسیه و اوکراین از تلفات انسانی در پی حملات متقابل هوایی و موشکی خبر دادند. وزارت دفاع روسیه اعلام کرد سامانه‌های پدافند هوایی این کشور تعداد زیادی پهپاد اوکراینی را سرنگون کرده‌اند، در حالی که مقامات اوکراینی از کشته و زخمی شدن شهروندان بر اثر حملات گسترده روسیه به مناطق مختلف خبر دادند.",
+      "identity_anchors": [
+        "term-drone"
+      ],
+      "source_title": "زيلينسكي يلتقي وزير الدفاع البريطاني ويطلب تأمين صواريخ باتريوت لبلاده",
+      "persian_headline": "دیدار رئیس‌جمهور اوکراین و وزیر دفاع بریتانیا و تبادل حملات هوایی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "P3-8",
+      "record_id": "T1-10907-clean",
+      "fact_id": "T1-10907-clean:s1:f1",
+      "base_record": "T1-10907",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "تستضيف العاصمة الباكستانية إسلام آباد -يوميْ الجمعة والسبت- الاجتماع الثالث للجنة المنبثقة عن \"اتفاقية مكة للدفاع المشترك\"، بمشاركة وزراء الخارجية والدفاع في السعودية وتركيا وباكستان، وذلك لبحث تعزيز التنسيق العسكري ومراجعة خطوات تنفيذ الاتفاق.",
+      "source_anchors": {
+        "dates": [
+          "جمعه"
+        ]
+      },
+      "persian_candidate_excerpt": null,
+      "identity_anchors": [],
+      "source_title": "من مكة إلى إسلام آباد.. كيف تطور التحالف السعودي التركي الباكستاني؟",
+      "persian_headline": "برگزاری سومین نشست کمیته مشترک «اتفاقیه مکه» در اسلام‌آباد با حضور مقامات عربستان، ترکیه و پاکستان",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    },
+    {
+      "sample_id": "P3-9",
+      "record_id": "T1-11547-clean",
+      "fact_id": "T1-11547-clean:s1:f1",
+      "base_record": "T1-11547",
+      "machine_status": "omitted",
+      "status_reason": "absence_verified",
+      "candidates_count": 0,
+      "source_scope": "body",
+      "persian_scope": "headline+summary",
+      "source_excerpt": "عرض المخرج السعودي هشام فقيه فيلمه الروائي الطويل الأول \"سلالة\" (Soulala) في مهرجان الدوحة السينمائي، قبل طرحه في دور السينما السعودية في 23 ديسمبر/كانون الأول 2026.",
+      "source_anchors": {
+        "entities": [
+          {
+            "glossary_id": "festival",
+            "kind": "other",
+            "surface_source": null,
+            "surface_persian": "جشنواره"
+          }
+        ],
+        "figures": [
+          {
+            "value": 23.0,
+            "unit": null,
+            "raw": "23.0"
+          }
+        ]
+      },
+      "persian_candidate_excerpt": null,
+      "identity_anchors": [],
+      "source_title": "من الكوميديا إلى الرعب النفسي.. هشام فقيه يطارد أشباح الطفولة في فيلمه الأول \"سلالة\"",
+      "persian_headline": "اکران فیلم «سلالة» اثر هشام فقيه در مهرجان الدوحة السينمائي ونگاهی به روند رشد سینمای سعودی",
+      "human_label": null,
+      "human_notes": null,
+      "not_judgable": null
+    }
+  ],
+  "pilot_summary": {
+    "total_samples": 9,
+    "machine_status_counts": {
+      "contradicted": 1,
+      "omitted": 5,
+      "unknown": 3
+    }
+  }
+}

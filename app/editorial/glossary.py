@@ -346,6 +346,12 @@ _CANONICAL_REPLACEMENTS: tuple[tuple[re.Pattern[str], Any], ...] = (
     (re.compile("مسسیر", re.UNICODE), "مسیر"),
     (re.compile("اکشافات", re.UNICODE), "اکتشافات"),
     (re.compile(r"(?<![\u0600-\u06FF])حراس(?![\u0600-\u06FF])", re.UNICODE), "نگهبانان"),
+
+    # Phase 1 (Arabic->Persian quality): evidence-backed transliteration fixes.
+    (re.compile(r"سپس[‌ ]?ایکس", re.UNICODE), "اسپیس‌ایکس"),
+    (re.compile(r"واشنتن", re.UNICODE), "واشنگتن"),
+    (re.compile(r"کوماندو", re.UNICODE), "کماندو"),
+    (re.compile(r"محالمه", re.UNICODE), "محاکمه"),
 )
 
 

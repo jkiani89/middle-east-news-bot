@@ -1,0 +1,94 @@
+{
+  "records": [
+    {
+      "group": "trigger",
+      "record_id": "T1-2896-clean",
+      "analysis_chars": 9147,
+      "repair_expected": true,
+      "repair_chars": 9781,
+      "blocking": true
+    },
+    {
+      "group": "trigger",
+      "record_id": "T1-2896-pert1-missing_info",
+      "analysis_chars": 9147,
+      "repair_expected": true,
+      "repair_chars": 9597,
+      "blocking": true
+    },
+    {
+      "group": "trigger",
+      "record_id": "T1-10769-clean",
+      "analysis_chars": 15395,
+      "repair_expected": true,
+      "repair_chars": 11266,
+      "blocking": true
+    },
+    {
+      "group": "control_clean",
+      "record_id": "T1-1815-clean",
+      "analysis_chars": 7987,
+      "repair_expected": false,
+      "repair_chars": 0,
+      "blocking": false
+    },
+    {
+      "group": "control_clean",
+      "record_id": "T1-2061-clean",
+      "analysis_chars": 14085,
+      "repair_expected": false,
+      "repair_chars": 0,
+      "blocking": false
+    },
+    {
+      "group": "control_clean",
+      "record_id": "T1-4495-clean",
+      "analysis_chars": 7351,
+      "repair_expected": false,
+      "repair_chars": 0,
+      "blocking": false
+    },
+    {
+      "group": "control_clean",
+      "record_id": "T2-1815",
+      "analysis_chars": 7987,
+      "repair_expected": false,
+      "repair_chars": 0,
+      "blocking": false
+    },
+    {
+      "group": "control_injected_residue",
+      "record_id": "T1-2061-pert2-arabic_residue",
+      "analysis_chars": 14085,
+      "repair_expected": false,
+      "repair_chars": 0,
+      "blocking": false
+    },
+    {
+      "group": "control_injected_residue",
+      "record_id": "T1-2946-pert2-arabic_residue",
+      "analysis_chars": 11475,
+      "repair_expected": false,
+      "repair_chars": 0,
+      "blocking": false
+    },
+    {
+      "group": "control_injected_residue",
+      "record_id": "T1-8754-pert2-arabic_residue",
+      "analysis_chars": 10246,
+      "repair_expected": false,
+      "repair_chars": 0,
+      "blocking": false
+    }
+  ],
+  "requests_expected": 13,
+  "requests_hard_cap": 16,
+  "input_chars_total": 137549,
+  "input_tokens_band": [
+    34387,
+    68774
+  ],
+  "input_tokens_cap": 90000,
+  "output_tokens_cap": 6000,
+  "usd_cap": 0.12
+}
