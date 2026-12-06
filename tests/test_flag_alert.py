@@ -429,3 +429,32 @@ def test_number_mismatch_keeps_clickable_link_and_raw_domain() -> None:
     text = format_flag_alert([_entry(1, numbers=["12"])], total=1, max_items=5)
     assert '<a href="https://example.com/1">Source 1</a>' in text
     assert "(example.com)" in text
+
+
+# ---------------------------------------------------------------------------
+# Phase 20-A2.1 — Admin Alert complete recovery info
+# ---------------------------------------------------------------------------
+
+
+def test_arabic_residue_alert_includes_complete_recovery_info() -> None:
+    entry = _entry(42, reason="arabic_residue", headline="تیتر تست")
+    entry.update(
+        {
+            "repair_attempts": 2,
+            "repair_outcomes": ["unchanged", "accepted"],
+            "repair_models": ["primary-model", "fallback-model-xyz"],
+            "final_detector_result": {"blocking": True, "score": 5, "signals": {"al_tokens": ["المستشاره"]}},
+            "recovery_status": "failed",
+            "db_status": "preserved",
+        }
+    )
+    text = format_flag_alert([entry], total=1, max_items=5)
+    assert "#42" in text
+    assert "تلاش‌های بازیابی: 2" in text
+    assert "unchanged" in text
+    assert "accepted" in text
+    assert "primary-model" in text
+    assert "fallback-model-xyz" in text
+    assert "blocking" in text
+    assert "failed" in text
+    assert "preserved" in text

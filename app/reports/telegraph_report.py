@@ -194,7 +194,7 @@ def _article_status(article: Article) -> str:
 # reported as a count in the transparency note, never as a page of raw, untranslated
 # headlines. The same applies to an analysis error. They are still counted as
 # represented so the completeness check keeps meaning "no news silently lost".
-COUNT_ONLY_STATUSES: frozenset[str] = frozenset({"rejected", "failed"})
+COUNT_ONLY_STATUSES: frozenset[str] = frozenset({"rejected", "failed", "arabic_residue_blocked"})
 
 
 def _unsaved_status_labels(status: str) -> tuple[str, str, str]:
@@ -353,6 +353,12 @@ async def fetch_complete_window_items(
         status = _article_status(article)
         status_counts[status] = status_counts.get(status, 0) + 1
         if status in COUNT_ONLY_STATUSES:
+            articles_represented += 1
+            continue
+        # Phase 20-A2: skip articles with blocking Arabic residue (legacy check)
+        _payload = getattr(article, "ai_payload", None) or {}
+        _ar = _payload.get("arabic_residue") or {}
+        if _ar.get("blocking") is True:
             articles_represented += 1
             continue
         if event_id is None:

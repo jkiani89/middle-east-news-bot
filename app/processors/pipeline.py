@@ -969,6 +969,7 @@ async def process_collected_articles(
             if result.prompt_meta:
                 payload_dict["normalization"] = result.prompt_meta.get("normalization")
                 payload_dict["glossary"] = result.prompt_meta.get("glossary")
+                payload_dict["language_repair"] = result.prompt_meta.get("language_repair")
 
             # The channel now covers several briefings, not only the Middle East: a story
             # is accepted when it is the primary subject of a configured topic. Without a
@@ -1123,15 +1124,21 @@ async def process_collected_articles(
                         prompt_version=PROMPT_VERSION,
                     )
                 )
-            elif settings.arabic_residue_mode == "block" and arabic_residue["blocking"]:
+            elif arabic_residue["blocking"]:
+                # Phase 20-A2: Recovery-first. If blocking residue persists after
+                # all repair attempts, block publication regardless of mode.
+                _lr = (payload_dict.get("language_repair") or {})
                 logger.warning(
                     "Untranslated Arabic detected in article ID %d (score %d, signals %s); "
-                    "status set to 'flagged_for_review' and automatic publishing is blocked.",
+                    "recovery failed (attempts=%s, outcomes=%s); "
+                    "status set to 'arabic_residue_blocked' and automatic publishing is blocked.",
                     article.id,
                     arabic_residue["score"],
                     arabic_residue["signals"],
+                    _lr.get("attempts", 0),
+                    _lr.get("outcomes", []),
                 )
-                article.status = "flagged_for_review"
+                article.status = "arabic_residue_blocked"
                 flag_alerts.append(
                     {
                         "article_id": article.id,
@@ -1140,6 +1147,12 @@ async def process_collected_articles(
                         "source_name": source_name,
                         "source_url": article.original_url,
                         "numbers": [],
+                        "repair_attempts": _lr.get("attempts", 0),
+                        "repair_outcomes": _lr.get("outcomes", []),
+                        "repair_models": _lr.get("models_used", []),
+                        "final_detector_result": arabic_residue,
+                        "recovery_status": "failed",
+                        "db_status": "preserved",
                     }
                 )
                 # Intelligence is preserved like the other parked paths, but the event is
@@ -1166,6 +1179,7 @@ async def process_collected_articles(
                             "url": article.original_url,
                             "flag": "arabic_residue",
                             "arabic_residue": arabic_residue,
+                            "language_repair": payload_dict.get("language_repair"),
                         },
                         verification_status="unconfirmed",
                         model_name=ai_provider.model_name,
