@@ -232,9 +232,9 @@ and is_regional_only_story(result.countries)   # همهٔ کشورها منطق�
 
 ### D-9 — اخبار بررسی‌شده بدون انتشار
 ```python
-COUNT_ONLY_STATUSES = frozenset({"rejected", "failed"})
+COUNT_ONLY_STATUSES = frozenset({"rejected", "failed", "arabic_residue_blocked"})
 ```
-در حلقهٔ `fetch_complete_window_items`، این دو وضعیت:
+در حلقهٔ `fetch_complete_window_items`، این سه وضعیت:
 
 - `articles_represented += 1` (پس در معادلهٔ کامل‌بودن می‌مانند)؛
 - **`continue`** می‌شوند: هیچ آیتم، هیچ صفحه و هیچ تیتر خامِ ترجمه‌نشده‌ای تولید نمی‌کنند.
@@ -362,7 +362,7 @@ GROUP BY 1 ORDER BY 1 DESC;
 | `liveblog_max_importance` | ۳ | `app/config.py` |
 | `PROMPT_VERSION` | `v2-c979cd2a` (محاسبه‌ای) | `app/ai/summarizer.py` |
 | `MIDDLE_EAST_OFFICIALS` | ۱۴ ورودی | `app/editorial/regions.py` |
-| `COUNT_ONLY_STATUSES` | `{rejected, failed}` | `app/reports/telegraph_report.py` |
+| `COUNT_ONLY_STATUSES` | `{rejected, failed, arabic_residue_blocked}` | `app/reports/telegraph_report.py` |
 | `MAX_CONTENT_BYTES` | ۶۴KB | `app/reports/telegraph_client.py` |
 | `PAGE_CONTENT_BUDGET_BYTES` | ۶۰KB | `app/reports/telegraph_pagination.py` |
 

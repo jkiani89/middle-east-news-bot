@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 import pytest
 
-from app.ai.provider import BaseAIProvider, GeminiProvider
+from app.ai.provider import BaseAIProvider
 from app.ai.summarizer import analyze_article
 
 VALID = {

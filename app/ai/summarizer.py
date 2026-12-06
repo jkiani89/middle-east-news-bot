@@ -4,7 +4,9 @@ import json
 import logging
 from datetime import UTC, datetime
 from typing import Any, Literal
+
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator
+
 from app.ai.faithfulness import loses_negation
 from app.ai.number_check import MODEL_BODY_CHAR_LIMIT, extract_numbers
 from app.ai.persian_lint import (
@@ -24,6 +26,7 @@ from app.ai.persian_text import (
 )
 from app.ai.provider import AIProviderError, BaseAIProvider, GeminiProvider, get_ai_provider
 from app.editorial.glossary import glossary_for_prompt
+
 logger = logging.getLogger(__name__)
 MAX_SCHEMA_REPAIR_ATTEMPTS = 1
 # Phase 13: untranslated Arabic that survives validation (a marker-based residue
