@@ -949,7 +949,6 @@ async def analyze_article(
                         "source_overlap_phrases_after": list(
                             (after2.get("signals") or {}).get("source_overlap_phrases") or []
                         ),
-                        "fields": decisions2,
                         "repair_fields_supplied": supplied2,
                     })
                 except Exception as exc:  # noqa: BLE001

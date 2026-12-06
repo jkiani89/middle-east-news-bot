@@ -42,7 +42,7 @@ def test_prompt_meta_is_private_and_prompt_version_is_stable() -> None:
     """prompt_meta must not reach the JSON schema or the model-facing dump."""
     # Bumped deliberately after Kurdistan geography & Arabic-to-Persian translation rules,
     # then again when the terminology block entered the version hash (Phase P1).
-    assert PROMPT_VERSION == "v2-c979cd2a"
+    assert PROMPT_VERSION == "v2-2e78040f"
     assert "prompt_meta" not in NewsAnalysis.model_json_schema()["properties"]
 
     analysis = NewsAnalysis(
