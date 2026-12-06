@@ -911,6 +911,19 @@ def format_flag_alert(entries: list[dict[str, Any]], total: int, max_items: int 
             numbers = [str(value) for value in (entry.get("numbers") or [])][:MAX_FLAG_NUMBERS]
             if numbers:
                 lines.append(f"   ▫️ عددهای بدون پشتوانه: {esc('، '.join(numbers))}")
+            # Phase 20-A2: recovery metadata for arabic_residue entries
+            if reason_code == "arabic_residue":
+                attempts = entry.get("repair_attempts", 0)
+                outcomes = entry.get("repair_outcomes", [])
+                models = entry.get("repair_models", [])
+                final_detector = entry.get("final_detector_result") or {}
+                recovery_status = entry.get("recovery_status", "failed")
+                lines.append(f"   ▫️ تلاش‌های بازیابی: {esc(str(attempts))}")
+                lines.append(f"   ▫️ نتایج: {esc('، '.join(str(o) for o in outcomes))}")
+                lines.append(f"   ▫️ مدل‌ها: {esc('، '.join(str(m) for m in models))}")
+                lines.append(f"   ▫️ نتیجهٔ نهایی detector: {esc(str(final_detector))}")
+                lines.append(f"   ▫️ وضعیت Recovery: {esc(str(recovery_status))}")
+                lines.append(f"   ▫️ وضعیت DB: {esc(str(entry.get('db_status', 'preserved')))}")
         source = esc(entry.get("source_name") or "منبع نامشخص", quote=True)
         url = entry.get("source_url") or ""
         domain = _source_domain(url)

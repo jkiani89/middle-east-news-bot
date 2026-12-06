@@ -348,7 +348,7 @@ async def fetch_report_items(
     flagged_subquery = (
         select(ArticleEvent.event_id)
         .join(Article, Article.id == ArticleEvent.article_id)
-        .where(Article.status.in_(["flagged_for_review", "rejected"]))
+        .where(Article.status.in_(["flagged_for_review", "rejected", "arabic_residue_blocked"]))
     )
 
     # Membership is decided by the collection time of the linked articles, in the half-open
@@ -368,6 +368,7 @@ async def fetch_report_items(
     flagged_ids: set[int] = set()
     if include_all:
         # A parked event is still collected news: it is published and marked, not dropped.
+        # Phase 20-A2: arabic_residue_blocked events are EXCLUDED entirely (not marked).
         flagged_rows = await session.scalars(
             select(ArticleEvent.event_id)
             .join(Article, Article.id == ArticleEvent.article_id)
@@ -376,6 +377,16 @@ async def fetch_report_items(
         )
         flagged_ids = {int(event_id) for event_id in flagged_rows.all()}
         flagged_events_included = len(flagged_ids)
+        # Exclude events that have any arabic_residue_blocked article entirely.
+        blocked_rows = await session.scalars(
+            select(ArticleEvent.event_id)
+            .join(Article, Article.id == ArticleEvent.article_id)
+            .where(Article.status == "arabic_residue_blocked")
+            .distinct()
+        )
+        blocked_event_ids = {int(eid) for eid in blocked_rows.all()}
+        if blocked_event_ids:
+            conditions.append(Event.id.not_in(blocked_event_ids))
         if flagged_events_included:
             logger.warning(
                 "%d event(s) in this window are parked for review; they are published with "
@@ -434,6 +445,34 @@ async def fetch_report_items(
     articles_by_event: dict[int, list[tuple[Article, Source]]] = {eid: [] for eid in event_ids}
     for eid, art, src in article_rows:
         articles_by_event[eid].append((art, src))
+
+    # Phase 20-A2.1: Exclude events with legacy blocked articles (status="summarized"
+    # but ai_payload["arabic_residue"]["blocking"] is True) from BOTH include_all and
+    # non-include_all modes. This prevents pre-fix articles from leaking into Telegraph.
+    _legacy_blocked_ids: set[int] = set()
+    for eid in event_ids:
+        for art, _src in articles_by_event.get(eid, []):
+            _payload = getattr(art, "ai_payload", None)
+            if isinstance(_payload, dict):
+                _ar = _payload.get("arabic_residue")
+                if isinstance(_ar, dict) and _ar.get("blocking") is True:
+                    _legacy_blocked_ids.add(eid)
+                    break
+    if _legacy_blocked_ids:
+        event_summary_rows = [
+            (ev, summ) for ev, summ in event_summary_rows
+            if ev.id not in _legacy_blocked_ids
+        ]
+        if include_all:
+            logger.warning(
+                "%d event(s) excluded: legacy arabic_residue blocking (pre-fix articles).",
+                len(_legacy_blocked_ids),
+            )
+        else:
+            logger.warning(
+                "%d event(s) dropped: legacy arabic_residue blocking (pre-fix articles).",
+                len(_legacy_blocked_ids),
+            )
 
     items: list[dict[str, Any]] = []
     seen_event_ids: set[int] = set()

@@ -35,4 +35,4 @@ def test_t_tr_01_prompt_preserves_proper_name_rule() -> None:
 
 def test_t_tr_01_prompt_version_bumped() -> None:
     # Prompt change must be reflected in the version identifier.
-    assert PROMPT_VERSION == "v2-c979cd2a"
+    assert PROMPT_VERSION == "v2-2e78040f"

@@ -99,11 +99,11 @@ async def test_repair_prompt_carries_the_editorial_rules_and_wraps_the_draft_as_
 
 @pytest.mark.asyncio
 async def test_second_failure_is_bounded_and_keeps_the_original_output() -> None:
-    provider = _SequenceProvider([dict(VALID), dict(VALID)])
+    provider = _SequenceProvider([dict(VALID), dict(VALID), dict(VALID)])
 
     analysis = await analyze_article("Title", "Body", "Source", provider=provider)
 
-    assert provider.purposes == ["analysis", "language_repair"]  # exactly one retry
+    assert provider.purposes == ["analysis", "language_repair", "language_repair"]  # two attempts
     assert analysis.summary_fa == VALID["summary_fa"]
     meta = analysis.prompt_meta["language_repair"]
     # Phase 14 split the two meanings: the call happened, but the text did not change.
@@ -114,11 +114,11 @@ async def test_second_failure_is_bounded_and_keeps_the_original_output() -> None
 
 @pytest.mark.asyncio
 async def test_invalid_repair_output_is_discarded_without_failing_the_article() -> None:
-    provider = _SequenceProvider([dict(VALID), {"headline_fa": "فقط یک فیلد"}])
+    provider = _SequenceProvider([dict(VALID), {"headline_fa": "فقط یک فیلد"}, {"headline_fa": "فقط یک فیلد"}])
 
     analysis = await analyze_article("Title", "Body", "Source", provider=provider)
 
-    assert provider.purposes == ["analysis", "language_repair"]
+    assert provider.purposes == ["analysis", "language_repair", "language_repair"]
     assert analysis.summary_fa == VALID["summary_fa"]
     meta = analysis.prompt_meta["language_repair"]
     assert meta["applied"] is False
@@ -154,7 +154,7 @@ async def test_partial_repair_with_both_text_fields_is_applied() -> None:
 @pytest.mark.asyncio
 async def test_partial_repair_with_one_text_field_is_still_rejected() -> None:
     """A reply that fixes only half the article is not a repair."""
-    provider = _SequenceProvider([dict(VALID), {"headline_fa": CLEAN["headline_fa"]}])
+    provider = _SequenceProvider([dict(VALID), {"headline_fa": CLEAN["headline_fa"]}, {"headline_fa": CLEAN["headline_fa"]}])
 
     analysis = await analyze_article("Title", "Body", "Source", provider=provider)
 
@@ -205,7 +205,7 @@ REPAIRED_DROPPING_DENIAL = {
 
 @pytest.mark.asyncio
 async def test_a_repair_that_keeps_the_denial_is_still_applied() -> None:
-    provider = _SequenceProvider([dict(NEGATED), dict(REPAIRED_KEEPING_DENIAL)])
+    provider = _SequenceProvider([dict(NEGATED), dict(REPAIRED_KEEPING_DENIAL), dict(REPAIRED_KEEPING_DENIAL)])
 
     analysis = await analyze_article("Title", "Body", "Source", provider=provider)
 
@@ -218,7 +218,7 @@ async def test_a_repair_that_keeps_the_denial_is_still_applied() -> None:
 @pytest.mark.asyncio
 async def test_a_repair_that_drops_a_denial_is_rejected() -> None:
     """Dropping «نیست» changes what the article says; it is not a retranslation."""
-    provider = _SequenceProvider([dict(NEGATED), dict(REPAIRED_DROPPING_DENIAL)])
+    provider = _SequenceProvider([dict(NEGATED), dict(REPAIRED_DROPPING_DENIAL), dict(REPAIRED_DROPPING_DENIAL)])
 
     analysis = await analyze_article("Title", "Body", "Source", provider=provider)
 
@@ -232,7 +232,7 @@ async def test_a_repair_that_drops_a_denial_is_rejected() -> None:
 async def test_a_repair_may_not_invent_a_date_or_a_percentage() -> None:
     for invented in (" در سال ۲۰۳۰ منتشر شد.", " این رقم ۳۵ درصد افزایش یافت."):
         provider = _SequenceProvider(
-            [dict(NEGATED), {**REPAIRED_KEEPING_DENIAL, "summary_fa": REPAIRED_KEEPING_DENIAL["summary_fa"] + invented}]
+            [dict(NEGATED), {**REPAIRED_KEEPING_DENIAL, "summary_fa": REPAIRED_KEEPING_DENIAL["summary_fa"] + invented}, {**REPAIRED_KEEPING_DENIAL, "summary_fa": REPAIRED_KEEPING_DENIAL["summary_fa"] + invented}]
         )
 
         analysis = await analyze_article("Title", "Body", "Source", provider=provider)
@@ -249,7 +249,7 @@ async def test_a_repair_may_not_grow_into_an_extra_sentence() -> None:
         " همچنین گزارش‌های تکمیلی نشان می‌دهد که روند بررسی پرونده در هفته‌های آینده ادامه "
         "خواهد یافت و احتمال ارائه درخواست جدید وجود دارد."
     )
-    provider = _SequenceProvider([dict(VALID), {"headline_fa": CLEAN["headline_fa"], "summary_fa": grown}])
+    provider = _SequenceProvider([dict(VALID), {"headline_fa": CLEAN["headline_fa"], "summary_fa": grown}, {"headline_fa": CLEAN["headline_fa"], "summary_fa": grown}])
 
     analysis = await analyze_article("Title", "Body", "Source", provider=provider)
 
@@ -261,7 +261,7 @@ async def test_a_repair_may_not_grow_into_an_extra_sentence() -> None:
 @pytest.mark.asyncio
 async def test_a_repair_with_an_empty_text_field_is_rejected() -> None:
     provider = _SequenceProvider(
-        [dict(VALID), {"headline_fa": CLEAN["headline_fa"], "summary_fa": "   "}]
+        [dict(VALID), {"headline_fa": CLEAN["headline_fa"], "summary_fa": "   "}, {"headline_fa": CLEAN["headline_fa"], "summary_fa": "   "}]
     )
 
     analysis = await analyze_article("Title", "Body", "Source", provider=provider)
@@ -280,3 +280,123 @@ async def test_clean_output_never_spends_a_repair_call() -> None:
 
     assert provider.purposes == ["analysis"]
     assert analysis.prompt_meta["language_repair"]["blocking_before"] is False
+
+
+
+
+# ---------------------------------------------------------------------------
+# Phase 20-A2.1 — Fallback verification (independent provider + model tracking)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_fallback_verification_independent_provider_and_model_tracking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify: attempt 1 uses primary, attempt 2 uses configured fallback model,
+    circuit breaker is independent, actual model recorded in metadata,
+    at most 2 attempts."""
+
+    class _FallbackMock:
+        def __init__(self, model_name: str) -> None:
+            self._model_name = model_name
+            self.purposes: list[str] = []
+            self._primary_failures = 0
+            self._primary_disabled = False
+
+        @property
+        def model_name(self) -> str:
+            return self._model_name
+
+        @property
+        def primary_failures(self) -> int:
+            return self._primary_failures
+
+        @property
+        def primary_disabled(self) -> bool:
+            return self._primary_disabled
+
+        async def generate_json(
+            self,
+            prompt: str,
+            system_instruction: str | None = None,
+            *,
+            purpose: Literal[
+                "analysis", "preflight", "schema_repair", "language_repair", "perspectives"
+            ] = "analysis",
+            article_id: int | None = None,
+            source_id: int | None = None,
+        ) -> dict[str, Any]:
+            self.purposes.append(purpose)
+            return dict(CLEAN)
+
+        def close(self) -> None:
+            pass
+
+    fallback_instance = _FallbackMock("fallback-model-xyz")
+
+    class _MockGeminiBase(BaseAIProvider):
+        """Base that passes isinstance check; instantiation returns fallback."""
+
+        def __new__(cls, *args: Any, **kwargs: Any) -> Any:
+            # Only intercept GeminiProvider constructor calls (keyword args like primary_model)
+            if "primary_model" in kwargs or "enable_fallback" in kwargs or "fallback_model" in kwargs:
+                return fallback_instance
+            return super().__new__(cls)
+
+    class _PrimaryMock(_MockGeminiBase):
+        def __init__(self, responses: list[Any]) -> None:
+            self.responses = list(responses)
+            self.purposes: list[str] = []
+
+        @property
+        def model_name(self) -> str:
+            return "primary-model"
+
+        async def generate_json(
+            self,
+            prompt: str,
+            system_instruction: str | None = None,
+            *,
+            purpose: Literal[
+                "analysis", "preflight", "schema_repair", "language_repair", "perspectives"
+            ] = "analysis",
+            article_id: int | None = None,
+            source_id: int | None = None,
+        ) -> dict[str, Any]:
+            self.purposes.append(purpose)
+            return self.responses.pop(0)
+
+    import app.ai.summarizer as summ_mod
+
+    monkeypatch.setattr(summ_mod, "GeminiProvider", _MockGeminiBase)
+
+    primary = _PrimaryMock([dict(VALID), dict(VALID)])
+    analysis = await analyze_article("Title", "Body", "Source", provider=primary)
+
+    lr = analysis._prompt_meta["language_repair"]
+    assert lr["attempts"] == 2, f"Expected 2 attempts, got {lr['attempts']}"
+    assert lr["models_used"] == ["primary-model", "fallback-model-xyz"], (
+        f"Expected ['primary-model', 'fallback-model-xyz'], got {lr['models_used']}"
+    )
+    assert lr["outcomes"] == ["unchanged", "accepted"], (
+        f"Expected ['unchanged', 'accepted'], got {lr['outcomes']}"
+    )
+    assert lr["final_blocking"] is False
+    assert primary.purposes == ["analysis", "language_repair"]
+    assert fallback_instance.purposes == ["language_repair"]
+    assert fallback_instance.primary_failures == 0
+    assert fallback_instance.primary_disabled is False
+
+
+@pytest.mark.asyncio
+async def test_both_attempts_fail_bounded() -> None:
+    """Verify: when both attempts fail, bounded at 2, original kept, blocking=True."""
+    provider = _SequenceProvider([dict(VALID), dict(VALID), dict(VALID)])
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    lr = analysis._prompt_meta["language_repair"]
+    assert lr["attempts"] == 2, f"Expected 2 attempts, got {lr['attempts']}"
+    assert lr["final_blocking"] is True
+    assert "المستشاره" in analysis.summary_fa
+    assert provider.purposes == ["analysis", "language_repair", "language_repair"]

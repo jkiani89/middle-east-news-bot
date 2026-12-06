@@ -603,7 +603,7 @@ async def test_arabic_residue_block_parks_the_article_and_raises_one_alert(monke
     )
 
     # 1) parked, never published
-    assert article.status == "flagged_for_review"
+    assert article.status == "arabic_residue_blocked"
     pipeline_module._publish_immediate_safely.assert_not_awaited()
 
     # 2) the event is quarantined and tagged
