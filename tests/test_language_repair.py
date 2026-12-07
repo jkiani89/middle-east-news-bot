@@ -14,8 +14,9 @@ from typing import Any, Literal
 
 import pytest
 
-from app.ai.provider import BaseAIProvider
+from app.ai.provider import BaseAIProvider, GeminiProvider
 from app.ai.summarizer import analyze_article
+from app.config import settings
 
 VALID = {
     "is_relevant": True,
@@ -335,6 +336,10 @@ async def test_fallback_verification_independent_provider_and_model_tracking(
 
     fallback_instance = _FallbackMock("fallback-model-xyz")
 
+    # NOTE (Phase 20-P1): this replaces the GeminiProvider constructor, so it can
+    # never see a primary/fallback collision - the exact defect that made attempt 2
+    # dead in Production (KB docs/knowledge/arabic-to-persian/10-... §4). Real-
+    # constructor coverage lives in test_phase20_attempt2_* below; keep both.
     class _MockGeminiBase(BaseAIProvider):
         """Base that passes isinstance check; instantiation returns fallback."""
 
@@ -400,3 +405,142 @@ async def test_both_attempts_fail_bounded() -> None:
     assert lr["final_blocking"] is True
     assert "المستشاره" in analysis.summary_fa
     assert provider.purposes == ["analysis", "language_repair", "language_repair"]
+
+
+# ---------------------------------------------------------------------------
+# Phase 20-P1 - Attempt 2 must call a real, different model
+# ---------------------------------------------------------------------------
+# Production audit (KB docs/knowledge/arabic-to-persian/10-... §4): attempt 2 died
+# 9/9 times because the recovery provider was built with primary == fallback, the
+# constructor raised ValueError and the error was swallowed. CI could not see it
+# because the test above replaces GeminiProvider itself. These tests run the real
+# constructor and patch only ``generate_json``; ``APP_ENV=test`` keeps the
+# provider's key state in MemoryAdapter, so there is no network call and no DB write.
+
+
+async def _real_gemini_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    primary: str,
+    fallback: str | None,
+    tertiary: str | None,
+    enable_fallback: bool,
+) -> GeminiProvider:
+    monkeypatch.setattr(settings, "gemini_primary_model", primary)
+    monkeypatch.setattr(settings, "gemini_fallback_model", fallback or primary)
+    monkeypatch.setattr(settings, "gemini_tertiary_model", tertiary or primary)
+    monkeypatch.setattr(settings, "gemini_enable_fallback", enable_fallback)
+    return GeminiProvider(
+        primary_model=primary,
+        fallback_model=fallback,
+        tertiary_model=tertiary,
+        enable_fallback=enable_fallback,
+    )
+
+
+@pytest.mark.asyncio
+async def test_phase20_attempt2_uses_real_gemini_constructor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Attempt 2 is built by the real constructor and calls a different model."""
+    seen: list[GeminiProvider] = []
+
+    async def _fake_generate_json(
+        self: GeminiProvider,
+        prompt: str,
+        system_instruction: str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        seen.append(self)
+        return dict(VALID)
+
+    monkeypatch.setattr(GeminiProvider, "generate_json", _fake_generate_json)
+    provider = await _real_gemini_provider(
+        monkeypatch,
+        primary="p1-primary",
+        fallback="p1-fallback",
+        tertiary="p1-tertiary",
+        enable_fallback=True,
+    )
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    lr = analysis._prompt_meta["language_repair"]
+    assert lr["attempts"] == 2, f"Expected a real second attempt, got {lr}"
+    assert lr["models_used"][0] == "p1-primary", lr["models_used"]
+    assert lr["models_used"][1] == "p1-fallback", lr["models_used"]
+    assert lr["models_used"][0] != lr["models_used"][1]
+    assert "provider_creation_failed" not in lr["outcomes"], lr
+    assert lr["skipped"] == [], lr["skipped"]
+    # Two distinct provider objects: attempt 2 is never the attempt-1 provider reused.
+    assert len({id(item) for item in seen}) == 2
+
+
+@pytest.mark.asyncio
+async def test_phase20_attempt2_skips_when_no_distinct_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No configured model differs from attempt 1: skip, record why, do not fake it."""
+    seen: list[GeminiProvider] = []
+
+    async def _fake_generate_json(
+        self: GeminiProvider,
+        prompt: str,
+        system_instruction: str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        seen.append(self)
+        return dict(VALID)
+
+    monkeypatch.setattr(GeminiProvider, "generate_json", _fake_generate_json)
+    provider = await _real_gemini_provider(
+        monkeypatch,
+        primary="p1-primary",
+        fallback="p1-primary",
+        tertiary="p1-primary",
+        enable_fallback=False,
+    )
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    lr = analysis._prompt_meta["language_repair"]
+    assert lr["attempts"] == 1, lr
+    assert lr["models_used"] == ["p1-primary"], lr["models_used"]
+    assert lr["outcomes"] == ["unchanged"], lr["outcomes"]
+    assert lr["skipped"] == [{"reason": "no_distinct_fallback_model"}], lr["skipped"]
+    assert len({id(item) for item in seen}) == 1
+
+
+@pytest.mark.asyncio
+async def test_phase20_attempt2_metadata_lengths_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """attempts/outcomes/models_used stay the same length when a call errors."""
+
+    async def _fake_generate_json(
+        self: GeminiProvider,
+        prompt: str,
+        system_instruction: str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        if kwargs.get("purpose") == "language_repair":
+            raise RuntimeError("simulated model failure")
+        return dict(VALID)
+
+    monkeypatch.setattr(GeminiProvider, "generate_json", _fake_generate_json)
+    provider = await _real_gemini_provider(
+        monkeypatch,
+        primary="p1-primary",
+        fallback="p1-fallback",
+        tertiary="p1-tertiary",
+        enable_fallback=True,
+    )
+
+    analysis = await analyze_article("Title", "Body", "Source", provider=provider)
+
+    lr = analysis._prompt_meta["language_repair"]
+    assert lr["attempts"] == 2, lr
+    assert lr["outcomes"] == ["error", "error"], lr["outcomes"]
+    assert len(lr["outcomes"]) == lr["attempts"] == len(lr["models_used"])
+    assert lr["models_used"] == ["p1-primary", "p1-fallback"], lr["models_used"]
+    assert lr["skipped"] == [], lr["skipped"]

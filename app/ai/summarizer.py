@@ -30,11 +30,13 @@ from app.editorial.glossary import glossary_for_prompt
 logger = logging.getLogger(__name__)
 MAX_SCHEMA_REPAIR_ATTEMPTS = 1
 # Phase 13: untranslated Arabic that survives validation (a marker-based residue
-# the orthography guard cannot see) now spends one targeted translation call
-# instead of being parked for a human with the defect still in the text. Bounded
-# to one attempt: a second failure keeps the original output for the pipeline's
-# existing "flag, never publish" path (app/processors/pipeline.py).
-MAX_LANGUAGE_REPAIR_ATTEMPTS = 1
+# the orthography guard cannot see) now spends targeted translation calls instead
+# of being parked for a human with the defect still in the text. Phase 20-P1: the
+# bound is the real policy - attempt 1 on the current provider, attempt 2 on a
+# different configured model (see _recovery_model_candidates). A second failure
+# keeps the original output for the pipeline's existing "flag, never publish" path
+# (app/processors/pipeline.py).
+MAX_LANGUAGE_REPAIR_ATTEMPTS = 2
 LANGUAGE_REPAIR_MAX_CHARS = 4000
 # Phase Y-2: a raw model payload larger than this is not worth a repair round-trip;
 # the article is failed instead so a human can inspect the incident.
@@ -667,6 +669,32 @@ def _normalize_structured_names(analysis: NewsAnalysis) -> NewsAnalysis:
             ),
         }
     )
+
+
+def _recovery_model_candidates(used_model: str) -> list[str]:
+    """Configured models a second repair attempt may use, in chain order.
+
+    Phase 20-P1: the recovery provider used to be built with
+    ``primary_model=settings.gemini_fallback_model`` and no ``fallback_model``, so
+    its primary and fallback were the same string and GeminiProvider raised
+    ValueError; the error was swallowed and Production recorded
+    ``provider_creation_failed`` 9/9 times (KB doc 10 §4). The second attempt must
+    start on a model the first attempt did not already spend. Candidates are the
+    configured fallback and tertiary models, deduplicated and filtered against the
+    model that actually answered attempt 1; an empty list means "do not pretend to
+    run a second attempt".
+    """
+    if not used_model:
+        return []
+    from app.config import settings as _settings
+
+    candidates: list[str] = []
+    for name in (_settings.gemini_fallback_model, _settings.gemini_tertiary_model):
+        if name and name != used_model and name not in candidates:
+            candidates.append(name)
+    return candidates
+
+
 async def _attempt_repair(
     analysis: NewsAnalysis,
     residue: dict[str, Any],
@@ -690,8 +718,12 @@ async def _attempt_repair(
     except Exception as exc:  # noqa: BLE001
         logger.warning("Repair attempt failed with error: %s", exc)
         after = detect_arabic_residue(analysis.headline_fa, analysis.summary_fa, source_text=source_text)
-        return analysis, "error", False, {}, {}, after, model_name, [], None
+        return analysis, "error", False, {}, {}, after, getattr(provider, "model_name", model_name), [], None
     repair_data, repair_normalization_meta = _normalize_model_payload(repair_data)
+    # P1: read the model after the call. provider.model_name tracks the model that
+    # actually answered (primary, fallback or tertiary), so a repair that fell back
+    # is not recorded as the configured primary (Phase 20 audit F8).
+    model_name = getattr(provider, "model_name", model_name)
     supplied = {
         field: repair_data[field]
         for field in ("headline_fa", "summary_fa")
@@ -856,6 +888,7 @@ async def analyze_article(
     _recovery_attempts = 0
     _recovery_outcomes: list[str] = []
     _recovery_models: list[str] = []
+    _recovery_skips: list[dict[str, str]] = []
     _final_after = residue
     if (residue["blocking"] or _source_overlap_before) and MAX_LANGUAGE_REPAIR_ATTEMPTS:
         # --- Attempt 1: current provider ---
@@ -865,7 +898,7 @@ async def analyze_article(
             "language-repair call (attempt 1/%d).",
             residue["score"],
             residue["signals"],
-            2,
+            MAX_LANGUAGE_REPAIR_ATTEMPTS,
         )
         merged1, outcome1, validated1, decisions1, changed1, after1, model1, supplied1, rejection1 = await _attempt_repair(
             analysis, residue, title, body, _source_text, ai_provider, article_id, source_id,
@@ -896,31 +929,60 @@ async def analyze_article(
         })
         if outcome1 == "invalid_payload":
             language_meta["repair_rejected"] = rejection1 or "repair payload validation failed"
-        # --- Attempt 2: fallback model (only if attempt 1 did not resolve blocking) ---
+        # --- Attempt 2: a different model (only if attempt 1 did not resolve blocking) ---
         if after1["blocking"]:
-            _recovery_attempts += 1
-            logger.warning(
-                "Repair attempt 1 did not resolve blocking residue (outcome=%s); "
-                "spending fallback-model recovery call (attempt 2/%d).",
-                outcome1,
-                2,
-            )
-            # Create a separate provider with the fallback model (independent circuit breaker)
             fallback_provider = None
-            try:
-                if isinstance(ai_provider, GeminiProvider):
-                    from app.config import settings as _settings
-                    fallback_provider = GeminiProvider(
-                        primary_model=_settings.gemini_fallback_model,
-                        enable_fallback=True,
+            if isinstance(ai_provider, GeminiProvider):
+                # P1: build the recovery provider from a model attempt 1 did not use.
+                # Passing only ``primary_model=settings.gemini_fallback_model`` made
+                # primary and fallback identical, so the constructor raised ValueError
+                # and attempt 2 never called a model (KB doc 10 §4). Skipping is now an
+                # explicit, recorded outcome instead of a fake second attempt.
+                _recovery_candidates = _recovery_model_candidates(model1)
+                if not _recovery_candidates:
+                    _recovery_skips.append({"reason": "no_distinct_fallback_model"})
+                    logger.warning(
+                        "Repair attempt 2 skipped: no configured model differs from %r, "
+                        "the model attempt 1 used.",
+                        model1,
                     )
                 else:
-                    # Non-Gemini provider (test/mock): reuse the same provider.
-                    fallback_provider = ai_provider
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Could not create fallback recovery provider: %s", exc)
-                fallback_provider = None
+                    try:
+                        fallback_provider = GeminiProvider(
+                            primary_model=_recovery_candidates[0],
+                            fallback_model=(
+                                _recovery_candidates[1]
+                                if len(_recovery_candidates) > 1
+                                else None
+                            ),
+                            enable_fallback=len(_recovery_candidates) > 1,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "Could not create fallback recovery provider: %s: %s",
+                            type(exc).__name__,
+                            exc,
+                        )
+                        _recovery_skips.append(
+                            {
+                                "reason": "provider_creation_failed",
+                                "error": f"{type(exc).__name__}: {exc}"[:300],
+                            }
+                        )
+                        fallback_provider = None
+            else:
+                # Non-Gemini provider (test/mock): reuse the same provider.
+                fallback_provider = ai_provider
             if fallback_provider is not None:
+                logger.warning(
+                    "Repair attempt 1 did not resolve blocking residue (outcome=%s); "
+                    "spending recovery call on %s (attempt %d/%d).",
+                    outcome1,
+                    getattr(fallback_provider, "model_name", "unknown"),
+                    _recovery_attempts + 1,
+                    MAX_LANGUAGE_REPAIR_ATTEMPTS,
+                )
+                _recovery_attempts += 1
                 try:
                     residue2 = detect_arabic_residue(
                         analysis.headline_fa, analysis.summary_fa, source_text=_source_text
@@ -969,21 +1031,11 @@ async def analyze_article(
                             fallback_provider.close()
                         except Exception:  # noqa: BLE001
                             pass
-            else:
-                _recovery_outcomes.append("provider_creation_failed")
-                _recovery_models.append("none")
-                _final_after = detect_arabic_residue(
-                    analysis.headline_fa, analysis.summary_fa, source_text=_source_text
-                )
-                language_meta.update({
-                    "repair_outcome": "provider_creation_failed",
-                    "blocking_after": _final_after["blocking"],
-                    "signals_after": _final_after["signals"],
-                })
     # Phase 20-A2: track recovery metadata
     language_meta["attempts"] = _recovery_attempts
     language_meta["outcomes"] = _recovery_outcomes
     language_meta["models_used"] = _recovery_models
+    language_meta["skipped"] = _recovery_skips
     language_meta["final_blocking"] = _final_after["blocking"]
     language_meta["recovery_path"] = (
         "none" if _recovery_attempts == 0
