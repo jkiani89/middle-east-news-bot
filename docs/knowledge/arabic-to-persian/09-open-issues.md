@@ -38,6 +38,8 @@
 - `"warn"`: Raise into quality report.
 - `"block"`: Park article as `flagged_for_review`, send admin alert.
 
+> **⚠️ Updated 2026-12-07 (Phase 20 Production audit)** — this decision is now **moot as written**: the pipeline gate is `elif arabic_residue["blocking"]:` (`pipeline.py:1127`), so it runs in every mode, and it parks articles as `arabic_residue_blocked` (not `flagged_for_review`). Production proved it with the default `"log"`: 9 articles parked on 2026-12-07. OD-2 must therefore be re-scoped as a decision about whether to keep the unconditional gate or restore control to the setting — not about changing a default that no longer has any effect. No change made; see [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §6.
+
 **Considerations:** Changing default affects all articles. Requires measurement of blocking rate on real data first.
 
 **Source:** `app/config.py:170`, `docs/audits/minimal_correction_design/12_PHASE5_ARABIC_RESIDUE_DETECTION_CALIBRATION.md` §10
@@ -104,6 +106,8 @@
 
 **Problem:** No Production run has triggered Attempt 2 (requires attempt 1 to fail to resolve blocking).
 
+> **⚠️ Resolved 2026-12-07 — with a worse outcome than "unverified".** Attempt 2 was triggered 9 times and **never executed a single model call**: the fallback provider constructor raises `ValueError` because it is given the same model for `primary_model` and the default `fallback_model` (`provider.py:235,242-246`), the error is swallowed (`summarizer.py:921`), and `provider_creation_failed` is recorded. CI could not see it because the test mocks that constructor. Effective Production retry policy is one attempt. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §4.
+
 **Impact:** Attempt 2 logic verified only via CI tests with mock providers. Real Gemini behavior in attempt 2 is unverified.
 
 **Classification:** PARTIALLY VERIFIED (CI only)
@@ -164,5 +168,7 @@ The following contradictions are intentionally preserved (not silently reconcile
 2. **Code defaults vs. deployment config for model chain**: `app/config.py` defaults differ from `cron.yml`/`.env.example`. Both are "correct" in their context (defaults for local dev, env vars for production). Whether to align them is OD-3.
 
 3. **`fields` schema across attempts**: Attempt 1's `fields` preserved, Attempt 2's in `fields_attempt_2`. Whether Attempt 2 should replace or supplement is an open question.
+
+> **⚠️ Corrected 2026-12-07:** `fields_attempt_2` was never implemented — no writer exists in the code. Attempt 2 only sets `repair_fields_supplied` and overwrites `repair_outcome` / `blocking_after` / `signals_after`. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §7 (F8).
 
 4. **CI success vs. Production verification**: CI tests pass for all Phase 20-A paths, but Production has only triggered Attempt 1. The gap is expected (requires specific failure conditions) but should be monitored.

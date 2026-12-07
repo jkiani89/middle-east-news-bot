@@ -1,5 +1,7 @@
 # 08 — Production Evidence
 
+> **⚠️ Superseded in part on 2026-12-07.** This document describes run `47685687806`, the first run on `e96a9cc`, in which no article was blocked. A later Production window (2026-12-07 01:00–07:00 Tehran, runs `47704313700`–`47736065005`) triggered the blocking gate 9 times and the second repair attempt 9 times. The "NOT TRIGGERED" rows below are therefore historical, not current status. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md).
+
 ## 1. Production Run #47685687806
 
 ### 1.1 Run Summary
@@ -99,6 +101,8 @@ These differ from Production. The code correctly reads from environment variable
 37 pre-existing test failures (environment/PostgreSQL related) — not caused by Phase 20 changes. These are environment-dependent and not relevant to the Arabic-to-Persian quality work.
 
 ## 4. What Production Evidence Does NOT Prove
+
+> **⚠️ Corrected 2026-12-07:** items 1–4 below are now answered by the later window. Item 1: attempt 2 **does not work** — it fails at provider creation 9/9 (`provider_creation_failed`). Items 2–4: the gate, the admin alert and the Telegraph/daily-report exclusion all fired and behaved as designed. Item 5 remains unmeasured (`repair_triggered_by` was `"blocking"` for all 9; no source-overlap-triggered case occurred). See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §3–§6.
 
 1. **Attempt 2 works in Production** — requires a real article where attempt 1 fails.
 2. **Blocking gate works in Production** — requires a real article where blocking persists.

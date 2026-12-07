@@ -49,6 +49,8 @@ This condition fires repair when **either** `residue["blocking"]` is True **or**
 
 **Important distinction:** Source overlap never modifies `residue["blocking"]` (the publication gate field). It triggers repair invocation but does not directly activate the publication blocking gate. The gate only fires when `residue["blocking"]` is True AND `arabic_residue_mode == "block"`.
 
+> **⚠️ Corrected 2026-12-07 (Phase 20 Production audit)** — the first sentence stands; the second does not. The gate is `elif arabic_residue["blocking"]:` (`app/processors/pipeline.py:1127`) with no mode check at all. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §6.
+
 **Source:** `app/ai/summarizer.py:analyze_article()` (repair trigger section)
 
 ### 3.2 Repair Attempt Flow
@@ -135,6 +137,9 @@ else:
 ```
 
 ### 4.3 Metadata Keys
+
+> **⚠️ Corrected 2026-12-07 (Phase 20 Production audit)** — the §4.2 call above **raises `ValueError` on every invocation**: `GeminiProvider` defaults `fallback_model` to `settings.gemini_fallback_model` (`provider.py:235`), so `primary_model == fallback_model`, which the constructor rejects (`provider.py:242-246`). The exception is swallowed at `summarizer.py:921`, so `provider_creation_failed` is recorded and attempt 2 never reaches a model. Production evidence: 9/9 blocked articles, one `language_repair` row each, `models_used=["gemini-3.5-flash-lite", "none"]`. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §4.
+
 | Key | Set By | Description |
 |-----|--------|-------------|
 | `attempted` | Attempt 1 | Whether repair was attempted |
@@ -151,6 +156,8 @@ else:
 | `models_used` | Recovery | List of model names used |
 | `final_blocking` | Recovery | Final blocking status |
 | `recovery_path` | Recovery | "none", "initial_repair", or "fallback_repair" |
+
+> **⚠️ Corrected 2026-12-07:** `fields_attempt_2` (and its row above) does not exist in the code. Attempt 2 updates `repair_fields_supplied` and overwrites `repair_outcome` / `blocking_after` / `signals_after`; attempt 1's outcome is preserved only inside `outcomes`. Also note that `recovery_path="fallback_repair"` is currently recorded for articles whose attempt 2 failed at provider creation, so the value overstates what happened. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §7 (F8).
 
 **Source:** `app/ai/summarizer.py:analyze_article()` (two-attempt section, lines 800-990)
 
@@ -177,6 +184,8 @@ if settings.arabic_residue_mode == "block" and arabic_residue["blocking"]:
 ```
 
 ### 5.2 Telegraph Exclusion
+
+> **⚠️ Corrected 2026-12-07 (Phase 20 Production audit)** — the §5.1 snippet shows the pre-Phase-20-A2 branch. The live branch is `elif arabic_residue["blocking"]:` → `article.status = "arabic_residue_blocked"` (`pipeline.py:1127-1141`), independent of `arabic_residue_mode`. The original snippet is kept above as the historical design.
 ```python
 COUNT_ONLY_STATUSES = frozenset({"rejected", "failed", "arabic_residue_blocked"})
 ```
@@ -229,6 +238,8 @@ RSS Feed → collect_new_articles → process_collected_articles
   └── Store: article.ai_payload = {arabic_residue, language_repair, ...}
 ```
 
+> **⚠️ Corrected 2026-12-07:** in the live flow the gate line reads `arabic_residue gate (if blocking)` — the mode condition is gone — and it sets `arabic_residue_blocked`, not `flagged_for_review`. It also runs **before** the relevance rejection, so an irrelevant article with residue is parked as `arabic_residue_blocked` instead of `rejected`, and its summary has already been cleared by `_suppress_irrelevant_summary()` (`pipeline.py:89-113`, `:1034`). See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §5, §7 (F4, F5).
+
 ## 8. Configuration
 
 | Setting | Default | Production (cron.yml) | Description |
@@ -241,3 +252,5 @@ RSS Feed → collect_new_articles → process_collected_articles
 | `MAX_LANGUAGE_REPAIR_ATTEMPTS` | `1` | `1` | Repair attempt limit (constant, not config) |
 
 **Note:** The discrepancy between code defaults and Production configuration is documented in `02-model-evaluation.md` §1.2 (OD-3).
+
+> **⚠️ Corrected 2026-12-07:** the `arabic_residue_mode` row is misleading — Production was observed running `"log"` (no `cron.yml` override) while the gate still parked 9 articles, because the gate no longer reads the setting. Treat the row as "recorded but not consulted". See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §6.

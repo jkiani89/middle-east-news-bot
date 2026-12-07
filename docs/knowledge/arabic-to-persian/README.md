@@ -1,6 +1,8 @@
 # Arabic-to-Persian Translation Knowledge Base
 
-**Version:** 1.0 · **Date:** 2026-12-06 · **Scope:** `middle-east-news-bot` Arabic→Persian translation quality
+**Version:** 1.1 · **Date:** 2026-12-07 · **Scope:** `middle-east-news-bot` Arabic→Persian translation quality
+
+> **v1.1 (2026-12-07):** added document 10, the first Production audit of Phase 20-A. Several claims in documents 05, 06, 08 and 09 are contradicted by that audit. Their original text is preserved unchanged and each superseded passage carries an inline correction note pointing to document 10.
 
 ## Purpose
 
@@ -37,6 +39,9 @@ Every important finding in this knowledge base is classified using one of three 
 | 7 | [07-lessons-learned.md](07-lessons-learned.md) | Failed approaches, why they failed, what not to repeat |
 | 8 | [08-production-evidence.md](08-production-evidence.md) | Run #47685687806, verified vs. unverified capabilities |
 | 9 | [09-open-issues.md](09-open-issues.md) | Open decisions, unresolved problems, future recommendations |
+| 10 | [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) | First Production audit of Phase 20-A: run table, article-by-article result, `provider_creation_failed` root cause, superseded claims, security note |
+
+**Documents 05, 06, 08 and 09 contain claims superseded by document 10** (gate condition, `arabic_residue_mode`, `fields_attempt_2`, attempt-2 verification status). See document 10 §10 for the full mapping. The history was not rewritten.
 
 ## Key Source References
 
@@ -73,6 +78,8 @@ Every important finding in this knowledge base is classified using one of three 
 | Arabic gate + terminology commit | `d54046a` |
 | Production run ID | `47685687806` |
 | Production SHA | `e96a9cc` |
+| Phase 20 Production audit (window) | 2026-12-07 01:00–07:00 Tehran (`47704313700` … `47736065005`) |
+| Phase 20 audit report | `PHASE_20_PRODUCTION_AUDIT_2026-12-07.md` (repo root, untracked) |
 
 ## Evidence Classification Policy
 

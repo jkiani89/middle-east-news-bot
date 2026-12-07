@@ -93,6 +93,8 @@ A good headline is not thrown away because the summary repair failed. A bad summ
 - `applied` is OR of both attempts.
 - `repair_validated` reflects Attempt 2's result (last attempt).
 
+> **⚠️ Corrected 2026-12-07 (Phase 20 Production audit)** — `fields_attempt_2` does not exist in the code (`grep` finds no writer or reader). Attempt 2 updates `repair_fields_supplied` and overwrites `repair_outcome`, `blocking_after` and `signals_after`; attempt 1's real outcome survives only in the `outcomes` list. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §7 (F8) and §10.
+
 ### 5.3 Verification Status
 | Component | Classification |
 |-----------|---------------|
@@ -102,6 +104,8 @@ A good headline is not thrown away because the summary repair failed. A bad summ
 | Production attempt 1 execution | VERIFIED (Run #47685687806) |
 | Production attempt 2 execution | NOT TRIGGERED (0 blocked in Production) |
 | Production blocking gate | NOT TRIGGERED (0 blocked in Production) |
+
+> **⚠️ Corrected 2026-12-07 (Phase 20 Production audit)** — all three "NOT TRIGGERED" rows are superseded. Both attempt 2 and the gate were exercised in Production on 2026-12-07 01:00–07:00 Tehran (9 articles). Attempt 2 **never executed a model call**: the fallback provider constructor raises `ValueError` because it receives the same model for primary and fallback, so the branch records `provider_creation_failed` every time. "VERIFIED (CI tests)" for attempt 2 is therefore **PARTIALLY VERIFIED at best**: CI mocks the constructor that fails. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §3, §4.
 
 **Source:** `app/ai/summarizer.py:analyze_article()` (two-attempt section), `tests/test_language_repair.py`
 
@@ -160,6 +164,8 @@ When `arabic_residue_mode="block"` AND `arabic_residue["blocking"]=True`:
 ### 8.2 Default Mode
 `arabic_residue_mode="log"` (default): No status change, no alert, no parking. Only recorded in `ai_payload`.
 
+> **⚠️ Corrected 2026-12-07 (Phase 20 Production audit)** — this is no longer true. The gate is `elif arabic_residue["blocking"]:` (`app/processors/pipeline.py:1127`); `arabic_residue_mode` is not consulted, and the status is `arabic_residue_blocked`, not `flagged_for_review`. Production ran with the default `"log"` and still parked 9 articles and sent 9 alerts. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §6.
+
 ### 8.3 Verification Status
 | Component | Classification |
 |-----------|---------------|
@@ -168,5 +174,7 @@ When `arabic_residue_mode="block"` AND `arabic_residue["blocking"]=True`:
 | Telegraph exclusion | VERIFIED (CI tests) |
 | Admin alert format | VERIFIED (CI tests) |
 | Production gate trigger | NOT TRIGGERED (0 blocked in Production) |
+
+> **⚠️ Corrected 2026-12-07:** the gate triggered 9 times on 2026-12-07 (articles 21108, 21107, 21060, 20993, 20974, 20972, 21257, 21253, 20917), each with a `[FLAGGED: AR]` event and one admin alert entry. Production gate behaviour is now **VERIFIED**, with one **false positive** (20993). See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §3, §5.
 
 **Source:** `app/processors/pipeline.py:1126-1141`, `app/reports/telegraph_report.py:197`, `tests/test_pipeline.py`, `tests/test_flag_alert.py`
