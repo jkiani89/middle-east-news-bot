@@ -146,9 +146,12 @@ ARABIC_ALLOWED_TOKENS: frozenset[str] = frozenset(
 )
 
 # Persian words that merely start with the letters «ال» (the inverse false positive:
-# they are not Arabic at all).
-PERSIAN_AL_WORDS: frozenset[str] = frozenset(
-    {"البته", "التماس", "التزام", "الزام", "الگو", "الگوی", "الحاق"}
+# they are not Arabic at all). The list and its evidence live in
+# ``persian_al_lexicon``; it is re-exported here so existing callers keep working.
+from app.ai.persian_al_lexicon import (  # noqa: E402 - keeps the public name here
+    ALWAYS_BLOCK,
+    PERSIAN_AL_WORDS,
+    is_compound_second_token,
 )
 
 # Unambiguous Arabic function words written with Persian letters (how they appear
@@ -205,7 +208,10 @@ def _leak_hits(text: str) -> list[str]:
 
 
 _ARABIC_TOKEN_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
-_AL_PREFIXES: tuple[str, ...] = ("ال", "بال", "وال", "لل", "فال", "کال")
+# Phase 20 P2: «کال» was removed. It is not an Arabic prefix (the Arabic kaf
+# spelling «كال» was never matched here), and it flagged Persian words such as
+# «کالجی», «کالبدی» and «کالایی» — the false positive that parked article 20993.
+_AL_PREFIXES: tuple[str, ...] = ("ال", "بال", "وال", "لل", "فال")
 _OPEN_PARENS: tuple[str, ...] = ("(", "（")
 
 # Phase 20 (Arabic/foreign contamination audit): a token written in a script that is
@@ -256,11 +262,27 @@ def _al_shaped(token: str, allowed: frozenset[str]) -> bool:
     )
 
 
+# Phase 20 P2: the gloss scan gets its own copy of the text. HTML markup, NBSP and
+# ZWNJ are removed or folded there only, so the other signals keep receiving the
+# original input byte for byte.
+_HTML_TAG_RE = re.compile(r"<[^>]*>")
+
+
+def _gloss_scan_text(text: str) -> str:
+    """Text used only by ``_parenthetical_gloss_hits`` (HTML, NBSP and ZWNJ folded)."""
+    body = _HTML_TAG_RE.sub(" ", text or "")
+    return body.replace("\u00a0", " ").replace("\u200c", " ")
+
+
 def _parenthetical_gloss_hits(text: str, allowed: frozenset[str]) -> list[str]:
     """Tokens like «للحکومه (مشاور حقوقی دولت)»: the model left the Arabic term and
     glossed it instead of translating it — the strongest sign of an unfinished
-    translation, and one a bare «ال» count cannot see."""
-    body = text or ""
+    translation, and one a bare «ال» count cannot see.
+
+    A documented compound pair (for example «عبد القادر (…)») exempts only its
+    second token, and only when that token sits directly before the parenthesis.
+    """
+    body = _gloss_scan_text(text)
     hits: list[str] = []
     for index, char in enumerate(body):
         if char not in _OPEN_PARENS:
@@ -271,9 +293,20 @@ def _parenthetical_gloss_hits(text: str, allowed: frozenset[str]) -> list[str]:
         last = before[-1]
         if last in allowed or last in PERSIAN_AL_WORDS:
             continue
+        if len(before) >= 2 and is_compound_second_token(before[-2], last):
+            continue
         if last in ARABIC_FUNCTION_WORDS or _al_shaped(last, allowed):
             hits.append(last)
     return hits
+
+
+def _compound_pair_exempt_tokens(tokens: list[str]) -> set[int]:
+    """Indexes of tokens that are the second half of a documented pair."""
+    return {
+        index
+        for index in range(1, len(tokens))
+        if is_compound_second_token(tokens[index - 1], tokens[index])
+    }
 
 
 # Phase 20, RC-A (measurement only, no gate activation): words that are legitimately
@@ -589,10 +622,22 @@ def detect_arabic_residue(
     tokens = _tokens(text)
 
     markers = sorted({token for token in tokens if token in ARABIC_FUNCTION_WORDS})
-    al_tokens = sorted({token for token in tokens if _al_shaped(token, allowed)})
+    # A documented pair exempts its second token only, at that position.
+    pair_exempt = _compound_pair_exempt_tokens(tokens)
+    al_tokens = sorted(
+        {
+            token
+            for index, token in enumerate(tokens)
+            if index not in pair_exempt and _al_shaped(token, allowed)
+        }
+    )
     gloss = _parenthetical_gloss_hits(text, allowed)
     leaks = _leak_hits(text)
     foreign = foreign_script_tokens(text)
+    # Phase 20 P2: ALWAYS_BLOCK is empty by decision, so this is inert today. The
+    # code path exists so a future approved phrase needs one list edit, not a detector
+    # rewrite. It cannot fire on its own while the tuple is empty.
+    always = [phrase for phrase in ALWAYS_BLOCK if phrase in text]
 
     # RC-A (measurement only): source-overlap is computed when a source text is supplied.
     # It is NEVER allowed to change ``blocking`` in this phase; the pipeline is unaffected.
@@ -614,6 +659,8 @@ def detect_arabic_residue(
         score += 3
     if leaks:
         score += 2
+    if always:
+        score += 3
     if len(markers) >= 2:
         score += 2
     if len(al_tokens) >= 2:
@@ -621,7 +668,12 @@ def detect_arabic_residue(
     if density >= 0.15:
         score += 1
 
-    blocking = bool(gloss) or bool(foreign) or (len(markers) >= 2 and len(al_tokens) >= 1)
+    blocking = (
+        bool(gloss)
+        or bool(foreign)
+        or bool(always)
+        or (len(markers) >= 2 and len(al_tokens) >= 1)
+    )
     if blocking:
         level = "block"
     elif score >= 2:
@@ -640,6 +692,7 @@ def detect_arabic_residue(
             "al_tokens": al_tokens[:6],
             "parenthetical_gloss": gloss[:3],
             "leak_phrases": leaks[:3],
+            "always_block": always[:3],
             "foreign_script": foreign[:6],
             "source_overlap_tokens": overlap_tokens[:10],
             "source_overlap_phrases": overlap_phrases[:10],
