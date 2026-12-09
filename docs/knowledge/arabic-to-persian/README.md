@@ -1,8 +1,10 @@
 # Arabic-to-Persian Translation Knowledge Base
 
-**Version:** 1.1 · **Date:** 2026-12-07 · **Scope:** `middle-east-news-bot` Arabic→Persian translation quality
+**Version:** 1.2 · **Date:** 2026-12-09 · **Scope:** `middle-east-news-bot` Arabic→Persian translation quality
 
 > **v1.1 (2026-12-07):** added document 10, the first Production audit of Phase 20-A. Several claims in documents 05, 06, 08 and 09 are contradicted by that audit. Their original text is preserved unchanged and each superseded passage carries an inline correction note pointing to document 10.
+>
+> **v1.2 (2026-12-09):** added document 11 to the index. Its §10 records the local P2 implementation (lexicon module, detector change, 46 targeted tests, 20/0/121/15,336 detector comparison). Nothing was committed or deployed.
 
 ## Purpose
 
@@ -40,6 +42,7 @@ Every important finding in this knowledge base is classified using one of three 
 | 8 | [08-production-evidence.md](08-production-evidence.md) | Run #47685687806, verified vs. unverified capabilities |
 | 9 | [09-open-issues.md](09-open-issues.md) | Open decisions, unresolved problems, future recommendations |
 | 10 | [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) | First Production audit of Phase 20-A: run table, article-by-article result, `provider_creation_failed` root cause, superseded claims, security note |
+| 11 | [11-phase20-corrective-engineering-plan.md](11-phase20-corrective-engineering-plan.md) | Phase 20 corrective plan P1–P6; P1 and P2 implementation records, detector comparison on 15,477 stored records, data limits |
 
 **Documents 05, 06, 08 and 09 contain claims superseded by document 10** (gate condition, `arabic_residue_mode`, `fields_attempt_2`, attempt-2 verification status). See document 10 §10 for the full mapping. The history was not rewritten.
 
