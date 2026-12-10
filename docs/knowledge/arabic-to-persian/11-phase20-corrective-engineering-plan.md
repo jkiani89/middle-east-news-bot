@@ -1,7 +1,7 @@
 # 11 — Phase 20 Corrective Engineering Plan
 
-**Status:** P1 and P2 implemented (P2 locally, not committed — see §10). P3–P6 remain plans. · **Date:** 2026-12-07 (P2 record added 2026-12-09)
-**Repository state:** branch `phase20-a-repair-gate`, HEAD `497144c` (P1 language-repair fix); `app/` identical to deployed `e96a9cc` (per document 10 §2.1).
+**Status:** P1 and P2 implemented (P2 locally, not committed — see §10). **P4's F4 and F5 implemented locally, not committed and not deployed** (§P4); P4's F6 and F8 remain plans. P3, P5 and P6 remain plans. · **Date:** 2026-12-07 (P2 record added 2026-12-09; F4/F5 record added 2026-12-10)
+**Repository state:** branch `phase20-a-repair-gate`, HEAD `d724d99`; `app/` differs from deployed `e96a9cc` only by the local P2 and F4/F5 work.
 **Basis:** [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) — the first Production audit of Phase 20-A.
 **Goal:** restore real Arabic→Persian translation quality control. Documentation supports that goal; it is not the goal.
 
@@ -82,9 +82,13 @@ Note: `کال` is not an Arabic prefix and does not even match the Arabic kaf sp
 
 `_suppress_irrelevant_summary()` (`pipeline.py:89-113`, called at `:1034`) clears `summary_fa` for `is_relevant=false` **before** the residue gate. Four of the nine blocked articles (20993, 21108, 21253, 20917) were `is_relevant=false`, so their summaries were erased (115/472/708/494 chars) and the reviewer's alert had nothing to read. The source text itself survives in `articles.original_text` (`app/database/models.py:60`), so only the translation is lost.
 
+Re-confirmed 2026-12-10 on the 24h window: three `arabic_residue_blocked` rows also carry the `irrelevant_summary` key and an empty Summary row (`24305`, `24419`, `24482`). Same F4 + F5 combination, one month later (document 12 §5, §7).
+
 ### F5 — Status precedence hides the editorial reason (MEDIUM)
 
-The park branch (`pipeline.py:1127`) precedes `editorial_exclusion` (`:1187`), the Middle-East-nexus/irrelevance rejection (`:1199`) and the `is_relevant` rejection (`:1220`). An article that would have been `rejected` becomes `arabic_residue_blocked`, inflating the leak metric and discarding the real reason.
+The park branch (`pipeline.py:1127`) precedes `editorial_exclusion` (`:1189`), the Middle-East-nexus/irrelevance rejection (`:1199`), the passing-mention rejection (`:1210`) and the `is_relevant` rejection (`:1220`). An article that would have been `rejected` becomes `arabic_residue_blocked`, inflating the leak metric and discarding the real reason.
+
+F5 is a defect of **precedence**, not of the suppression call: even without F4 the item would still get the wrong status, and even with F5 fixed the parks would still lose the text while F4 is open.
 
 ### F6 — Alerts cannot name the reason (MEDIUM)
 
@@ -239,23 +243,105 @@ language_repair.skipped: list[dict]           # e.g. {reason: "no_distinct_fallb
 
 ---
 
-### P4 — Reviewability, precedence, alerts, metadata (fixes F4, F5, F6, F8)
+### P4 — Reviewability, precedence, alerts, metadata (F4 + F5 implemented; F6 + F8 planned)
+
+**Status (2026-12-10):** **F4 and F5 are implemented in the worktree**, uncommitted, on branch `phase20-a-repair-gate` at `d724d99`. The changed files are `app/processors/pipeline.py`, `tests/test_pipeline.py` and this document. Nothing is committed, pushed or deployed. **F6 and F8 are not implemented**; `app/telegram/publisher.py`, `app/ai/summarizer.py` and `tests/test_flag_alert.py` are unchanged. Severity classification (§5) is unchanged. Parity with the deployed build is still **not** confirmed.
+
+**Implementation record (2026-12-10):**
+
+| Item | Result |
+|---|---|
+| Decision point | one pure `decide_final_status()` (`pipeline.py:138`), called once at `:1103`, before `article.ai_payload` is assigned (`:1122`) |
+| Status order | the §P4.2 table, ranks 1–5; no status is decided anywhere else in the chain |
+| Suppression | only when the decision is `rejected`; the function's own `is_relevant` / injection guard is unchanged |
+| Persisted keys | `final_status`, `final_status_reason` on every decided path; `publication_decision="rejected_before_publication"` for `rejected` only |
+| Default-deny | only `final_status="publish"` publishes; an unrecognised status is logged at CRITICAL and parked as `flagged_for_review` |
+| Tests | 9 added at the end of `tests/test_pipeline.py` (1 precedence test + 7 paths + 1 default-deny guard); none deleted or weakened |
+| Out of scope | F6, F8, severity (§5), `arabic_residue_mode`, Language Repair cost |
+
+A decision label is **not** the stored status: on the publish path `final_status` is `"publish"` while `articles.status` becomes `"summarized"`. Reports must compare `articles.status`, or map the label, and must not assume the two strings are equal.
+
+**Order at the start HEAD `d724d99`, before this change (READ-ONLY):** `:943` detect residue → `:1016` topic rescue → `:1034` `_suppress_irrelevant_summary` → `:1040` injection park → `:1078` number park → `:1127` residue park → `:1189` editorial exclusion → `:1199` nexus/irrelevance reject → `:1210` passing-mention reject → `:1220` `is_relevant` reject → else publish. This is the order F5 describes; it no longer exists.
 
 **Objective:** a human can review any stopped item, understand why, and the stored record matches what happened.
 
-**PROPOSED change (files):** `app/processors/pipeline.py`, `app/telegram/publisher.py`, `app/ai/summarizer.py`, `tests/test_pipeline.py`, `tests/test_flag_alert.py`.
+**Files:** implemented in `app/processors/pipeline.py` and `tests/test_pipeline.py`. Still planned for F6/F8: `app/telegram/publisher.py`, `app/ai/summarizer.py`, `tests/test_flag_alert.py`.
 
-1. **F4:** compute residue/severity **before** `_suppress_irrelevant_summary()`, and skip suppression for any article that will be parked (mirror the existing injection exception in the docstring). The Summary row keeps `summary_fa`; `articles.original_text` already keeps the source. No schema change.
-2. **F5:** decide editorial outcome first. If the article would be rejected for irrelevance/editorial exclusion, status stays `rejected`; the residue finding is still persisted (`ai_payload.arabic_residue`, `publication_decision="rejected_before_publication"`) and counted separately in quality metrics. Only articles that would otherwise publish become `arabic_residue_blocked`.
-3. **F6:** add `"arabic_residue": "باقی‌ماندن متن عربی پس از تلاش بازیابی"` to `FLAG_REASON_LABELS`, and one line per item: severity (Persian label from §3), detector score, the flagged tokens, and the repair outcome. The pipeline must pass `severity` in the alert entry.
-4. **F8:** move model capture to **after** `generate_json` returns (`provider.model_name` then reflects `_last_used_model`); persist per-attempt detail (P1 contract) instead of overwriting attempt 1's result; keep the top-level keys as the *final* state.
+#### P4.1 — F4 and F5 are separate defects with one shared fix point
+
+| Finding | Defect | Symptom | Fix |
+|---|---|---|---|
+| F4 | the summary is cleared before the final status is known | a parked item has no Persian text for the reviewer | suppress only when the final status is `rejected` |
+| F5 | the park gate runs before the editorial decision | an irrelevant item is parked as `arabic_residue_blocked` | decide the final status first, then act |
+
+Neither fix is sufficient alone. Fixing only the order leaves every park without text. Fixing only the text leaves the wrong status and the inflated leak metric. One decision point must produce both.
+
+#### P4.2 — Status precedence (explicit product decision)
+
+Precedence is set here. It is no longer read from the accidental order of the `elif` chain.
+
+| Rank | Final status | Condition | Persian summary | Alert |
+|---|---|---|---|---|
+| 1 | `flagged_for_review` | `is_injection_attempt` (security; holds even when irrelevant) | kept | injection |
+| 2 | `rejected` | `editorial_exclusion`, no Middle-East nexus, passing mention, or `is_relevant=false` | suppressed only when `is_relevant=false`; `irrelevant_summary.chars` kept | none |
+| 3 | `flagged_for_review` | `number_check` blocking under `number_check_mode=flag` | kept | number |
+| 4 | `arabic_residue_blocked` | residue stays `blocking` after recovery | kept | residue + severity |
+| 5 | publish path | otherwise | kept | none |
+
+The behaviour changes that follow from this table are intentional:
+
+- An irrelevant item with ungrounded numbers becomes `rejected`, not `flagged_for_review`. Reviewer time stays on items we may publish.
+- An irrelevant item with blocking residue becomes `rejected`, not `arabic_residue_blocked`. The `arabic_residue_blocked` count will drop and the leak/precision counters will move. That is the purpose of F5, but the metric owner must know before deployment.
+- An editorial exclusion now outranks the number and residue parks. Such a story is `rejected` with no number or residue alert. Its text stays in `ai_payload.summary_fa` when `is_relevant=true`.
+
+Rank 1 keeps the current exception. An injection summary is quarantined evidence, not a publishable summary, so it stays readable.
+
+**Metric baseline.** The counts of `arabic_residue_blocked`, `flagged_for_review` and `rejected` before and after this change are **not** comparable. The next evaluation window must therefore (a) start at the deploy timestamp, (b) report the status distribution over the same window length before and after, and (c) state that rejected items now absorb part of the old blocked count. Without this note, a drop in `arabic_residue_blocked` looks like better translation when it is only better precedence.
+
+#### P4.3 — Implementation shape (implemented for F4/F5)
+
+The order is fixed: **all signals → one decision → apply the decision**. The decision point has no fixed line number. Its position follows from the last signal it reads.
+
+**Step 1 — every signal is computed first.** No status and no text change happens before this step.
+
+| Signal | Computed at (worktree) | Feeds |
+|---|---|---|
+| `number_check` | `:963` | rank 3 |
+| `arabic_residue` (final, after repair) | `:1009` | rank 4 |
+| `editorial_exclusion` | `:1049` | rank 2 |
+| `matched_topics` + regional rescue | `:1061`–`:1091` | rank 2, rank 5 |
+| `is_injection_attempt` | model output | rank 1 |
+
+All five exist before the decision call at `:1103`, which sits immediately before `article.ai_payload` is assigned (`:1122`). The line numbers are from the worktree, not the deployed build. If a later unit adds a signal, the decision point moves **after** that signal. It never moves earlier than the last signal it reads.
+
+**Step 2 — one decision point** sets `final_status` from the §P4.2 table and returns the reason. Nothing else decides a status.
+
+1. The decision reads `settings.number_check_mode`: rank 3 applies only when the mode is `flag`. A number finding never parks an item in another mode.
+2. Every gate consumes `final_status`. The implicit precedence of the `elif` chain is removed.
+- Only `final_status="publish"` publishes. Any value the chain does not handle is parked, never published (default-deny).
+
+**Step 3 — apply the decision.**
+
+3. Call `_suppress_irrelevant_summary()` only when `final_status == "rejected"` and `result.is_relevant is False`. An editorial exclusion with `is_relevant=true` keeps today's behaviour: the text stays in `ai_payload.summary_fa` and no Summary row is created.
+4. Every park path (`flagged_for_review`, `arabic_residue_blocked`) writes `summary_fa=result.summary_fa` unchanged. `articles.original_text` is already preserved.
+5. Persist the residue finding for rejected items too: `ai_payload.arabic_residue` plus `publication_decision="rejected_before_publication"`.
+6. No schema change. No new dependency.
+
+#### P4.4 — Alert reason and repair metadata (F6, F8)
+
+1. **F6:** add `"arabic_residue": "باقی‌ماندن متن عربی پس از تلاش بازیابی"` to `FLAG_REASON_LABELS`, and one line per item: severity (Persian label from §3), detector score, the flagged tokens, and the repair outcome. The pipeline must pass `severity` in the alert entry.
+2. **F8:** move model capture to **after** `generate_json` returns (`provider.model_name` then reflects `_last_used_model`); persist per-attempt detail (P1 contract) instead of overwriting attempt 1's result; keep the top-level keys as the *final* state.
 
 **Tests (required):**
 
 | Test | Assertion |
 |---|---|
-| `test_parked_irrelevant_article_keeps_summary` | `is_relevant=false` + blocking → Summary row has non-empty `summary_fa`; `irrelevant_summary.suppressed` not set |
-| `test_rejected_article_does_not_become_arabic_residue_blocked` | status `rejected`; payload keeps `arabic_residue`; leak counter unchanged |
+| `test_relevant_blocking_residue_keeps_summary` | `is_relevant=true` + blocking → `arabic_residue_blocked`; Summary `summary_fa` equals the model output; no `irrelevant_summary` key |
+| `test_irrelevant_blocking_residue_is_rejected` | `is_relevant=false` + blocking → `rejected`; no Summary row; `ai_payload.arabic_residue` present; `irrelevant_summary.chars > 0` |
+| `test_irrelevant_number_mismatch_is_rejected` | `is_relevant=false` + number blocking → `rejected`; no number alert |
+| `test_injection_irrelevant_keeps_text` | `is_injection_attempt` + `is_relevant=false` → `flagged_for_review`; Summary `summary_fa` kept; injection alert sent |
+| `test_editorial_exclusion_with_residue_is_rejected` | `editorial_exclusion` set + blocking → `rejected` |
+| `test_clean_article_publishes_unchanged` | no gate fires → publish path; Summary written; `arabic_residue` recorded |
 | `test_flag_alert_shows_arabic_residue_reason_and_severity` | alert contains «باقی‌ماندن متن عربی…» and the severity label, not «دلیل دیگر» |
 | `test_repair_models_recorded_after_call` | `models_used[0]` equals the model the provider reports after the call |
 | `test_attempt1_result_not_overwritten` | `attempts_detail[0].signals_after` survives attempt 2 |
@@ -265,6 +351,16 @@ language_repair.skipped: list[dict]           # e.g. {reason: "no_distinct_fallb
 - For every parked item, the reviewer can see: original text, Persian translation, severity, reason, detector signals, repair attempts/models/outcomes.
 - No alert contains the `other` label for a known reason code.
 - `models_used` never contains a model that did not answer, and `attempts` equals executed calls.
+- Each of the six paths above has its own test, and no reject path leaves a Summary row or a non-empty `summary_fa`.
+- `arabic_residue_blocked` holds no item rejected for an editorial reason, and the drop is explained in the release note.
+
+#### P4.5 — Out of scope (recorded, not fixed here)
+
+- `arabic_residue_mode` is dead: declared at `app/config.py:170` and read nowhere. It goes with OD-2 / F3 / R3, in its own unit.
+- Language Repair runs inside `summarize_article()` before any editorial verdict and does not read `is_relevant`, so repair budget is spent on items that will be rejected. A cost issue, filed as a new finding, in its own unit.
+- Severity classification (§5) and the alert text (F6) keep their own scope. P4 only consumes `severity` when it exists.
+- D-1 (no attribution check) is unchanged.
+- Production parity is unproven. Confirm the deployed commit before implementation.
 
 ---
 
