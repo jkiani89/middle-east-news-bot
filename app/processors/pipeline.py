@@ -111,6 +111,72 @@ def _suppress_irrelevant_summary(result: NewsAnalysis, payload_dict: dict) -> No
     payload_dict["summary_fa"] = ""
 
 
+# P4 (F4 + F5): one status vocabulary, shared by the decision and the branches below.
+FINAL_STATUS_FLAGGED = "flagged_for_review"
+FINAL_STATUS_REJECTED = "rejected"
+FINAL_STATUS_BLOCKED = "arabic_residue_blocked"
+FINAL_STATUS_PUBLISH = "publish"
+
+DECISION_INJECTION = "injection_detected"
+DECISION_EDITORIAL_EXCLUSION = "editorial_exclusion"
+DECISION_NO_NEXUS = "no_middle_east_nexus"
+DECISION_PASSING_MENTION = "passing_mention"
+DECISION_IRRELEVANT = "irrelevant_verdict"
+DECISION_NUMBER_MISMATCH = "number_mismatch"
+DECISION_ARABIC_RESIDUE = "arabic_residue"
+DECISION_PUBLISH = "publishable"
+
+
+@dataclass(frozen=True)
+class FinalStatus:
+    """The single status decision for one article, with the reason that produced it."""
+
+    status: str
+    reason: str
+
+
+def decide_final_status(
+    *,
+    is_injection_attempt: bool,
+    editorial_exclusion: str | None,
+    matched_topics: list[Any],
+    is_relevant: bool,
+    has_nexus: bool,
+    primary_actor: bool,
+    number_blocking: bool,
+    number_check_mode: str,
+    residue_blocking: bool,
+) -> FinalStatus:
+    """Decide the one final status, in the approved order (document 11 §P4.2).
+
+    Rank 1 is security, rank 2 the editorial verdict, rank 3 number grounding, rank 4
+    the residue gate. The order is a product decision, not the historical order of an
+    ``elif`` chain: a story we would not publish must be rejected, never parked as a
+    translation defect, because that hid the real reason and inflated the leak metric.
+
+    Every input above is already computed by the caller before this runs, so moving a
+    signal earlier or later changes where the call sits, never what it decides.
+    """
+    if is_injection_attempt:
+        return FinalStatus(FINAL_STATUS_FLAGGED, DECISION_INJECTION)
+    if editorial_exclusion:
+        return FinalStatus(FINAL_STATUS_REJECTED, DECISION_EDITORIAL_EXCLUSION)
+    if not matched_topics and (not is_relevant or not has_nexus):
+        return FinalStatus(
+            FINAL_STATUS_REJECTED,
+            DECISION_IRRELEVANT if not is_relevant else DECISION_NO_NEXUS,
+        )
+    if not matched_topics and not primary_actor:
+        return FinalStatus(FINAL_STATUS_REJECTED, DECISION_PASSING_MENTION)
+    if not is_relevant:
+        return FinalStatus(FINAL_STATUS_REJECTED, DECISION_IRRELEVANT)
+    if number_check_mode == "flag" and number_blocking:
+        return FinalStatus(FINAL_STATUS_FLAGGED, DECISION_NUMBER_MISMATCH)
+    if residue_blocking:
+        return FinalStatus(FINAL_STATUS_BLOCKED, DECISION_ARABIC_RESIDUE)
+    return FinalStatus(FINAL_STATUS_PUBLISH, DECISION_PUBLISH)
+
+
 YEMEN_TOPIC_KEY = "ye"
 
 # The Yemen war has three sides the reader named explicitly; when one of them has no
@@ -1029,12 +1095,33 @@ async def process_collected_articles(
             topic = matched_topics[0] if matched_topics else None
             payload_dict["topic_key"] = topic.key if topic else None
             payload_dict["topic_keys"] = [t.key for t in matched_topics]
-            # C-4: after topic matching (so the rescue decision still sees the full
-            # analysis) and before anything is stored or published.
-            _suppress_irrelevant_summary(result, payload_dict)
+            # P4 (F4 + F5): every signal the approved precedence reads is available
+            # here — number check, residue, editorial exclusion and topic matching — so
+            # one decision sets the status. Suppression then follows that decision
+            # instead of preceding it, so no parked article loses the text a reviewer
+            # needs. This sits after the last signal on purpose; it has no fixed line.
+            decision = decide_final_status(
+                is_injection_attempt=result.is_injection_attempt,
+                editorial_exclusion=editorial_exclusion,
+                matched_topics=matched_topics,
+                is_relevant=result.is_relevant,
+                has_nexus=has_middle_east_nexus(result.countries, result.location),
+                primary_actor=is_primary_actor(
+                    result.countries, result.actors, result.location
+                ),
+                number_blocking=bool(number_check["blocking"]),
+                number_check_mode=settings.number_check_mode,
+                residue_blocking=bool(arabic_residue["blocking"]),
+            )
+            payload_dict["final_status"] = decision.status
+            payload_dict["final_status_reason"] = decision.reason
+            if decision.status == FINAL_STATUS_REJECTED:
+                # C-4: only a final editorial rejection clears the model's summary.
+                payload_dict["publication_decision"] = "rejected_before_publication"
+                _suppress_irrelevant_summary(result, payload_dict)
             article.ai_payload = payload_dict
 
-            if result.is_injection_attempt:
+            if decision.reason == DECISION_INJECTION:
                 logger.warning(
                     "Security Alert: Article ID %d contains potential prompt injection. "
                     "Setting status to 'flagged_for_review' (preserving intelligence for human review).",
@@ -1075,7 +1162,7 @@ async def process_collected_articles(
                         prompt_version=PROMPT_VERSION,
                     )
                 )
-            elif settings.number_check_mode == "flag" and number_check["blocking"]:
+            elif decision.status == FINAL_STATUS_FLAGGED:
                 logger.warning(
                     "Number grounding check failed for article ID %d (%d ungrounded number(s): %s); "
                     "status set to 'flagged_for_review' and automatic publishing is blocked.",
@@ -1124,7 +1211,7 @@ async def process_collected_articles(
                         prompt_version=PROMPT_VERSION,
                     )
                 )
-            elif arabic_residue["blocking"]:
+            elif decision.status == FINAL_STATUS_BLOCKED:
                 # Phase 20-A2: Recovery-first. If blocking residue persists after
                 # all repair attempts, block publication regardless of mode.
                 _lr = (payload_dict.get("language_repair") or {})
@@ -1186,49 +1273,43 @@ async def process_collected_articles(
                         prompt_version=PROMPT_VERSION,
                     )
                 )
-            elif editorial_exclusion:
-                logger.info(
-                    "Article ID %d rejected by the newsworthiness gate (%s; importance=%d, "
-                    "countries=%s): sport, tourism and routine incidents are not briefed.",
-                    article.id,
-                    editorial_exclusion,
-                    result.importance,
-                    result.countries,
-                )
-                article.status = "rejected"
-            elif not matched_topics and (not result.is_relevant or not has_middle_east_nexus(result.countries, result.location)):
-                if result.is_relevant:
+            elif decision.status == FINAL_STATUS_REJECTED:
+                # P4 (F5): log the real editorial reason. A residue finding on a rejected
+                # story stays visible in ``ai_payload`` but no longer decides the status.
+                if decision.reason == DECISION_EDITORIAL_EXCLUSION:
+                    logger.info(
+                        "Article ID %d rejected by the newsworthiness gate (%s; importance=%d, "
+                        "countries=%s): sport, tourism and routine incidents are not briefed.",
+                        article.id,
+                        editorial_exclusion,
+                        result.importance,
+                        result.countries,
+                    )
+                elif decision.reason == DECISION_NO_NEXUS:
                     logger.info(
                         "Article ID %d rejected by the editorial gate: no Middle East country or waterway in countries=%s location=%r.",
                         article.id,
                         result.countries,
                         result.location,
                     )
+                elif decision.reason == DECISION_PASSING_MENTION:
+                    logger.info(
+                        "Article ID %d rejected by the editorial gate: Middle East is only a passing mention "
+                        "(countries=%s actors=%s location=%r).",
+                        article.id,
+                        result.countries,
+                        result.actors,
+                        result.location,
+                    )
                 else:
-                    logger.info("Article ID %d deemed irrelevant to Middle East intelligence. Marked 'rejected'.", article.id)
+                    logger.info(
+                        "Article ID %d rejected: irrelevant verdict (matched_topics=%s) left no "
+                        "publishable summary.",
+                        article.id,
+                        [t.key for t in matched_topics],
+                    )
                 article.status = "rejected"
-            elif not matched_topics and not is_primary_actor(result.countries, result.actors, result.location):
-                logger.info(
-                    "Article ID %d rejected by the editorial gate: Middle East is only a passing mention "
-                    "(countries=%s actors=%s location=%r).",
-                    article.id,
-                    result.countries,
-                    result.actors,
-                    result.location,
-                )
-                article.status = "rejected"
-            elif not result.is_relevant:
-                # C-4: a topic match used to be enough to publish an irrelevant story. Its
-                # summary is suppressed now, so publishing it here would ship a blank item;
-                # the model's verdict decides instead of the topic label.
-                logger.info(
-                    "Article ID %d rejected: irrelevant verdict (matched_topics=%s) left no "
-                    "publishable summary.",
-                    article.id,
-                    [t.key for t in matched_topics],
-                )
-                article.status = "rejected"
-            else:
+            elif decision.status == FINAL_STATUS_PUBLISH:
                 # Phase 5: Event Matching & Clustering
                 matcher = EventMatcher()
                 match_res = await matcher.match_or_create_event(
@@ -1307,6 +1388,18 @@ async def process_collected_articles(
                     # Only rank 4-5 stories are published to the public channel, regardless of
                     # single vs. multi source. Nothing is routed to the admin/personal chat.
                     immediate_admin_only = False
+            else:
+                # Default-deny: a status this chain does not handle must never publish.
+                # Only FINAL_STATUS_PUBLISH reaches the branch above, so a future status
+                # added to ``decide_final_status`` fails closed until it is handled.
+                logger.critical(
+                    "Article ID %d has an unrecognised final status %r (reason=%r); "
+                    "parking it as 'flagged_for_review' instead of publishing.",
+                    article.id,
+                    decision.status,
+                    decision.reason,
+                )
+                article.status = "flagged_for_review"
 
             processed_count += 1
             commit_started = time.monotonic()
