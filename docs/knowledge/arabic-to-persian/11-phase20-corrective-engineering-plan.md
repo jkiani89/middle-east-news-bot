@@ -1,7 +1,7 @@
 # 11 — Phase 20 Corrective Engineering Plan
 
-**Status:** P1 and P2 implemented in `main` (P1 in `497144c` via PR #31; P2 in `d724d99` via PR #32); both are merged and neither is deployed — see §10. **P4's F4 and F5 implemented, committed on branch `phase20-a-repair-gate` (commit `225dd03`) and pushed as PR #33 — open, not merged, not deployed** (§P4); P4's F6 and F8 remain plans. P3, P5 and P6 remain plans. · **Date:** 2026-12-07 (P2 record added 2026-12-09; F4/F5 record added 2026-12-10, commit status corrected 2026-12-10)
-**Repository state:** branch `phase20-a-repair-gate`, HEAD `225dd03297ceb75aec8cab1ceb4d5ce014b649b8` (`225dd03`), pushed; PR #33 is open against `main` and not merged. `app/` differs from deployed `e96a9cc` by the merged P1 and P2 work and the unmerged F4/F5 work in PR #33.
+**Status:** P1 and P2 implemented in `main` (P1 in `497144c` via PR #31; P2 in `d724d99` via PR #32); both are merged and neither is deployed — see §10. **P4's F4 and F5 merged into `main` via PR #33 (merge commit `49c8de0`, merged 2026-12-10), not deployed** (§P4); P4's F6 and F8 remain plans. P3, P5 and P6 remain plans. · **Date:** 2026-12-07 (P2 record added 2026-12-09; F4/F5 record added 2026-12-10, commit status corrected 2026-12-10)
+**Repository state:** `main` is at `49c8de041776d6711bcb1c130320710e1e03130d` (`49c8de0`), the merge of PR #33. Nothing is deployed: Production still runs `e96a9cc`. `app/` differs from deployed `e96a9cc` by the merged P1, P2 and F4/F5 work.
 **Basis:** [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) — the first Production audit of Phase 20-A.
 **Goal:** restore real Arabic→Persian translation quality control. Documentation supports that goal; it is not the goal.
 
@@ -245,7 +245,7 @@ language_repair.skipped: list[dict]           # e.g. {reason: "no_distinct_fallb
 
 ### P4 — Reviewability, precedence, alerts, metadata (F4 + F5 implemented; F6 + F8 planned)
 
-**Status (2026-12-10):** **F4 and F5 are implemented and committed** on branch `phase20-a-repair-gate`, commit `225dd03297ceb75aec8cab1ceb4d5ce014b649b8` (`225dd03`), and pushed as PR #33. The PR is **open and not merged**, and nothing is deployed. The changed files are `app/processors/pipeline.py`, `tests/test_pipeline.py` and this document. **F6 and F8 are not implemented**; `app/telegram/publisher.py`, `app/ai/summarizer.py` and `tests/test_flag_alert.py` are unchanged. Severity classification (§5) is unchanged. Parity with the deployed build is still **not** confirmed.
+**Status (2026-12-10):** **F4 and F5 are implemented, committed and merged into `main`** through PR #33 (merge commit `49c8de041776d6711bcb1c130320710e1e03130d`, merged 2026-12-10). Nothing is deployed: Production still runs `e96a9cc`. The changed files are `app/processors/pipeline.py`, `tests/test_pipeline.py` and this document. **F6 and F8 are not implemented**; `app/telegram/publisher.py`, `app/ai/summarizer.py` and `tests/test_flag_alert.py` are unchanged. Severity classification (§5) is unchanged. Parity with the deployed build is still **not** confirmed.
 
 **Implementation record (2026-12-10):**
 
