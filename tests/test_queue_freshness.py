@@ -26,6 +26,56 @@ from app.processors.pipeline import (
 NOW = datetime(2026, 11, 16, 8, 0, tzinfo=UTC)
 
 
+def _freeze_queue_clock(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
+    """Make build_processing_query compute its cutoffs against a fixed instant."""
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return moment.replace(tzinfo=None)
+            return moment.astimezone(tz)
+
+    monkeypatch.setattr(pipeline, "datetime", FrozenDatetime)
+
+
+def _queue_article(
+    moment: datetime,
+    *,
+    status: str,
+    published_delta: timedelta,
+    collected_delta: timedelta,
+    attempts: int,
+) -> Article:
+    return Article(
+        id=1,
+        source_id=1,
+        title="boundary",
+        original_url="https://example.com/boundary",
+        canonical_url="https://example.com/boundary",
+        content_hash="hash-boundary",
+        status=status,
+        attempt_count=attempts,
+        published_at=moment - published_delta,
+        collected_at=moment - collected_delta,
+    )
+
+
+def _selected_ids(
+    monkeypatch: pytest.MonkeyPatch, article: Article, moment: datetime = NOW
+) -> list[int]:
+    _freeze_queue_clock(monkeypatch, moment)
+    monkeypatch.setattr(settings, "article_max_age_hours", 24)
+    monkeypatch.setattr(settings, "failed_retry_window_hours", 48)
+    engine = create_engine("sqlite://")
+    Article.__table__.create(engine)
+    with Session(engine) as session:
+        session.add(article)
+        session.commit()
+        rows = session.execute(build_processing_query(10)).scalars().all()
+        return [row.id for row in rows]
+
+
 class _Result:
     def __init__(self, items: list[object]):
         self._items = items
@@ -247,6 +297,74 @@ def test_retry_window_never_selects_rejected(monkeypatch: pytest.MonkeyPatch) ->
     assert "rejected" not in compiled.params.values()
     assert "flagged_for_review" not in compiled.params.values()
     assert "arabic_residue_blocked" not in compiled.params.values()
+
+
+@pytest.mark.parametrize(
+    ("published_delta", "expected"),
+    [
+        (timedelta(hours=23, minutes=59), [1]),
+        (timedelta(hours=24), [1]),
+        (timedelta(hours=24, seconds=1), []),
+    ],
+)
+def test_collected_selection_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+    published_delta: timedelta,
+    expected: list[int],
+) -> None:
+    """23:59 and exactly 24:00 are selected; 24:00:01 is not."""
+    article = _queue_article(
+        NOW,
+        status="collected",
+        published_delta=published_delta,
+        collected_delta=timedelta(minutes=1),
+        attempts=0,
+    )
+
+    assert _selected_ids(monkeypatch, article) == expected
+
+
+@pytest.mark.parametrize(
+    ("collected_delta", "expected"),
+    [
+        (timedelta(hours=47, minutes=59), [1]),
+        (timedelta(hours=48), [1]),
+        (timedelta(hours=48, seconds=1), []),
+    ],
+)
+def test_failed_retry_window_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+    collected_delta: timedelta,
+    expected: list[int],
+) -> None:
+    """47:59 and exactly 48:00 are selected; 48:00:01 is not."""
+    article = _queue_article(
+        NOW,
+        status="failed",
+        published_delta=timedelta(hours=49),
+        collected_delta=collected_delta,
+        attempts=1,
+    )
+
+    assert _selected_ids(monkeypatch, article) == expected
+
+
+@pytest.mark.parametrize(("attempts", "expected"), [(2, [1]), (3, [])])
+def test_failed_attempt_cap_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+    attempts: int,
+    expected: list[int],
+) -> None:
+    """Two attempts still retry; the third final attempt leaves the queue."""
+    article = _queue_article(
+        NOW,
+        status="failed",
+        published_delta=timedelta(hours=1),
+        collected_delta=timedelta(hours=1),
+        attempts=attempts,
+    )
+
+    assert _selected_ids(monkeypatch, article) == expected
 
 
 # --- A2: insertion ------------------------------------------------------------

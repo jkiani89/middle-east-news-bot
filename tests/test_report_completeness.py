@@ -262,6 +262,59 @@ async def test_unanalysed_articles_are_published_and_rejected_ones_are_counted_o
     assert meta["articles_represented"] == 4
 
 
+@pytest.mark.asyncio
+async def test_guard_expired_article_is_not_rendered_but_older_expired_is():
+    """The retry guard's row is counted, not shown; an older expired row keeps its item."""
+    guarded = _article(10, title="Guard expired", status="expired")
+    guarded.ai_payload = {"publication_decision": "expired_before_publication"}
+    older = _article(11, title="Too old", status="expired")
+    older.ai_payload = {}
+    session = _ScriptedSession(
+        executes=[
+            _Rows([]),
+            _Rows([(guarded, _source(), None), (older, _source(), None)]),
+        ],
+        scalar_lists=[_Rows([])],
+    )
+
+    _date, items, meta = await fetch_complete_window_items(
+        session, report_date=date(2026, 11, 14), slot_hour=8
+    )
+
+    by_title = {item["headline_fa"]: item for item in items}
+    assert "Guard expired" not in by_title
+    assert "Too old" in by_title
+    assert meta["unlinked_articles"] == 1
+    assert meta["articles_represented"] == 2
+    assert meta["articles_by_status"] == {"expired": 2}
+
+
+@pytest.mark.asyncio
+async def test_guarded_row_does_not_remove_a_valid_multitopic_item():
+    """Hiding the guarded row leaves the valid event item and its topics intact."""
+    valid_event = _event(1, countries=["Iran", "Oman"])
+    guarded = _article(10, title="Guard expired", status="expired")
+    guarded.ai_payload = {"publication_decision": "expired_before_publication"}
+    valid = _article(1)
+    session = _ScriptedSession(
+        executes=[
+            _Rows([(valid_event, _summary(1))]),
+            _Rows([(1, valid, _source())]),
+            _Rows([(guarded, _source(), None), (valid, _source(), 1)]),
+            _Rows([]),
+        ],
+        scalar_lists=[_Rows([])],
+    )
+
+    _date, items, meta = await fetch_complete_window_items(
+        session, report_date=date(2026, 11, 14), slot_hour=8
+    )
+
+    assert "Guard expired" not in {item["headline_fa"] for item in items}
+    assert any(item.get("event_id") == 1 for item in items)
+    assert meta["articles_represented"] == 2
+
+
 def test_the_unprocessed_section_is_absent_when_nothing_was_unprocessed():
     """D-9: an empty «اخبار پردازش‌نشده» heading is never rendered."""
     from app.editorial.telegraph_topics import group_items_by_telegraph_topic

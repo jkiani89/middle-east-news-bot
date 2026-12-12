@@ -357,6 +357,12 @@ async def fetch_complete_window_items(
             continue
         # Phase 20-A2: skip articles with blocking Arabic residue (legacy check)
         _payload = getattr(article, "ai_payload", None) or {}
+        # Phase 3: the retry freshness guard parked this row. Count it as represented
+        # so the completeness check stays honest, but never render its raw title.
+        # Older ``expired`` rows have no such marker and keep the previous behaviour.
+        if _payload.get("publication_decision") == "expired_before_publication":
+            articles_represented += 1
+            continue
         _ar = _payload.get("arabic_residue") or {}
         if _ar.get("blocking") is True:
             articles_represented += 1
