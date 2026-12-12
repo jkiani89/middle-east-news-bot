@@ -7,9 +7,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic import ValidationError
+from sqlalchemy import create_engine
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import Session
 
-from app.config import settings
+from app.config import Settings, settings
+from app.database.models import Article
 from app.processors import pipeline
 from app.processors.pipeline import (
     article_age_hours,
@@ -136,6 +140,113 @@ def test_processing_query_keeps_only_retryable_failures(monkeypatch: pytest.Monk
     assert "failed" in compiled.params.values()
     assert "expired" not in compiled.params.values()
     assert 3 in compiled.params.values()
+
+
+def test_retry_window_uses_collection_time_for_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed article is judged by collected_at, not by publication age."""
+    monkeypatch.setattr(settings, "article_max_age_hours", 24)
+    monkeypatch.setattr(settings, "failed_retry_window_hours", 48)
+    compiled = build_processing_query(10).compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    reference = "coalesce(articles.published_at, articles.collected_at)"
+
+    assert f"{reference} >=" in sql  # the collected branch is unchanged
+    assert "articles.collected_at >=" in sql  # the retry branch is new
+    assert sql.index("articles.collected_at >=") > sql.index(f"{reference} >=")
+
+
+def test_retry_and_freshness_cutoffs_are_separate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The two windows are 48h from collection and 24h from publication reference."""
+    monkeypatch.setattr(settings, "article_max_age_hours", 24)
+    monkeypatch.setattr(settings, "failed_retry_window_hours", 48)
+    before = datetime.now(UTC)
+    compiled = build_processing_query(10).compile(dialect=postgresql.dialect())
+    after = datetime.now(UTC)
+    cutoffs = sorted(p for p in compiled.params.values() if isinstance(p, datetime))
+
+    assert len(cutoffs) == 2
+    assert before - timedelta(hours=48) <= cutoffs[0] <= after - timedelta(hours=48)
+    assert before - timedelta(hours=24) <= cutoffs[1] <= after - timedelta(hours=24)
+
+
+def test_retry_window_setting_boundaries() -> None:
+    """48 and 0 are valid; a negative or non-numeric value fails at startup."""
+    assert Settings(failed_retry_window_hours=48).failed_retry_window_hours == 48
+    assert Settings(failed_retry_window_hours=0).failed_retry_window_hours == 0
+    assert Settings(failed_retry_window_hours="72").failed_retry_window_hours == 72
+    with pytest.raises(ValidationError):
+        Settings(failed_retry_window_hours=-1)
+    with pytest.raises(ValidationError):
+        Settings(failed_retry_window_hours="abc")
+
+
+def test_zero_retry_window_moves_the_retry_cutoff_to_now(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """0 is the off switch: only failures collected at or after now would match."""
+    monkeypatch.setattr(settings, "article_max_age_hours", 24)
+    monkeypatch.setattr(settings, "failed_retry_window_hours", 0)
+    before = datetime.now(UTC)
+    compiled = build_processing_query(10).compile(dialect=postgresql.dialect())
+    after = datetime.now(UTC)
+    cutoffs = sorted(p for p in compiled.params.values() if isinstance(p, datetime))
+
+    assert len(cutoffs) == 2
+    assert before - timedelta(hours=24) <= cutoffs[0] <= after - timedelta(hours=24)
+    assert before <= cutoffs[1] <= after
+
+
+def _failed_article(article_id: int, age_hours: int) -> Article:
+    """A failed row whose publication is long past; only collected_at matters."""
+    now = datetime.now(UTC)
+    return Article(
+        id=article_id,
+        source_id=1,
+        title="retry",
+        original_url=f"https://example.com/{article_id}",
+        canonical_url=f"https://example.com/{article_id}",
+        content_hash=f"hash{article_id}",
+        status="failed",
+        attempt_count=1,
+        collected_at=now - timedelta(hours=age_hours),
+        published_at=now - timedelta(days=10),
+    )
+
+
+def _select_ids(monkeypatch: pytest.MonkeyPatch, article: Article) -> list[int]:
+    monkeypatch.setattr(settings, "article_max_age_hours", 24)
+    monkeypatch.setattr(settings, "failed_retry_window_hours", 48)
+    engine = create_engine("sqlite://")
+    Article.__table__.create(engine)
+    with Session(engine) as session:
+        session.add(article)
+        session.commit()
+        rows = session.execute(build_processing_query(10)).scalars().all()
+        return [row.id for row in rows]
+
+
+def test_failed_article_inside_window_is_selected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """47h since collection: inside the 48h retry window, so the row is queued."""
+    assert _select_ids(monkeypatch, _failed_article(1, 47)) == [1]
+
+
+def test_failed_article_outside_window_is_not_selected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """49h since collection: past the 48h retry window, so the row is left alone."""
+    assert _select_ids(monkeypatch, _failed_article(2, 49)) == []
+
+
+def test_retry_window_never_selects_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An editorial rejection is final; the retry window must not pull it back."""
+    monkeypatch.setattr(settings, "ai_max_attempts", 3)
+    compiled = build_processing_query(10).compile(dialect=postgresql.dialect())
+
+    assert "rejected" not in compiled.params.values()
+    assert "flagged_for_review" not in compiled.params.values()
+    assert "arabic_residue_blocked" not in compiled.params.values()
 
 
 # --- A2: insertion ------------------------------------------------------------

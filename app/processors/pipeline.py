@@ -522,19 +522,32 @@ def build_processing_query(limit: int):
     so that a backed-up queue always publishes the freshest stories first instead of
     spending a whole cycle on an old tail. ``id DESC`` breaks ties deterministically
     for articles collected in the same run.
+
+    The two groups have separate freshness windows on purpose. A ``collected``
+    article is judged by its publication age (``COALESCE(published_at,
+    collected_at)``), because a re-served week-old story is not worth a call. A
+    ``failed`` article is judged by ``collected_at`` instead: the failure is ours,
+    not the story's, and the publication window can close before the next hourly
+    run. Without this, a single transient error near the 24h limit left the row
+    ``failed`` forever with unused attempts.
     """
+    now = datetime.now(UTC)
+    retry_cutoff = now - timedelta(hours=settings.failed_retry_window_hours)
     reference = article_reference_at()
     return (
         select(Article)
         .where(
             or_(
-                Article.status == "collected",
+                and_(
+                    Article.status == "collected",
+                    reference >= freshness_cutoff(now),
+                ),
                 and_(
                     Article.status == "failed",
                     Article.attempt_count < settings.ai_max_attempts,
+                    Article.collected_at >= retry_cutoff,
                 ),
             ),
-            reference >= freshness_cutoff(),
         )
         .order_by(
             case((Article.status == "failed", 0), else_=1).asc(),

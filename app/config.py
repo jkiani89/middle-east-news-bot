@@ -136,6 +136,12 @@ class Settings(BaseSettings):
     # Phase Y-9: an article older than this (publication time, else collection time)
     # is not worth an AI call. It is stored as 'expired' so dedup never re-inserts it.
     article_max_age_hours: int = 24
+    # A failed article gets a separate retry window measured from `collected_at`.
+    # The publication age can close before the next hourly run, which left 125 rows
+    # stuck as `failed` with unused attempts. 48h recovers the recent ones without
+    # pulling the multi-week tail back into the queue. 0 is a deliberate off switch;
+    # a negative value has no meaning and is rejected at startup.
+    failed_retry_window_hours: int = 48
     # Ceiling per run. Kept at 35 so one cycle (full-text fetch + one model call per
     # article at ai_processing_concurrency) finishes well inside 15-20 minutes and can
     # never overlap the next hourly run.
@@ -231,6 +237,14 @@ class Settings(BaseSettings):
     def _clamp_perspectives_retries(cls, value: int) -> int:
         """At most one extra attempt: a second retry only doubles latency."""
         return min(max(int(value), 0), 1)
+
+    @field_validator("failed_retry_window_hours")
+    @classmethod
+    def _reject_negative_retry_window(cls, value: int) -> int:
+        """Zero turns retry off on purpose; a negative window has no meaning."""
+        if int(value) < 0:
+            raise ValueError("failed_retry_window_hours must be >= 0")
+        return int(value)
 
     @field_validator("database_url", mode="before")
     @classmethod
