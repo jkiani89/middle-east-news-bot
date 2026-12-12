@@ -54,7 +54,7 @@ telegraph_report: صفحهٔ هر موضوع (چندبخشی) → صفحهٔ ف�
 `expire_stale_collected` + `build_processing_query`
 
 - **`expire_stale_collected`** — یک `UPDATE` تک‌ستونی روی `status` برای هر `collected` که `COALESCE(published_at, collected_at) < now() - 24h` است. برگشت‌پذیر، بدون حذف داده. `oldest_age_h` با `func.min` محاسبه می‌شود (نه `max`) تا «قدیمی‌ترین خبر در صف» را نشان دهد؛ باگ قبلی `oldest_age_h=0.1` در حالی بود که خبر ۳۶ ساعته در صف مانده بود. در حالت `dry_run` فقط اندازه‌گیری می‌کند.
-- **`build_processing_query`** — دو گروه: `status='collected'` و `status='failed' AND attempt_count < ai_max_attempts` (۳)، هر دو محدود به پنجرهٔ تازگی. ترتیب:
+- **`build_processing_query`** — دو گروه با دو پنجرهٔ جدا: `collected` با پنجرهٔ تازگی ۲۴ ساعته بر پایهٔ `COALESCE(published_at, collected_at)`؛ و `failed` با پنجرهٔ retry تا ۴۸ ساعت از `collected_at` و `attempt_count < ai_max_attempts` (۳). **گیت انتشار جدا است:** حتی وقتی retry تا ۴۸ ساعت ادامه دارد، مقاله‌ای که سن `published_at` آن (و در نبود آن `collected_at`) بیش از ۲۴ ساعت شود، پیش از ساخت `Event`/`Summary` با وضعیت `expired` و `publication_decision="expired_before_publication"` پارک می‌شود و به Telegram، Daily Report یا Telegraph نمی‌رسد. ترتیب:
   1. `CASE WHEN status='failed' THEN 0 ELSE 1 END ASC` → ضدِ گرسنگیِ تلاش مجدد؛
   2. `collected_at DESC, id DESC` → جدیدترین اول؛ هنگام انباشت صف، خبرهای تازه اول تحلیل و منتشر می‌شوند.
 - **`article_age_hours`** — `COALESCE(published_at, collected_at)`؛ `published_at` آینده (ساعت خراب فید) سن ۰ می‌گیرد نه منفی.
