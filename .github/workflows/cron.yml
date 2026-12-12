@@ -117,6 +117,9 @@ jobs:
       # Phase Y-9: articles older than this many hours are stored as 'expired' and
       # never sent to the model, so the queue cannot grow without bound.
       ARTICLE_MAX_AGE_HOURS: ${{ vars.ARTICLE_MAX_AGE_HOURS || '24' }}
+      # A failed article is retried for this many hours from collection, even if
+      # its publication age already closed the normal queue window.
+      FAILED_RETRY_WINDOW_HOURS: ${{ vars.FAILED_RETRY_WINDOW_HOURS || '48' }}
       # A manual run usually happens after the slot's window closed; naming the slot
       # lets it report on that slot's window instead of the one that is now due.
       REPORT_SLOT_HOUR: ${{ inputs.slot_hour }}

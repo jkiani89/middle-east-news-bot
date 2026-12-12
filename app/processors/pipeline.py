@@ -461,6 +461,34 @@ def freshness_cutoff(now: datetime | None = None) -> datetime:
     return (now or datetime.now(UTC)) - timedelta(hours=settings.article_max_age_hours)
 
 
+def expire_stale_retry(article: Article, now: datetime | None = None) -> bool:
+    """Park a processable article as ``expired`` once it is older than the policy.
+
+    Both groups that enter the queue are covered: ``collected`` may cross the 24h
+    limit while its analysis runs, and ``failed`` may stay for the 48h retry window.
+    The row is parked before any Event, Summary or publish call, so Daily Report and
+    Telegraph never see it (both start from ``ArticleEvent``). ``attempt_count`` keeps
+    its value and the stored ``ai_payload`` is kept; it is only annotated with the
+    reason. Other statuses are terminal and are left untouched.
+    """
+    if article.status not in {"collected", "failed"}:
+        return False
+    age = article_age_hours(article.published_at, article.collected_at, now)
+    if age <= settings.article_max_age_hours:
+        return False
+    history = dict(article.ai_payload or {})
+    history["publication_decision"] = "expired_before_publication"
+    history["stale_retry"] = {
+        "published_at": article.published_at.isoformat() if article.published_at else None,
+        "collected_at": article.collected_at.isoformat() if article.collected_at else None,
+        "age_hours": round(age, 2),
+        "retry_window_hours": settings.failed_retry_window_hours,
+    }
+    article.ai_payload = history
+    article.status = "expired"
+    return True
+
+
 async def expire_stale_collected(
     session: AsyncSession,
     *,
@@ -522,19 +550,32 @@ def build_processing_query(limit: int):
     so that a backed-up queue always publishes the freshest stories first instead of
     spending a whole cycle on an old tail. ``id DESC`` breaks ties deterministically
     for articles collected in the same run.
+
+    The two groups have separate freshness windows on purpose. A ``collected``
+    article is judged by its publication age (``COALESCE(published_at,
+    collected_at)``), because a re-served week-old story is not worth a call. A
+    ``failed`` article is judged by ``collected_at`` instead: the failure is ours,
+    not the story's, and the publication window can close before the next hourly
+    run. Without this, a single transient error near the 24h limit left the row
+    ``failed`` forever with unused attempts.
     """
+    now = datetime.now(UTC)
+    retry_cutoff = now - timedelta(hours=settings.failed_retry_window_hours)
     reference = article_reference_at()
     return (
         select(Article)
         .where(
             or_(
-                Article.status == "collected",
+                and_(
+                    Article.status == "collected",
+                    reference >= freshness_cutoff(now),
+                ),
                 and_(
                     Article.status == "failed",
                     Article.attempt_count < settings.ai_max_attempts,
+                    Article.collected_at >= retry_cutoff,
                 ),
             ),
-            reference >= freshness_cutoff(),
         )
         .order_by(
             case((Article.status == "failed", 0), else_=1).asc(),
@@ -1095,6 +1136,14 @@ async def process_collected_articles(
             topic = matched_topics[0] if matched_topics else None
             payload_dict["topic_key"] = topic.key if topic else None
             payload_dict["topic_keys"] = [t.key for t in matched_topics]
+            # Freshness guard: retry may run for 48h from collection, but a story that
+            # crossed the 24h publication limit must not publish. Park it before any
+            # Event/Summary is written; reports and Telegraph only see linked rows.
+            if expire_stale_retry(article):
+                processed_count += 1
+                await session.commit()
+                continue
+
             # P4 (F4 + F5): every signal the approved precedence reads is available
             # here — number check, residue, editorial exclusion and topic matching — so
             # one decision sets the status. Suppression then follows that decision
