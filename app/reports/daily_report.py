@@ -348,7 +348,7 @@ async def fetch_report_items(
     flagged_subquery = (
         select(ArticleEvent.event_id)
         .join(Article, Article.id == ArticleEvent.article_id)
-        .where(Article.status.in_(["flagged_for_review", "rejected", "arabic_residue_blocked"]))
+        .where(Article.status.in_(["flagged_for_review", "rejected", "arabic_residue_blocked", "latin_leakage_blocked"]))
     )
 
     # Membership is decided by the collection time of the linked articles, in the half-open
@@ -381,7 +381,7 @@ async def fetch_report_items(
         blocked_rows = await session.scalars(
             select(ArticleEvent.event_id)
             .join(Article, Article.id == ArticleEvent.article_id)
-            .where(Article.status == "arabic_residue_blocked")
+            .where(Article.status.in_(["arabic_residue_blocked", "latin_leakage_blocked"]))
             .distinct()
         )
         blocked_event_ids = {int(eid) for eid in blocked_rows.all()}

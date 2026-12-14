@@ -436,6 +436,32 @@ def test_number_mismatch_keeps_clickable_link_and_raw_domain() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_latin_leakage_alert_has_own_label_and_recovery_info() -> None:
+    entry = _entry(43, reason="latin_leakage", headline="تیتر تست")
+    entry.update(
+        {
+            "repair_attempts": 2,
+            "repair_outcomes": ["unchanged", "unchanged"],
+            "repair_models": ["primary-model", "fallback-model-xyz"],
+            "final_detector_result": {
+                "blocking": True,
+                "score": 3,
+                "signals": {"mixed_tokens": ["ندmam"]},
+            },
+            "recovery_status": "failed",
+            "db_status": "preserved",
+        }
+    )
+    text = format_flag_alert([entry], total=1, max_items=5)
+
+    assert "نشتی حروف لاتین" in text
+    assert "تلاش‌های بازیابی: 2" in text
+    assert "primary-model" in text
+    assert "fallback-model-xyz" in text
+    assert "ندmam" in text
+    assert "preserved" in text
+
+
 def test_arabic_residue_alert_includes_complete_recovery_info() -> None:
     entry = _entry(42, reason="arabic_residue", headline="تیتر تست")
     entry.update(

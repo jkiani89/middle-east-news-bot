@@ -331,6 +331,37 @@ def test_the_unprocessed_section_is_absent_when_nothing_was_unprocessed():
 
 
 @pytest.mark.asyncio
+async def test_daily_report_query_excludes_latin_leakage_blocked():
+    """The daily report must not render an article parked for Latin leakage."""
+    session = _ScriptedSession()
+
+    await fetch_report_items(session, report_date=date(2026, 11, 14), slot_hour=8)
+
+    statement = next(item for item in session.statements if "articles.status" in item)
+    assert "latin_leakage_blocked" in statement
+
+
+@pytest.mark.asyncio
+async def test_telegraph_report_counts_latin_leakage_blocked_without_rendering():
+    """A Latin-leakage park is counted as represented, never shown as an item."""
+    session = _ScriptedSession(
+        executes=[
+            _Rows([]),
+            _Rows([(_article(5, status="latin_leakage_blocked"), _source(), None)]),
+        ],
+        scalar_lists=[_Rows([])],
+    )
+
+    _date, items, meta = await fetch_complete_window_items(
+        session, report_date=date(2026, 11, 14), slot_hour=8
+    )
+
+    assert items == []
+    assert meta["articles_by_status"] == {"latin_leakage_blocked": 1}
+    assert meta["articles_represented"] == 1
+
+
+@pytest.mark.asyncio
 async def test_window_boundary_belongs_only_to_the_later_report():
     """An article collected exactly at 08:00 is in the 20:00 report, never both."""
     early = _ScriptedSession()

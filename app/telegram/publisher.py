@@ -838,6 +838,7 @@ async def publish_immediate_analysis(
 FLAG_REASON_LABELS = {
     "injection_detected": "تلاش برای تزریق پرامپت در متن منبع",
     "number_mismatch": "عدد بدون پشتوانه در متن فارسی",
+    "latin_leakage": "نشتی حروف لاتین در واژه‌های فارسی",
     "other": "دلیل دیگر (بازبینی دستی)",
 }
 MAX_FLAG_HEADLINE_CHARS = 80
@@ -911,8 +912,8 @@ def format_flag_alert(entries: list[dict[str, Any]], total: int, max_items: int 
             numbers = [str(value) for value in (entry.get("numbers") or [])][:MAX_FLAG_NUMBERS]
             if numbers:
                 lines.append(f"   ▫️ عددهای بدون پشتوانه: {esc('، '.join(numbers))}")
-            # Phase 20-A2: recovery metadata for arabic_residue entries
-            if reason_code == "arabic_residue":
+            # Phase 20-A2: recovery metadata for language-blocked entries
+            if reason_code in {"arabic_residue", "latin_leakage"}:
                 attempts = entry.get("repair_attempts", 0)
                 outcomes = entry.get("repair_outcomes", [])
                 models = entry.get("repair_models", [])

@@ -194,7 +194,7 @@ def _article_status(article: Article) -> str:
 # reported as a count in the transparency note, never as a page of raw, untranslated
 # headlines. The same applies to an analysis error. They are still counted as
 # represented so the completeness check keeps meaning "no news silently lost".
-COUNT_ONLY_STATUSES: frozenset[str] = frozenset({"rejected", "failed", "arabic_residue_blocked"})
+COUNT_ONLY_STATUSES: frozenset[str] = frozenset({"rejected", "failed", "arabic_residue_blocked", "latin_leakage_blocked"})
 
 
 def _unsaved_status_labels(status: str) -> tuple[str, str, str]:

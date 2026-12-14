@@ -174,6 +174,11 @@ class Settings(BaseSettings):
     # article as flagged_for_review. Default is "log" so behaviour is unchanged until
     # the block rate has been measured on real data.
     arabic_residue_mode: Literal["off", "log", "warn", "block"] = "log"
+    # Phase B: Latin script leakage gate over Persian output. "log" records the score
+    # in ai_payload only, "warn" raises it into the quality report, "block" parks the
+    # article as flagged_for_review. Default is "log" so behaviour is unchanged until
+    # the block rate has been measured on real data.
+    latin_leakage_mode: Literal["off", "log", "warn", "block"] = "log"
     # Phase 19 (3f): source-to-translation fact coverage (diagnostic only).
     # Default off: no change to publishing behaviour until explicitly enabled.
     fact_status_enabled: bool = False

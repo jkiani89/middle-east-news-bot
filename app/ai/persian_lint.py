@@ -12,6 +12,7 @@ editorial prompt is touched.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 # Words observed in real bulletins that a copy editor would rewrite.
@@ -711,4 +712,122 @@ def detect_arabic_residue(
         },
         # Report-only diagnostic for Phase A measurement; never used by the pipeline.
         "source_overlap_would_block": bool(overlap_tokens or overlap_phrases),
+    }
+
+
+# ---------------------------------------------------------------------------------
+# Phase B: Latin script leakage detection.
+#
+# A Persian word that contains a Latin letter glued to a Persian letter is never a
+# legitimate translation choice: it is a corrupted token produced by the model
+# (real examples: «ندmam», «نرسmemod», «خوانdند»). Standalone Latin tokens
+# (acronyms, source names, model names) are NOT flagged, because they are
+# legitimate in Persian news text.
+# ---------------------------------------------------------------------------------
+
+_PERSIAN_LETTER_BLOCKS: tuple[tuple[int, int], ...] = (
+    (0x0600, 0x06FF),  # Arabic block (Persian letters live here)
+    (0x0750, 0x077F),  # Arabic Supplement
+    (0x08A0, 0x08FF),  # Arabic Extended-A
+    (0xFB50, 0xFDFF),  # Arabic Presentation Forms-A
+    (0xFE70, 0xFEFF),  # Arabic Presentation Forms-B
+)
+
+
+def _is_persian_letter(ch: str) -> bool:
+    """Whether ``ch`` is a letter of the Arabic/Persian script (not punctuation)."""
+    if not ch or not unicodedata.category(ch).startswith("L"):
+        return False
+    cp = ord(ch)
+    return any(low <= cp <= high for low, high in _PERSIAN_LETTER_BLOCKS)
+
+
+def _is_latin_letter(ch: str) -> bool:
+    """ASCII Latin letter only (acronyms and source names are ASCII)."""
+    return len(ch) == 1 and (("A" <= ch <= "Z") or ("a" <= ch <= "z"))
+
+
+def _normalize_for_latin_leakage(text: str) -> str:
+    """NFKC + drop format characters (ZWNJ) so glued tokens stay glued."""
+    body = unicodedata.normalize("NFKC", text or "")
+    return "".join(ch for ch in body if unicodedata.category(ch) != "Cf")
+
+
+def latin_leakage_tokens(text: str) -> list[str]:
+    """Tokens where a Persian letter is immediately adjacent to a Latin letter.
+
+    Only direct letter-to-letter adjacency counts. Punctuation, digits, spaces
+    and combining marks break the adjacency, so legitimate standalone Latin
+    tokens and Persian words followed by Latin punctuation are not reported.
+    """
+    normalized = _normalize_for_latin_leakage(text)
+    result: set[str] = set()
+    for raw in normalized.split():
+        token = raw.strip(".,;:!?»«()[]{}\"'،؛؟")
+        if not token:
+            continue
+        for index in range(len(token) - 1):
+            if (_is_persian_letter(token[index]) and _is_latin_letter(token[index + 1])) or (
+                _is_latin_letter(token[index]) and _is_persian_letter(token[index + 1])
+            ):
+                result.add(token)
+                break
+    return sorted(result)
+
+
+LATIN_LEAKAGE_MAX_TOKENS = 6
+LATIN_LEAKAGE_MAX_TOKEN_CHARS = 40
+
+
+def bounded_latin_tokens(tokens: list[str]) -> list[str]:
+    """Limit a repair hint to the documented token count and token length."""
+    return [str(token)[:LATIN_LEAKAGE_MAX_TOKEN_CHARS] for token in tokens[:LATIN_LEAKAGE_MAX_TOKENS]]
+
+
+def detect_latin_leakage(
+    headline: str,
+    summary: str,
+    *,
+    mode: str = "log",
+) -> dict[str, Any]:
+    """Detect Latin letters glued to Persian letters in Persian output.
+
+    Report-only by contract: the caller decides between log, warn and block via
+    ``mode``. Nothing here changes a status on its own. In ``off`` mode the
+    detector does not scan the text, so it cannot record a finding.
+    """
+    if mode == "off":
+        return {
+            "detected": False,
+            "level": "none",
+            "mode": "off",
+            "score": 0,
+            "blocking": False,
+            "signals": {"mixed_tokens": [], "token_count": 0},
+        }
+
+    text = f"{headline or ''}\n{summary or ''}"
+    tokens = latin_leakage_tokens(text)
+    detected = bool(tokens)
+
+    if not detected:
+        level = "none"
+    elif mode in {"log", "warn", "block"}:
+        level = mode
+    else:
+        level = "none"
+
+    blocking = bool(detected and mode == "block")
+    score = 3 if detected else 0
+
+    return {
+        "detected": detected,
+        "level": level,
+        "mode": mode,
+        "score": score,
+        "blocking": blocking,
+        "signals": {
+            "mixed_tokens": tokens[:LATIN_LEAKAGE_MAX_TOKENS],
+            "token_count": len(tokens),
+        },
     }
