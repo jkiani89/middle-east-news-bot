@@ -291,7 +291,9 @@ def _parenthetical_gloss_hits(text: str, allowed: frozenset[str]) -> list[str]:
         if not before:
             continue
         last = before[-1]
-        if last in allowed or last in PERSIAN_AL_WORDS:
+        if last in allowed or last in PERSIAN_AL_WORDS or last in PERSIAN_COMMON_WORDS:
+            continue
+        if is_protected_proper_noun(last):
             continue
         if len(before) >= 2 and is_compound_second_token(before[-2], last):
             continue
@@ -338,6 +340,15 @@ PERSIAN_COMMON_WORDS: frozenset[str] = frozenset(
         "حزب الله",
         "حزب‌الله",
         "القدس",
+        # Common Persian words of Arabic origin that are used as ordinary Persian
+        # vocabulary (not untranslated residue). Added after the 2026-12 sample audit
+        # (see ids 18840, 20993, 22078, 22638, 23049, 24305, 24482) to stop the
+        # parenthetical-gloss detector from flagging legitimate Persian words.
+        "المللی",
+        "المپیک",
+        "الفدرالی",
+        "الأمریکی",
+        "الکترونیک",
         "بغداد",
         "دمشق",
         "تهران",

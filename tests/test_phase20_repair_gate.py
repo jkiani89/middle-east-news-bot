@@ -194,3 +194,132 @@ def test_flagged_tokens_excludes_protected() -> None:
     assert "اسعد" not in flagged
     # A genuinely overlapping content token remains flagged.
     assert "استفاده" in flagged or "اسناد" in flagged or "دفاعی" in flagged
+
+
+# ---------------------------------------------------------------------------
+# B2-A: post-validation uses the same protected-name exemption as the first gate
+# ---------------------------------------------------------------------------
+
+PROTECTED_DRAFT = {
+    **_base(),
+    "headline_fa": "عبدالله در منطقه",
+    "summary_fa": "المستشاره (مشاور) در دادگاه حاضر شد.",
+}
+PROTECTED_REPAIR = {
+    "headline_fa": "عبدالله در منطقه حضور داشت",
+    "summary_fa": "مشاور حقوقی دولت در دادگاه حاضر شد.",
+}
+PROTECTED_SOURCE = "عبدالله فی المنطقه"
+
+
+@pytest.mark.asyncio
+async def test_post_validation_keeps_a_single_token_protected_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B2-A: a field the first gate accepted is not thrown away one step later.
+
+    The draft's flagged set is stubbed empty so the post-validation layer is the only
+    remaining barrier: ``_source_overlap_tokens`` returns ``['عبدالله']``, a protected
+    proper noun. The first gate exempts it; before B2-A post-validation did not.
+    """
+    import app.ai.summarizer as summ
+
+    monkeypatch.setattr(summ, "_flagged_arabic_tokens", lambda *args, **kwargs: set())
+    provider = _SequenceProvider([dict(PROTECTED_DRAFT), dict(PROTECTED_REPAIR)])
+
+    analysis = await analyze_article(
+        "Title", PROTECTED_SOURCE, "Source", provider=provider
+    )
+
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["repair_outcome"] == "accepted"
+    assert meta["attempts_detail"][0]["post_validation_rejected_fields"] == []
+    assert meta["attempts_detail"][0]["fields"]["headline_fa"]["post_validation"] == "kept"
+    assert analysis.headline_fa == PROTECTED_REPAIR["headline_fa"]
+
+
+@pytest.mark.asyncio
+async def test_single_token_protected_name_is_still_rejected_by_the_first_gate() -> None:
+    """The exemption must not turn into a licence to keep Arabic text.
+
+    With the real flagged set, the same single-token name is still rejected upstream:
+    the first gate dominates and the original text is kept. This documents today's
+    behaviour; it is not a change in the gate.
+    """
+    provider = _SequenceProvider([dict(PROTECTED_DRAFT), dict(PROTECTED_REPAIR), dict(PROTECTED_REPAIR)])
+
+    analysis = await analyze_article(
+        "Title", PROTECTED_SOURCE, "Source", provider=provider
+    )
+
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["fields"]["headline_fa"] == "still_arabic"
+    assert analysis.headline_fa == PROTECTED_DRAFT["headline_fa"]
+
+
+@pytest.mark.asyncio
+async def test_unprotected_arabic_phrase_is_still_rejected_after_b2a() -> None:
+    """A real Arabic phrase is not protected by the new exemption."""
+    draft = {
+        **_base(),
+        "headline_fa": "خبر کوتاه",
+        "summary_fa": "المستشاره (مشاور) توضیح داد.",
+    }
+    candidate = {
+        "headline_fa": "قوات التحالف در منطقه",
+        "summary_fa": "مشاور حقوقی توضیح داد.",
+    }
+    provider = _SequenceProvider([dict(draft), dict(candidate), dict(candidate)])
+
+    analysis = await analyze_article(
+        "Title", "قوات التحالف فی المنطقه", "Source", provider=provider
+    )
+
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["fields"]["headline_fa"] == "still_arabic"
+    assert analysis.headline_fa == draft["headline_fa"]
+
+
+# ---------------------------------------------------------------------------
+# Root-cause fix unit: gloss common-word allowlist + accepted_partial outcome
+# ---------------------------------------------------------------------------
+
+
+def test_gloss_common_persian_word_is_not_flagged() -> None:
+    # «بین‌المللی (ISF)»: «المللی» is a normal Persian word, not residue.
+    report = detect_arabic_residue(
+        "نیروی تثبیت بین\u200cالمللی (ISF) در نوار غزه",
+        "",
+    )
+    assert "المللی" not in (report["signals"].get("parenthetical_gloss") or [])
+
+
+def test_gloss_protected_proper_noun_is_not_flagged() -> None:
+    report = detect_arabic_residue(
+        "عبدالله الأسعد (مشاور) در منطقه",
+        "",
+    )
+    assert "الأسعد" not in (report["signals"].get("parenthetical_gloss") or [])
+
+
+@pytest.mark.asyncio
+async def test_accepted_field_with_persistent_blocking_is_reported_as_accepted_partial() -> None:
+    source = "أعلنت مصادر محلية أن فواتير الكهرباء في المنطقة ارتفعت"
+    bad = {
+        **_base(),
+        "headline_fa": "المستشاره (مشاور) در دادگاه",
+        "summary_fa": "النیابه (دادستانی) در منطقه.",
+    }
+    # Candidate fixes the headline but leaves the Arabic gloss in the summary.
+    candidate = {
+        "headline_fa": "مشاور حقوقی در دادگاه",
+        "summary_fa": "النیابه (دادستانی) در منطقه.",
+    }
+    provider = _SequenceProvider([bad, dict(bad), candidate])
+    analysis = await analyze_article("Title", source, "Source", provider=provider)
+    meta = analysis.prompt_meta["language_repair"]
+    assert meta["applied"] is True
+    assert meta["repair_validated"] is True
+    assert meta["repair_outcome"] == "accepted_partial"
+    assert meta["blocking_after"] is True
+    assert meta["final_blocking"] is True
