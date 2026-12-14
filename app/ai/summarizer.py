@@ -695,6 +695,89 @@ def _recovery_model_candidates(used_model: str) -> list[str]:
     return candidates
 
 
+_ATTEMPT_FIELDS: tuple[str, str] = ("headline_fa", "summary_fa")
+
+
+def _attempt_detail(
+    *,
+    outcome: str,
+    supplied: list[str] | set[str],
+    decisions: dict[str, str] | None = None,
+    changed_before: dict[str, Any] | None = None,
+    post_validation_rejected: list[str] | None = None,
+    rejection: str | None = None,
+    error: str | None = None,
+) -> dict[str, Any]:
+    """B1: additive, per-attempt audit record for one language-repair call.
+
+    It answers "why did this attempt end the way it did?" without changing the
+    decision: ``outcome`` keeps its existing vocabulary and meaning, and no field
+    text is stored. Only the reason chain for each field is recorded, so a reviewer
+    can tell the first gate (``_repair_field_decision``) apart from post-validation.
+    """
+    supplied_set = set(supplied or ())
+    decisions = decisions or {}
+    changed_before = changed_before or {}
+    rejected = set(post_validation_rejected or ())
+    fields: dict[str, dict[str, Any]] = {}
+    for field in _ATTEMPT_FIELDS:
+        if field not in supplied_set:
+            fields[field] = {
+                "supplied": False,
+                "initial_decision": "not_supplied",
+                "post_validation": "not_applicable",
+                "final": "not_supplied",
+            }
+            continue
+        initial = decisions.get(field)
+        if initial is None:
+            fields[field] = {
+                "supplied": True,
+                "initial_decision": "not_evaluated",
+                "post_validation": "not_applicable",
+                "final": "not_evaluated",
+            }
+        elif initial != "accepted":
+            fields[field] = {
+                "supplied": True,
+                "initial_decision": initial,
+                "post_validation": "not_applicable",
+                "final": initial,
+            }
+        elif field not in changed_before:
+            fields[field] = {
+                "supplied": True,
+                "initial_decision": initial,
+                "post_validation": "not_applicable",
+                "final": "unchanged_value",
+            }
+        elif field in rejected:
+            fields[field] = {
+                "supplied": True,
+                "initial_decision": initial,
+                "post_validation": "rejected",
+                "final": "post_validation_rejected",
+            }
+        else:
+            fields[field] = {
+                "supplied": True,
+                "initial_decision": initial,
+                "post_validation": "kept",
+                "final": "accepted",
+            }
+    detail: dict[str, Any] = {
+        "outcome": outcome,
+        "supplied_fields": sorted(supplied_set),
+        "changed_fields": sorted(changed_before),
+        "post_validation_rejected_fields": sorted(rejected),
+        "fields": fields,
+        "rejection": rejection,
+    }
+    if error:
+        detail["error"] = error
+    return detail
+
+
 async def _attempt_repair(
     analysis: NewsAnalysis,
     residue: dict[str, Any],
@@ -704,8 +787,13 @@ async def _attempt_repair(
     provider: BaseAIProvider,
     article_id: int | None,
     source_id: int | None,
-) -> tuple[NewsAnalysis, str, bool, dict, dict, dict, str, list, str | None]:
-    """Run one bounded repair attempt. Returns (merged, outcome, validated, decisions, changed, after_residue, model_name)."""
+) -> tuple[NewsAnalysis, str, bool, dict, dict, dict, str, list, str | None, dict]:
+    """Run one bounded repair attempt.
+
+    Returns ``(merged, outcome, validated, decisions, changed, after_residue,
+    model_name, supplied, rejection, detail)``. ``detail`` is the B1 audit record and
+    never influences the decision.
+    """
     model_name = getattr(provider, "model_name", "unknown")
     try:
         repair_data = await provider.generate_json(
@@ -718,7 +806,23 @@ async def _attempt_repair(
     except Exception as exc:  # noqa: BLE001
         logger.warning("Repair attempt failed with error: %s", exc)
         after = detect_arabic_residue(analysis.headline_fa, analysis.summary_fa, source_text=source_text)
-        return analysis, "error", False, {}, {}, after, getattr(provider, "model_name", model_name), [], None
+        detail = _attempt_detail(
+            outcome="error",
+            supplied=[],
+            error=f"{type(exc).__name__}: {exc}"[:300],
+        )
+        return (
+            analysis,
+            "error",
+            False,
+            {},
+            {},
+            after,
+            getattr(provider, "model_name", model_name),
+            [],
+            None,
+            detail,
+        )
     repair_data, repair_normalization_meta = _normalize_model_payload(repair_data)
     # P1: read the model after the call. provider.model_name tracks the model that
     # actually answered (primary, fallback or tertiary), so a repair that fell back
@@ -740,7 +844,23 @@ async def _attempt_repair(
             rejection = str(exc)[:200]
     if candidate is None:
         after = detect_arabic_residue(analysis.headline_fa, analysis.summary_fa, source_text=source_text)
-        return analysis, "invalid_payload", False, {}, {}, after, model_name, [], rejection
+        detail = _attempt_detail(
+            outcome="invalid_payload",
+            supplied=supplied,
+            rejection=rejection,
+        )
+        return (
+            analysis,
+            "invalid_payload",
+            False,
+            {},
+            {},
+            after,
+            model_name,
+            [],
+            rejection,
+            detail,
+        )
     repaired = _normalize_structured_names(candidate)
     flagged = _flagged_arabic_tokens(
         residue, f"{source_text}\n{analysis.headline_fa}\n{analysis.summary_fa}"
@@ -770,11 +890,23 @@ async def _attempt_repair(
         field_overlap_tokens, field_overlap_phrases = _source_overlap_tokens(
             field_text, "", source_text or "", None
         )
+        # B2-A: the first field gate (``_repair_field_decision``) already exempts a
+        # protected proper noun from residual overlap. Post-validation must use the
+        # same exemption, or a candidate that gate accepted is thrown away one step
+        # later. The exemption comes only from the existing function; the candidate's
+        # own ``blocking`` result is still enforced here.
+        residual_overlap = [
+            item
+            for item in (field_overlap_tokens or []) + (field_overlap_phrases or [])
+            if not is_protected_proper_noun(str(item))
+        ]
         changed_field_valid[field] = (
-            not field_residue.get("blocking", False)
-            and not (field_overlap_tokens or field_overlap_phrases)
+            not field_residue.get("blocking", False) and not residual_overlap
         )
-    for field in [name for name in changed_before if not changed_field_valid[name]]:
+    post_validation_rejected = [
+        name for name in changed_before if not changed_field_valid[name]
+    ]
+    for field in post_validation_rejected:
         changed.pop(field, None)
     merged = analysis.model_copy(update=changed) if changed else analysis
     after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=source_text)
@@ -787,7 +919,28 @@ async def _attempt_repair(
         outcome = "unchanged"
     else:
         outcome = "rejected_post_validation"
-    return merged, outcome, repair_validated, decisions, changed, after, model_name, sorted(supplied), rejection
+    # B1 (additive): record why each field ended where it did. The decision above is
+    # final before this runs, so the record can never change an outcome.
+    detail = _attempt_detail(
+        outcome=outcome,
+        supplied=supplied,
+        decisions=decisions,
+        changed_before=changed_before,
+        post_validation_rejected=post_validation_rejected,
+        rejection=rejection,
+    )
+    return (
+        merged,
+        outcome,
+        repair_validated,
+        decisions,
+        changed,
+        after,
+        model_name,
+        sorted(supplied),
+        rejection,
+        detail,
+    )
 async def analyze_article(
     title: str,
     body: str,
@@ -889,6 +1042,7 @@ async def analyze_article(
     _recovery_outcomes: list[str] = []
     _recovery_models: list[str] = []
     _recovery_skips: list[dict[str, str]] = []
+    _recovery_details: list[dict[str, Any]] = []
     _final_after = residue
     if (residue["blocking"] or _source_overlap_before) and MAX_LANGUAGE_REPAIR_ATTEMPTS:
         # --- Attempt 1: current provider ---
@@ -900,19 +1054,24 @@ async def analyze_article(
             residue["signals"],
             MAX_LANGUAGE_REPAIR_ATTEMPTS,
         )
-        merged1, outcome1, validated1, decisions1, changed1, after1, model1, supplied1, rejection1 = await _attempt_repair(
+        merged1, outcome1, validated1, decisions1, changed1, after1, model1, supplied1, rejection1, detail1 = await _attempt_repair(
             analysis, residue, title, body, _source_text, ai_provider, article_id, source_id,
         )
         analysis = merged1
         _recovery_outcomes.append(outcome1)
         _recovery_models.append(model1)
+        _recovery_details.append({"attempt": 1, "model": model1, **detail1})
         _final_after = after1
         language_meta["repair_fields_supplied"] = supplied1
         language_meta.update({
             "attempted": True,
             "applied": bool(changed1),
             "repair_validated": bool(validated1),
-            "repair_outcome": outcome1,
+            "repair_outcome": (
+                "accepted_partial"
+                if outcome1 == "accepted" and bool(after1.get("blocking"))
+                else outcome1
+            ),
             "blocking_after": after1["blocking"],
             "signals_after": after1["signals"],
             "source_overlap_after": bool(
@@ -987,18 +1146,23 @@ async def analyze_article(
                     residue2 = detect_arabic_residue(
                         analysis.headline_fa, analysis.summary_fa, source_text=_source_text
                     )
-                    merged2, outcome2, validated2, decisions2, changed2, after2, model2, supplied2, rejection2 = await _attempt_repair(
+                    merged2, outcome2, validated2, decisions2, changed2, after2, model2, supplied2, rejection2, detail2 = await _attempt_repair(
                         analysis, residue2, title, body, _source_text, fallback_provider,
                         article_id, source_id,
                     )
                     analysis = merged2
                     _recovery_outcomes.append(outcome2)
                     _recovery_models.append(model2)
+                    _recovery_details.append({"attempt": 2, "model": model2, **detail2})
                     _final_after = after2
                     language_meta.update({
                         "applied": bool(changed2) or language_meta.get("applied", False),
                         "repair_validated": bool(validated2),
-                        "repair_outcome": outcome2,
+                        "repair_outcome": (
+                            "accepted_partial"
+                            if outcome2 == "accepted" and bool(after2.get("blocking"))
+                            else outcome2
+                        ),
                         "blocking_after": after2["blocking"],
                         "signals_after": after2["signals"],
                         "source_overlap_after": bool(
@@ -1017,6 +1181,17 @@ async def analyze_article(
                     logger.warning("Recovery attempt 2 failed with error: %s", exc)
                     _recovery_outcomes.append("error")
                     _recovery_models.append(getattr(fallback_provider, "model_name", "unknown"))
+                    _recovery_details.append(
+                        {
+                            "attempt": 2,
+                            "model": getattr(fallback_provider, "model_name", "unknown"),
+                            **_attempt_detail(
+                                outcome="error",
+                                supplied=[],
+                                error=f"{type(exc).__name__}: {exc}"[:300],
+                            ),
+                        }
+                    )
                     _final_after = detect_arabic_residue(
                         analysis.headline_fa, analysis.summary_fa, source_text=_source_text
                     )
@@ -1035,6 +1210,7 @@ async def analyze_article(
     language_meta["attempts"] = _recovery_attempts
     language_meta["outcomes"] = _recovery_outcomes
     language_meta["models_used"] = _recovery_models
+    language_meta["attempts_detail"] = _recovery_details
     language_meta["skipped"] = _recovery_skips
     language_meta["final_blocking"] = _final_after["blocking"]
     language_meta["recovery_path"] = (
@@ -1048,6 +1224,7 @@ async def analyze_article(
         language_meta.setdefault("applied", False)
         language_meta.setdefault("blocking_after", residue["blocking"])
         language_meta.setdefault("signals_after", residue["signals"])
+        language_meta.setdefault("attempts_detail", [])
     # Ensure normalization key exists (may not be set if repair didn't run)
     if "normalization" not in language_meta:
         language_meta["normalization"] = {}
