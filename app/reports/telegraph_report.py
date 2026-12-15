@@ -31,6 +31,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.persian_lint import residue_blocks_publication
 from app.config import settings
 from app.database.models import Article, ArticleEvent, Event, Source, TelegraphReport, utcnow
 from app.editorial.headlines import first_sentence, sanitize_headline
@@ -194,7 +195,7 @@ def _article_status(article: Article) -> str:
 # reported as a count in the transparency note, never as a page of raw, untranslated
 # headlines. The same applies to an analysis error. They are still counted as
 # represented so the completeness check keeps meaning "no news silently lost".
-COUNT_ONLY_STATUSES: frozenset[str] = frozenset({"rejected", "failed", "arabic_residue_blocked"})
+COUNT_ONLY_STATUSES: frozenset[str] = frozenset({"rejected", "failed", "arabic_residue_blocked", "latin_leakage_blocked"})
 
 
 def _unsaved_status_labels(status: str) -> tuple[str, str, str]:
@@ -363,8 +364,9 @@ async def fetch_complete_window_items(
         if _payload.get("publication_decision") == "expired_before_publication":
             articles_represented += 1
             continue
-        _ar = _payload.get("arabic_residue") or {}
-        if _ar.get("blocking") is True:
+        # P0: only the `block` policy hides a story. `log`/`warn` rows publish, so they
+        # stay in the completeness report instead of disappearing with blocking=True.
+        if residue_blocks_publication(_payload.get("arabic_residue")):
             articles_represented += 1
             continue
         if event_id is None:

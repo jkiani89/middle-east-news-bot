@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.persian_lint import residue_blocks_publication
 from app.ai.summarizer import passes_persian_guard
 from app.config import settings
 from app.database.connection import SessionLocal
@@ -348,7 +349,7 @@ async def fetch_report_items(
     flagged_subquery = (
         select(ArticleEvent.event_id)
         .join(Article, Article.id == ArticleEvent.article_id)
-        .where(Article.status.in_(["flagged_for_review", "rejected", "arabic_residue_blocked"]))
+        .where(Article.status.in_(["flagged_for_review", "rejected", "arabic_residue_blocked", "latin_leakage_blocked"]))
     )
 
     # Membership is decided by the collection time of the linked articles, in the half-open
@@ -381,7 +382,7 @@ async def fetch_report_items(
         blocked_rows = await session.scalars(
             select(ArticleEvent.event_id)
             .join(Article, Article.id == ArticleEvent.article_id)
-            .where(Article.status == "arabic_residue_blocked")
+            .where(Article.status.in_(["arabic_residue_blocked", "latin_leakage_blocked"]))
             .distinct()
         )
         blocked_event_ids = {int(eid) for eid in blocked_rows.all()}
@@ -454,8 +455,9 @@ async def fetch_report_items(
         for art, _src in articles_by_event.get(eid, []):
             _payload = getattr(art, "ai_payload", None)
             if isinstance(_payload, dict):
-                _ar = _payload.get("arabic_residue")
-                if isinstance(_ar, dict) and _ar.get("blocking") is True:
+                # P0: only the `block` policy removes a story. A row published under
+                # `log`/`warn` still carries blocking=True, and must stay in the report.
+                if residue_blocks_publication(_payload.get("arabic_residue")):
                     _legacy_blocked_ids.add(eid)
                     break
     if _legacy_blocked_ids:

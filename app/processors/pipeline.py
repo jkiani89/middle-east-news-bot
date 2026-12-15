@@ -11,7 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.coverage_check import safe_check_coverage
 from app.ai.number_check import safe_check_numbers
-from app.ai.persian_lint import detect_arabic_residue, lint_persian_output
+from app.ai.persian_lint import (
+    detect_arabic_residue,
+    detect_latin_leakage,
+    empty_arabic_residue,
+    lint_persian_output,
+)
 from app.ai.provider import BaseAIProvider, get_ai_provider, is_retryable_ai_error
 from app.ai.summarizer import (
     MODEL_BODY_CHAR_LIMIT,
@@ -115,6 +120,7 @@ def _suppress_irrelevant_summary(result: NewsAnalysis, payload_dict: dict) -> No
 FINAL_STATUS_FLAGGED = "flagged_for_review"
 FINAL_STATUS_REJECTED = "rejected"
 FINAL_STATUS_BLOCKED = "arabic_residue_blocked"
+FINAL_STATUS_LATIN_LEAKAGE = "latin_leakage_blocked"
 FINAL_STATUS_PUBLISH = "publish"
 
 DECISION_INJECTION = "injection_detected"
@@ -124,6 +130,7 @@ DECISION_PASSING_MENTION = "passing_mention"
 DECISION_IRRELEVANT = "irrelevant_verdict"
 DECISION_NUMBER_MISMATCH = "number_mismatch"
 DECISION_ARABIC_RESIDUE = "arabic_residue"
+DECISION_LATIN_LEAKAGE = "latin_leakage"
 DECISION_PUBLISH = "publishable"
 
 
@@ -146,6 +153,7 @@ def decide_final_status(
     number_blocking: bool,
     number_check_mode: str,
     residue_blocking: bool,
+    latin_leakage_blocking: bool = False,
 ) -> FinalStatus:
     """Decide the one final status, in the approved order (document 11 §P4.2).
 
@@ -174,6 +182,8 @@ def decide_final_status(
         return FinalStatus(FINAL_STATUS_FLAGGED, DECISION_NUMBER_MISMATCH)
     if residue_blocking:
         return FinalStatus(FINAL_STATUS_BLOCKED, DECISION_ARABIC_RESIDUE)
+    if latin_leakage_blocking:
+        return FinalStatus(FINAL_STATUS_LATIN_LEAKAGE, DECISION_LATIN_LEAKAGE)
     return FinalStatus(FINAL_STATUS_PUBLISH, DECISION_PUBLISH)
 
 
@@ -1047,12 +1057,40 @@ async def process_collected_articles(
             # Phase P1: scored untranslated-Arabic gate. It never blocks on a bare «ال»
             # count, and the status change happens further down, where every other gate
             # lives, so this stays a measurement here.
-            arabic_residue = detect_arabic_residue(
+            # A: the same off/log/warn/block contract as Latin. `off` switches the gate
+            # off; `log` and `warn` only record (warn also logs); `block` parks. The
+            # detector still returns its full result so the record stays auditable.
+            arabic_residue_mode = getattr(settings, "arabic_residue_mode", "block")
+            arabic_residue = (
+                empty_arabic_residue()
+                if arabic_residue_mode == "off"
+                else detect_arabic_residue(
+                    result.headline_fa,
+                    result.summary_fa,
+                    source_text=f"{article.title or ''}\n{article.original_text or ''}",
+                )
+            )
+            if arabic_residue_mode != "off":
+                # P0: the policy that ran is part of the record, so the reports can tell
+                # a blocked article from a published one that merely carries the finding.
+                arabic_residue["policy"] = arabic_residue_mode
+                payload_dict["arabic_residue"] = arabic_residue
+                if arabic_residue_mode == "warn" and arabic_residue.get("blocking"):
+                    logger.warning(
+                        "Arabic residue (WARN only, no publish effect) for article ID %d: "
+                        "score=%s signals=%s",
+                        article.id,
+                        arabic_residue.get("score"),
+                        arabic_residue.get("signals"),
+                    )
+            latin_leakage_mode = getattr(settings, "latin_leakage_mode", "log")
+            latin_leakage = detect_latin_leakage(
                 result.headline_fa,
                 result.summary_fa,
-                source_text=f"{article.title or ''}\n{article.original_text or ''}",
+                mode=latin_leakage_mode,
             )
-            payload_dict["arabic_residue"] = arabic_residue
+            if latin_leakage_mode != "off":
+                payload_dict["latin_leakage"] = latin_leakage
             # Phase 19 RC-A (B): source-overlap is diagnostic only. It never changes
             # blocking/publishing/retry; it only emits a structured WARN so that real
             # false-positive/false-negative rates can be measured over a 7-day window.
@@ -1160,7 +1198,12 @@ async def process_collected_articles(
                 ),
                 number_blocking=bool(number_check["blocking"]),
                 number_check_mode=settings.number_check_mode,
-                residue_blocking=bool(arabic_residue["blocking"]),
+                # A: only `block` may stop an article. `log` and `warn` record the
+                # finding and leave publishing to the other gates.
+                residue_blocking=bool(
+                    arabic_residue["blocking"] and arabic_residue_mode == "block"
+                ),
+                latin_leakage_blocking=bool(latin_leakage.get("blocking")),
             )
             payload_dict["final_status"] = decision.status
             payload_dict["final_status_reason"] = decision.reason
@@ -1260,25 +1303,29 @@ async def process_collected_articles(
                         prompt_version=PROMPT_VERSION,
                     )
                 )
-            elif decision.status == FINAL_STATUS_BLOCKED:
-                # Phase 20-A2: Recovery-first. If blocking residue persists after
-                # all repair attempts, block publication regardless of mode.
+            elif decision.status in (FINAL_STATUS_BLOCKED, FINAL_STATUS_LATIN_LEAKAGE):
+                # Phase 20-A2: Recovery-first. If blocking residue or Latin leakage
+                # persists after all repair attempts, block publication regardless of mode.
+                _latin = decision.status == FINAL_STATUS_LATIN_LEAKAGE
+                _detector = latin_leakage if _latin else arabic_residue
                 _lr = (payload_dict.get("language_repair") or {})
                 logger.warning(
-                    "Untranslated Arabic detected in article ID %d (score %d, signals %s); "
+                    "%s detected in article ID %d (score %d, signals %s); "
                     "recovery failed (attempts=%s, outcomes=%s); "
-                    "status set to 'arabic_residue_blocked' and automatic publishing is blocked.",
+                    "status set to '%s' and automatic publishing is blocked.",
+                    "Latin script leakage" if _latin else "Untranslated Arabic",
                     article.id,
-                    arabic_residue["score"],
-                    arabic_residue["signals"],
+                    _detector.get("score", 0),
+                    _detector.get("signals", {}),
                     _lr.get("attempts", 0),
                     _lr.get("outcomes", []),
+                    "latin_leakage_blocked" if _latin else "arabic_residue_blocked",
                 )
-                article.status = "arabic_residue_blocked"
+                article.status = "latin_leakage_blocked" if _latin else "arabic_residue_blocked"
                 flag_alerts.append(
                     {
                         "article_id": article.id,
-                        "reason": "arabic_residue",
+                        "reason": "latin_leakage" if _latin else "arabic_residue",
                         "headline_fa": result.headline_fa,
                         "source_name": source_name,
                         "source_url": article.original_url,
@@ -1286,7 +1333,7 @@ async def process_collected_articles(
                         "repair_attempts": _lr.get("attempts", 0),
                         "repair_outcomes": _lr.get("outcomes", []),
                         "repair_models": _lr.get("models_used", []),
-                        "final_detector_result": arabic_residue,
+                        "final_detector_result": _detector,
                         "recovery_status": "failed",
                         "db_status": "preserved",
                     }
@@ -1294,7 +1341,7 @@ async def process_collected_articles(
                 # Intelligence is preserved like the other parked paths, but the event is
                 # kept out of EventMatcher (status='flagged') so nothing merges into it.
                 event = Event(
-                    title=f"[FLAGGED: AR] {result.event_title}",
+                    title=f"[FLAGGED: {'LL' if _latin else 'AR'}] {result.event_title}",
                     event_type=result.categories[0] if result.categories else "GEN",
                     countries=result.countries,
                     actors=result.actors,
@@ -1313,8 +1360,9 @@ async def process_collected_articles(
                         details_fa={
                             "source": source_name,
                             "url": article.original_url,
-                            "flag": "arabic_residue",
+                            "flag": "latin_leakage" if _latin else "arabic_residue",
                             "arabic_residue": arabic_residue,
+                            "latin_leakage": latin_leakage,
                             "language_repair": payload_dict.get("language_repair"),
                         },
                         verification_status="unconfirmed",

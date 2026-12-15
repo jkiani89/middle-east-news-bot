@@ -155,15 +155,17 @@ class TestMetrics:
     def test_rate_of_zero_denominator_is_none(self) -> None:
         assert audit.rate(0, 0) is None
 
-    def test_parked_covers_both_parking_statuses(self) -> None:
+    def test_parked_covers_all_parking_statuses(self) -> None:
         rows = [
             make_row(1, utc(6, 1), status="arabic_residue_blocked", reason="arabic_residue"),
             make_row(2, utc(6, 2), status="flagged_for_review", reason="injection_detected"),
             make_row(3, utc(6, 3), status="rejected", summary=False, reason="irrelevant_verdict"),
+            make_row(4, utc(6, 4), status="latin_leakage_blocked", reason="latin_leakage"),
         ]
         counts = audit.count_rows(rows)
-        assert counts["parked"] == 2
+        assert counts["parked"] == 3
         assert counts["residue_blocked"] == 1
+        assert counts["latin_leakage_blocked"] == 1
         assert counts["flagged"] == 1
         assert counts["rejected_with_summary"] == 0
         assert counts["rejected_without_summary"] == 1

@@ -73,7 +73,7 @@ DEFAULT_WINDOW_DAYS = 8
 MAX_RUN_PAGES = 50
 
 # Stored statuses that mean "parked": kept, but never published.
-PARKED_STATUSES = ("arabic_residue_blocked", "flagged_for_review")
+PARKED_STATUSES = ("arabic_residue_blocked", "latin_leakage_blocked", "flagged_for_review")
 
 COUNT_KEYS = (
     "rows_in_window",
@@ -85,6 +85,7 @@ COUNT_KEYS = (
     "failed",
     "parked",
     "residue_blocked",
+    "latin_leakage_blocked",
     "flagged",
     "expired",
     "collected",
@@ -137,6 +138,7 @@ NEW_COLUMNS = (
     "analysis_payload_created",
     "analysis_without_payload",
     "parked",
+    "latin_leakage_blocked",
     "rejected_with_summary",
     "rejected_without_summary",
     "summary_rate",
@@ -362,6 +364,8 @@ def count_rows(rows: list[ArticleRow]) -> dict[str, int]:
             counts["parked"] += 1
         if row.status == "arabic_residue_blocked":
             counts["residue_blocked"] += 1
+        if row.status == "latin_leakage_blocked":
+            counts["latin_leakage_blocked"] += 1
         if row.status == "flagged_for_review":
             counts["flagged"] += 1
         if row.has_p4_key:
@@ -559,6 +563,7 @@ def audit(
             "summarized": counts["summarized"],
             "rejected": counts["rejected"],
             "residue_blocked": counts["residue_blocked"],
+            "latin_leakage_blocked": counts["latin_leakage_blocked"],
             "flagged": counts["flagged"],
             "expired": counts["expired"],
             "failed": counts["failed"],
@@ -615,7 +620,14 @@ def audit(
 def totals(records: list[dict], field: str) -> dict[str, dict[str, int]]:
     """Sum the count columns per class or per phase, ignoring open runs."""
     groups: dict[str, Counter[str]] = {}
-    sums = ("summarized", "rejected", "residue_blocked", "flagged", "with_persian_summary")
+    sums = (
+        "summarized",
+        "rejected",
+        "residue_blocked",
+        "latin_leakage_blocked",
+        "flagged",
+        "with_persian_summary",
+    )
     for record in records:
         if record["state"] != "completed":
             continue
@@ -654,7 +666,7 @@ def render_markdown(records: list[dict], summary: dict, meta: dict) -> list[str]
         "| analysis_payload_created | rows with a stored `ai_payload` (same number as `analysed`) |",
         "| analysis_without_payload | attempted but no stored result |",
         "| summarized / rejected / failed | the stored `status` of the row |",
-        "| parked | `status` is `arabic_residue_blocked` or `flagged_for_review` |",
+        "| parked | `status` is `arabic_residue_blocked`, `latin_leakage_blocked` or `flagged_for_review` |",
         "| with_persian_summary | non-empty `summary_fa`, independent of status |",
         "| summary_rate | `summarized / analysis_attempted` |",
         "| summary_rate_payload | `summarized / analysis_payload_created` |",
