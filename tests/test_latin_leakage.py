@@ -542,6 +542,9 @@ def test_bare_domain_ignores_zwnj_when_counting_letters() -> None:
         "منبعhttps://exامple.com",
         "منبعwww.ندmam.com",
         "ندmamhttps://example.com",
+        "https://ند-mam.com",
+        "https://ند.mam.com",
+        "https://ند_mam.com",
     ],
 )
 def test_url_with_a_mixed_script_host_is_blocked(corrupt: str) -> None:
@@ -557,6 +560,7 @@ def test_url_with_a_mixed_script_host_is_blocked(corrupt: str) -> None:
     [
         "منبعhttps://example.com",
         "منبعhttps://example.com/news?id=42&lang=fa#top",
+        "منبعhttps://example.com/a?b=1",
         "منبعHTTPS://EXAMPLE.COM/A/B",
         "منبعhttps://example.ایران",
         "بر اساس گزارش https://example.com، دیروز",
@@ -567,6 +571,64 @@ def test_valid_urls_are_not_blocked_by_adjacent_persian_text(valid: str) -> None
     result = detect_latin_leakage(valid, "", mode="block")
 
     assert result["blocking"] is False, valid
+
+
+def test_separator_inside_a_host_is_detected_without_letter_adjacency() -> None:
+    """P1: `-`, `.` and `_` break letter adjacency, so the token needs the host rule."""
+    for corrupt in ("https://ند-mam.com", "https://ند.mam.com", "https://ند_mam.com"):
+        result = detect_latin_leakage(corrupt, "", mode="block")
+
+        assert result["blocking"] is True, corrupt
+        assert result["signals"]["mixed_tokens"] == [corrupt], corrupt
+
+
+def test_separator_rule_keeps_single_script_hosts_valid() -> None:
+    """The new collection rule must not touch a host whose labels are single-script."""
+    for valid in (
+        "https://example.com/a?b=1",
+        "https://my-source.example.com/a_b?c=d",
+        "https://example.ایران/a-b",
+    ):
+        result = detect_latin_leakage(valid, "", mode="block")
+
+        assert result["blocking"] is False, valid
+
+
+def test_real_news_urls_stay_valid() -> None:
+    """False-positive guard: Persian in a path or a real IDN host is not corruption."""
+    for valid in (
+        "https://fa.wikipedia.org/wiki/ایران",
+        "https://example.com/fa/خبر",
+        "https://ایران.ir/خبر",
+        "https://www.bbc.com/persian",
+        "https://irna.ir/news/1234567",
+    ):
+        result = detect_latin_leakage(valid, "", mode="block")
+
+        assert result["blocking"] is False, valid
+        assert result["signals"]["mixed_tokens"] == [], valid
+
+
+@pytest.mark.parametrize(
+    ("host", "expected_blocked"),
+    [
+        ("https://ن.mam.com", True),
+        ("https://ند.mam.com", True),
+        ("https://ناب.mam.com", True),
+        ("https://منبع.mam.com", False),
+        ("https://منابع.mam.com", False),
+        ("https://fa.ند.ir", True),
+    ],
+)
+def test_host_label_length_threshold(host: str, expected_blocked: bool) -> None:
+    """A short Persian label is corrupt; four letters or more is a real name."""
+    result = detect_latin_leakage(host, "", mode="block")
+
+    assert result["blocking"] is expected_blocked, host
+    if expected_blocked:
+        assert result["signals"]["mixed_tokens"] == [host], host
+    else:
+        assert result["signals"]["mixed_tokens"] == [], host
 
 
 def test_genuine_leakage_next_to_a_valid_url_is_still_blocked() -> None:
