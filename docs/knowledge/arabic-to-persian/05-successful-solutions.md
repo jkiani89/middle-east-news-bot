@@ -166,6 +166,19 @@ When `arabic_residue_mode="block"` AND `arabic_residue["blocking"]=True`:
 
 > **⚠️ Corrected 2026-12-07 (Phase 20 Production audit)** — this is no longer true. The gate is `elif arabic_residue["blocking"]:` (`app/processors/pipeline.py:1127`); `arabic_residue_mode` is not consulted, and the status is `arabic_residue_blocked`, not `flagged_for_review`. Production ran with the default `"log"` and still parked 9 articles and sent 9 alerts. See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §6.
 
+> **Updated 2026-12-15 (PR #38, local only — not committed, not merged):** the setting is now read, and the contract matches the Latin gate exactly.
+>
+> | Mode | Detector | `ai_payload` | Warning | Repair | Publishing |
+> |---|---|---|---|---|---|
+> | `off` | off | no key | no | no | allowed |
+> | `log` | on | recorded | no | yes | allowed |
+> | `warn` | on | recorded | `logger.warning` | yes | allowed |
+> | `block` | on | recorded | no | yes | parked as `arabic_residue_blocked` if residue survives repair |
+>
+> The default is now **`block`**, not `log`. Reason: production already behaved as `block` (the setting was ignored), so this value changes nothing that is live today and no parked article starts publishing. `log` and `warn` are now real, opt-in modes.
+>
+> The payload also records the policy that ran, as `ai_payload.arabic_residue.policy`. Daily Report and Telegraph remove a story only when that policy is `block`; an older row without the `policy` field keeps the previous conservative reading. A row published under `log`/`warn` keeps `blocking=true` but stays in both reports.
+
 ### 8.3 Verification Status
 | Component | Classification |
 |-----------|---------------|
@@ -178,3 +191,44 @@ When `arabic_residue_mode="block"` AND `arabic_residue["blocking"]=True`:
 > **⚠️ Corrected 2026-12-07:** the gate triggered 9 times on 2026-12-07 (articles 21108, 21107, 21060, 20993, 20974, 20972, 21257, 21253, 20917), each with a `[FLAGGED: AR]` event and one admin alert entry. Production gate behaviour is now **VERIFIED**, with one **false positive** (20993). See [10-phase20-production-audit-2026-12-07.md](10-phase20-production-audit-2026-12-07.md) §3, §5.
 
 **Source:** `app/processors/pipeline.py:1126-1141`, `app/reports/telegraph_report.py:197`, `tests/test_pipeline.py`, `tests/test_flag_alert.py`
+
+### 8.4 Latin-Adjacency Allowlist: URL and Domain Rules
+
+A Persian word glued to a Latin name (`فناوری‌هایAI`) or to a URL (`منبعhttps://x.com`) is normal style, not corruption. The detector therefore approves some mixed tokens. Two rules decide this, and both are deliberately narrow.
+
+| Input | Result | Why |
+|---|---|---|
+| `منبعhttps://example.com` | approved | the part before the URL has no Latin letter |
+| `منبعHTTPS://EXAMPLE.COM?x=1#y` | approved | scheme is case-insensitive; query and fragment are ignored |
+| `ندmamhttps://example.com` | blocked | the prefix itself is corrupt |
+| `منبعhttps://ندmam.com` | blocked | the host label mixes Persian and Latin letters |
+| `منبعhttps://exامple.com` | blocked | same reason: one label carries both scripts |
+| `منبعhttps://example.ایران` | approved | each label is single-script (a real IDN) |
+| `منبعexample.com` | approved | bare domain, Persian prefix has ≥4 letters |
+| `ندexample.com` | blocked | Persian prefix has only 2 letters |
+
+Every row above was measured with its **exact** input via `detect_latin_leakage(<input>, "", mode="block")`, including the combined case `منبعHTTPS://EXAMPLE.COM?x=1#y`, which returned `blocking=false` and listed the whole token under `approved_tokens`.
+
+**The four-letter threshold.** A bare domain (no scheme, no `www.`) glued to a Persian word has two readings: `منبعexample.com` is a citation, `ندmam.org` is a truncated fragment plus a domain. No rule separates them with certainty, so the threshold uses the one signal available: the Persian word must be long enough to stand on its own. Four letters is the smallest length that covers the common citation words (`منبع`, `منابع`, `موشک`) while rejecting the two-letter fragments seen in real corruption (`ند`, `به`). ZWNJ is not counted as a letter and does not break the prefix.
+
+**Rationale for the host rule.** A real hostname never mixes Persian and Latin letters inside one label. Checking per label (not per host) keeps `example.ایران` valid.
+
+**Limitations (known, not fixed):**
+
+1. The threshold is a heuristic, not proof. A real Persian word of four or more letters glued to a corrupt domain would be approved, and a two-letter real word would be blocked.
+2. **Script mixing separated by punctuation is not detected.** The token collector needs a Persian letter directly next to a Latin letter. A separator breaks that adjacency, so the token never reaches the host rule. Measured with `detect_latin_leakage(<token>, "", mode="block")`:
+
+   | Token | Collected as a mixed token | Blocking |
+   |---|---|---|
+   | `https://ندmam.com` | yes | **true** |
+   | `https://ند-mam.com` | no | false |
+   | `https://ند.mam.com` | no | false |
+   | `https://ند_mam.com` | no | false |
+
+   A URL that starts the token is **covered**: `https://ندmam.com` is collected, because the host itself glues a Persian letter to a Latin one. The open case is only the separated form. This is a **limitation of the current tokenizer, not a regression**: the collector has always required letter-to-letter adjacency, and these three shapes behaved the same before the host rule existed. Real corruption glues the letters, so the exposed surface is small. A tokenizer that split a URL into its labels would close it.
+3. `https://` alone, `www.` alone and one-letter TLDs are not treated as URLs.
+4. Only ASCII letters count as Latin; other scripts are out of scope for this gate.
+
+**Verified by:** `tests/test_latin_leakage.py` (`test_bare_domain_threshold_is_exactly_four_persian_letters`, `test_url_with_a_mixed_script_host_is_blocked`, `test_valid_urls_are_not_blocked_by_adjacent_persian_text`, `test_genuine_leakage_next_to_a_valid_url_is_still_blocked`). Classification: VERIFIED for the tested cases; PARTIALLY VERIFIED for unseen URL shapes.
+
+**Source:** `app/ai/persian_lint.py` (`approved_latin_token`, `_url_host`, `_host_label_mixes_scripts`, `MIN_PERSIAN_PREFIX_FOR_BARE_DOMAIN`), `tests/test_latin_leakage.py`

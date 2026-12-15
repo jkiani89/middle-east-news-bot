@@ -1,10 +1,14 @@
 # Arabic-to-Persian Translation Knowledge Base
 
-**Version:** 1.2 · **Date:** 2026-12-09 · **Scope:** `middle-east-news-bot` Arabic→Persian translation quality
+**Version:** 1.3.1 · **Date:** 2026-12-15 · **Scope:** `middle-east-news-bot` Arabic→Persian translation quality
 
-> **v1.1 (2026-12-07):** added document 10, the first Production audit of Phase 20-A. Several claims in documents 05, 06, 08 and 09 are contradicted by that audit. Their original text is preserved unchanged and each superseded passage carries an inline correction note pointing to document 10.
+> **v1.3.1 (2026-12-15):** document 05 gains §8.4, which records the URL and bare-domain allowlist: the four-Persian-letter threshold, the mixed-script host rule (`منبعhttps://ندmam.com` and `منبعhttps://exامple.com` stay blocked), and the known limits of both rules. Local only; nothing is committed or deployed. The same note corrects an earlier wrong limitation: a URL that starts the token (`https://ندmam.com`) **is** detected; the real tokenizer limit is script mixing separated by `-`, `.` or `_`.
+>
+> **v1.3 (2026-12-15):** documents 05 and 07 record a local, uncommitted change to the Arabic-residue gate (PR #38): the `off`/`log`/`warn`/`block` contract is now implemented, the default is `block`, and the reports read `ai_payload.arabic_residue.policy` instead of the raw `blocking` flag. Earlier text is kept with dated correction notes.
 >
 > **v1.2 (2026-12-09):** added document 11 to the index. Its §10 records the local P2 implementation (lexicon module, detector change, 46 targeted tests, 20/0/121/15,336 detector comparison). Nothing was committed or deployed.
+>
+> **v1.1 (2026-12-07):** added document 10, the first Production audit of Phase 20-A. Several claims in documents 05, 06, 08 and 09 are contradicted by that audit. Their original text is preserved unchanged and each superseded passage carries an inline correction note pointing to document 10.
 
 ## Purpose
 

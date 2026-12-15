@@ -11,7 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.coverage_check import safe_check_coverage
 from app.ai.number_check import safe_check_numbers
-from app.ai.persian_lint import detect_arabic_residue, detect_latin_leakage, lint_persian_output
+from app.ai.persian_lint import (
+    detect_arabic_residue,
+    detect_latin_leakage,
+    empty_arabic_residue,
+    lint_persian_output,
+)
 from app.ai.provider import BaseAIProvider, get_ai_provider, is_retryable_ai_error
 from app.ai.summarizer import (
     MODEL_BODY_CHAR_LIMIT,
@@ -1052,12 +1057,32 @@ async def process_collected_articles(
             # Phase P1: scored untranslated-Arabic gate. It never blocks on a bare «ال»
             # count, and the status change happens further down, where every other gate
             # lives, so this stays a measurement here.
-            arabic_residue = detect_arabic_residue(
-                result.headline_fa,
-                result.summary_fa,
-                source_text=f"{article.title or ''}\n{article.original_text or ''}",
+            # A: the same off/log/warn/block contract as Latin. `off` switches the gate
+            # off; `log` and `warn` only record (warn also logs); `block` parks. The
+            # detector still returns its full result so the record stays auditable.
+            arabic_residue_mode = getattr(settings, "arabic_residue_mode", "block")
+            arabic_residue = (
+                empty_arabic_residue()
+                if arabic_residue_mode == "off"
+                else detect_arabic_residue(
+                    result.headline_fa,
+                    result.summary_fa,
+                    source_text=f"{article.title or ''}\n{article.original_text or ''}",
+                )
             )
-            payload_dict["arabic_residue"] = arabic_residue
+            if arabic_residue_mode != "off":
+                # P0: the policy that ran is part of the record, so the reports can tell
+                # a blocked article from a published one that merely carries the finding.
+                arabic_residue["policy"] = arabic_residue_mode
+                payload_dict["arabic_residue"] = arabic_residue
+                if arabic_residue_mode == "warn" and arabic_residue.get("blocking"):
+                    logger.warning(
+                        "Arabic residue (WARN only, no publish effect) for article ID %d: "
+                        "score=%s signals=%s",
+                        article.id,
+                        arabic_residue.get("score"),
+                        arabic_residue.get("signals"),
+                    )
             latin_leakage_mode = getattr(settings, "latin_leakage_mode", "log")
             latin_leakage = detect_latin_leakage(
                 result.headline_fa,
@@ -1173,7 +1198,11 @@ async def process_collected_articles(
                 ),
                 number_blocking=bool(number_check["blocking"]),
                 number_check_mode=settings.number_check_mode,
-                residue_blocking=bool(arabic_residue["blocking"]),
+                # A: only `block` may stop an article. `log` and `warn` record the
+                # finding and leave publishing to the other gates.
+                residue_blocking=bool(
+                    arabic_residue["blocking"] and arabic_residue_mode == "block"
+                ),
                 latin_leakage_blocking=bool(latin_leakage.get("blocking")),
             )
             payload_dict["final_status"] = decision.status

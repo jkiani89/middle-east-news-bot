@@ -330,6 +330,64 @@ def test_the_unprocessed_section_is_absent_when_nothing_was_unprocessed():
     assert "not_published" not in keys
 
 
+def _article_with_residue(article_id: int, residue: dict | None):
+    article = _article(article_id)
+    article.ai_payload = {"arabic_residue": residue} if residue is not None else None
+    return article
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("residue", "kept"),
+    [
+        ({"blocking": True, "policy": "block"}, False),
+        ({"blocking": True, "policy": "log"}, True),
+        ({"blocking": True, "policy": "warn"}, True),
+        ({"blocking": True}, False),  # legacy row written before the policy field
+        (None, True),  # off: the detector never ran, so there is no key
+        ({"blocking": False, "policy": "block"}, True),
+    ],
+)
+async def test_daily_report_respects_the_arabic_residue_policy(residue, kept) -> None:
+    """P0: only the `block` policy removes an event; log/warn rows stay in the report."""
+    session = _ScriptedSession(
+        executes=[_Rows([(_event(1), _summary(1))]), _Rows([(1, _article_with_residue(1, residue), _source())])],
+        scalar_lists=[_Rows([])],
+    )
+
+    _date, items, _meta = await fetch_report_items(
+        session, report_date=date(2026, 11, 14), slot_hour=8, include_all=True
+    )
+
+    assert (1 in {item["event_id"] for item in items}) is kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("residue", "rendered"),
+    [
+        ({"blocking": True, "policy": "block"}, False),
+        ({"blocking": True, "policy": "log"}, True),
+        ({"blocking": True, "policy": "warn"}, True),
+        ({"blocking": True}, False),  # legacy row: conservative behaviour
+        (None, True),
+    ],
+)
+async def test_telegraph_report_respects_the_arabic_residue_policy(residue, rendered) -> None:
+    """P0: a publishable row is not counted-and-hidden because blocking is True."""
+    session = _ScriptedSession(
+        executes=[_Rows([]), _Rows([(_article_with_residue(7, residue), _source(), None)])],
+        scalar_lists=[_Rows([])],
+    )
+
+    _date, items, meta = await fetch_complete_window_items(
+        session, report_date=date(2026, 11, 14), slot_hour=8
+    )
+
+    assert (len(items) == 1) is rendered
+    assert meta["articles_represented"] == 1
+
+
 @pytest.mark.asyncio
 async def test_daily_report_query_excludes_latin_leakage_blocked():
     """The daily report must not render an article parked for Latin leakage."""

@@ -169,15 +169,18 @@ class Settings(BaseSettings):
     # the text the model actually saw. "log" records findings in ai_payload only;
     # "flag" parks the article for review instead of publishing it.
     number_check_mode: Literal["off", "log", "flag"] = "log"
-    # Phase P1: untranslated-Arabic gate over Persian output. "log" records the score
-    # in ai_payload only, "warn" raises it into the quality report, "block" parks the
-    # article as flagged_for_review. Default is "log" so behaviour is unchanged until
-    # the block rate has been measured on real data.
-    arabic_residue_mode: Literal["off", "log", "warn", "block"] = "log"
+    # Phase P1: untranslated-Arabic gate over Persian output. The modes now match the
+    # Latin gate exactly: "off" disables the gate and its ai_payload key, "log" only
+    # records, "warn" records and logs a warning, "block" parks the article as
+    # `arabic_residue_blocked`. The default is "block" because that is what production
+    # did in practice since Phase 20-A2 (the gate parked regardless of this setting), so
+    # this value preserves the current publishing behaviour; "log" and "warn" are now
+    # real, opt-in modes instead of dead settings.
+    arabic_residue_mode: Literal["off", "log", "warn", "block"] = "block"
     # Phase B: Latin script leakage gate over Persian output. "log" records the score
     # in ai_payload only, "warn" raises it into the quality report, "block" parks the
-    # article as flagged_for_review. Default is "log" so behaviour is unchanged until
-    # the block rate has been measured on real data.
+    # article as `latin_leakage_blocked`. Default is "log" so publishing behaviour is
+    # unchanged until the block rate has been measured on real data.
     latin_leakage_mode: Literal["off", "log", "warn", "block"] = "log"
     # Phase 19 (3f): source-to-translation fact coverage (diagnostic only).
     # Default off: no change to publishing behaviour until explicitly enabled.

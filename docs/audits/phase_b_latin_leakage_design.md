@@ -166,7 +166,11 @@ repair_triggered = residue["blocking"] or source_overlap_before or latin["blocki
 
 ### ۵.۵. Allowlist
 
-پیشنهاد اولیه: allowlist خالی. دلیل: مجاورت مستقیم حرف فارسی و لاتین در خروجی فارسی هرگز مشروع نیست. اگر در Production استثنایی پیدا شد، allowlist به صورت صریح و مستند اضافه می‌شود.
+allowlist اولیه خالی بود. در بازبینی مستقل (B2) سه نمونهٔ مشروع پیدا شد که با واژهٔ فارسی چسبیده‌اند: `موشک‌هایF-35`، `فناوری‌هایAI` و URL بعد از حرف فارسی.
+
+`APPROVED_LATIN_NAMES` فهرست کوچکی از نام‌ها و مخفف‌های واقعی است (NATO، AI، F-35، MQ-9، …) و هر توکنی که Latin آن با `http://`، `https://` یا `www.` شروع شود نیز URL شمرده می‌شود.
+
+رفتار: این توکن‌ها در `detected` و در `signals.approved_tokens` ثبت می‌شوند، اما `blocking` نمی‌کنند. فقط توکن‌های خارج از allowlist (`mixed_tokens`) می‌توانند مقاله را مسدود کنند. این قاعده تشخیص نشتی واقعی را ضعیف نمی‌کند: `ندmam`، `نرسmemod` و `جرusalem` همچنان blocking هستند.
 
 ## ۶. پیکربندی
 
@@ -213,7 +217,9 @@ It also contains Persian words mixed with Latin letters (ندmam) that must be r
 
 اگر candidate هنوز mixed token داشته باشد، رد می‌شود با دلیل `still_latin_leakage`.
 
-اگر Repair هر دو تلاش را انجام دهد و mixed token باقی بماند، `repair_outcome` می‌تواند `accepted_partial` باشد اگر یکی از فیلدها پذیرفته شده باشد، یا `still_latin_leakage` اگر هیچ فیلدی پذیرفته نشده باشد.
+این گیت فقط در `mode="block"` اجرا می‌شود. در `off`، `log` و `warn` قرارداد حالت «فقط گزارش» است و candidate به‌خاطر Latin رد نمی‌شود؛ در غیر این صورت Repair که عربی را درست کرده بود دور ریخته می‌شد و گیت عربی (که mode خود را نمی‌بیند) مقاله را پارک می‌کرد.
+
+مقادیر واقعی `repair_outcome` در کد: `not_triggered`، `unchanged`، `accepted`، `accepted_partial`، `invalid_payload`، `rejected_post_validation` و `error`. مقدار `still_latin_leakage` وجود ندارد؛ دلیل هر فیلد در `attempts_detail[n].fields.<field>` و `fields` ذخیره می‌شود. برای نمونه `fields.summary_fa = still_latin_leakage` و `repair_outcome = unchanged`.
 
 ## ۸. اتصال به Publish Gate
 
@@ -303,6 +309,49 @@ status جدید `latin_leakage_blocked` در این مکان‌ها پیاده�
 | تداخل با P1 foreign_script | جملهٔ جداگانه، بدون تکرار در hint |
 | تغییر status vocabulary | پارامتر اختیاری با default false، بررسی consumers |
 | داده‌های قدیمی بدون کلید `latin_leakage` | تفسیر به‌عنوان `detected=false` |
+
+## ۱۱.۱. اصلاحات بازبینی مستقل (B1–B7)
+
+| مورد | اصلاح |
+|---|---|
+| B1 | گیت candidate در `_repair_field_decision` فقط در `mode="block"` اجرا می‌شود. `decide_final_status` فقط وقتی مسدود می‌کند که `latin_leakage["blocking"]` درست باشد، و آن هم فقط در `block` درست می‌شود. `log` و `warn` هیچ مقاله‌ای را پارک نمی‌کنند. |
+| B2 | `APPROVED_LATIN_NAMES` و URL به‌عنوان توکن مجاز ثبت می‌شوند و مسدود نمی‌کنند. |
+| B3 | شرط تلاش دوم به `_needs_second_repair_attempt(after_blocking, latin_blocking)` منتقل شد؛ Latin تنها هم تلاش دوم را اجرا می‌کند. زنجیرهٔ مدل و انتخاب مدل متفاوت بدون تغییر است. |
+| B4 | `latin_leakage_blocked` وضعیت terminal است: کوئری صف فقط `collected` و `failed` را می‌خواند، پس تلاش خودکار و هزینهٔ API تکرار نمی‌شود. بازیابی = بازگرداندن دستی وضعیت توسط اپراتور، خارج از کد و بدون SQL روی Production. |
+| B5 | مقادیر واقعی `repair_outcome` در بخش ۷.۳ مستند شد. |
+| B6 | توضیح `latin_leakage_mode` در `app/config.py` نام واقعی status را می‌گوید. |
+| B7 | برچسب `arabic_residue` به `FLAG_REASON_LABELS` اضافه شد. |
+
+### قرارداد یکسان دو گیت (Arabic و Latin)
+
+| Mode | اسکن | ثبت در `ai_payload` | هشدار | Repair | توقف انتشار |
+|---|---|---|---|---|---|
+| `off` | خیر | خیر | خیر | خیر | خیر |
+| `log` | بله | بله | خیر | بله (فقط اگر detector چیزی ببیند) | خیر |
+| `warn` | بله | بله | `logger.warning` | بله | خیر |
+| `block` | بله | بله | خیر | بله | بله، اگر پس از Repair باقی بماند |
+
+**تغییر مهم سیاست انتشار:** پیش از این تغییر، `arabic_residue_mode` در تصمیم نهایی خوانده نمی‌شد و گیت عربی در همهٔ حالت‌ها (از جمله `log` که مقدار پیش‌فرض بود) مقاله را پارک می‌کرد. اکنون این تنظیم واقعاً اثر دارد.
+
+برای اینکه هیچ مقاله‌ای که امروز پارک می‌شود به‌طور ناخواسته منتشر نشود، مقدار پیش‌فرض از `log` به `block` تغییر کرد؛ این مقدار همان رفتار مؤثر امروز Production است. `log` و `warn` اکنون حالت‌های واقعی و اختیاری‌اند: اگر اپراتور `log` تنظیم کند، مقاله منتشر می‌شود و فقط یافته ثبت می‌گردد. هیچ‌کدام از این تغییرها روی `PROMPT_VERSION` یا متن پرامپت اثر ندارد.
+
+Repair همچنان مستقل از mode اجرا می‌شود (تنها در `off` خاموش است)، چون هدفش بهبود متن است، نه تغییر سیاست انتشار. گیت candidate عربی نیز دست‌نخورده است.
+
+سیاست اجراشده در `ai_payload.arabic_residue.policy` ثبت می‌شود. قاعدٔه گزارش‌ها (Daily Report و Telegraph) با تابع `residue_blocks_publication` یکسان است: فقط `policy="block"` مقاله را از گزارش حذف می‌کند؛ ردیف‌های قدیمی بدون کلید `policy` همان رفتار محافظه‌کارانهٔ قبلی را دارند؛ و `off` هیچ کلیدی نمی‌نویسد.
+
+### قاعدهٔ URL و metadata detector
+
+URL تنها وقتی مجاز است که بخش پیش از آن هیچ حرف لاتین نداشته باشد: `منبعhttps://x.com` مجاز است، `ندmamhttps://x.com` و `ندmamwww.x.com` همچنان blocking هستند. یک قطعهٔ تنها مثل `ندhttp` هم URL شمرده نمی‌شود.
+
+قرارداد `level`/`blocking`/`score`: `blocking == True` اگر و تنها اگر `level == "block"` باشد. توکن مجاز در حالت `block` با `level="log"` و `score=1` ثبت می‌شود تا گزارش `ai_payload` ادعای مسدودسازی نکند.
+
+کلید `final_blocking` معنای قبلی خود را نگه می‌دارد (فقط detector عربی). وضعیت نهایی گیت لاتین در کلید جداگانهٔ `final_blocking_latin` ثبت می‌شود و فقط وقتی mode آن `off` نباشد وجود دارد.
+
+### گزارش روزانه و Event دارای چند مقاله
+
+هر مقالهٔ پارک‌شده در Pipeline یک Event اختصاصی با `status="flagged"` می‌سازد (`pipeline.py`، شاخهٔ park)، و `EventMatcher` فقط Eventهای `status="active"` را می‌خواند (`event_matcher.py:375`). بنابراین یک Event نمی‌تواند هم‌زمان مقالهٔ سالم و مقالهٔ `latin_leakage_blocked` داشته باشد و حذف Event، مقالهٔ سالم دیگری را از گزارش نمی‌اندازد.
+
+قاعدهٔ حذف در `daily_report.py` عمداً بدون تغییر ماند: حذف Event که هر مقالهٔ blocked دارد، تنها راهی است که تضمین می‌کند متن پارک‌شده هرگز در گزارش چاپ نشود. اگر این قاعده به «فقط وقتی همهٔ مقاله‌ها blocked هستند» تغییر کند، متن مقالهٔ پارک‌شده می‌تواند به گزارش برسد، چون Summary به Event وصل است نه به Article.
 
 ## ۱۲. طرح Rollout
 

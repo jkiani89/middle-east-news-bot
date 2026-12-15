@@ -13,9 +13,11 @@ from app.ai.persian_lint import (
     _normalize_for_overlap,
     _protected_proper_nouns,
     _source_overlap_tokens,
+    approved_latin_token,
     bounded_latin_tokens,
     detect_arabic_residue,
     detect_latin_leakage,
+    empty_arabic_residue,
     is_protected_proper_noun,
     latin_leakage_tokens,
 )
@@ -552,7 +554,11 @@ def _build_language_repair_prompt(
     latin_tokens = (
         []
         if latin_leakage_mode == "off"
-        else latin_leakage_tokens(f"{analysis.headline_fa}\n{analysis.summary_fa}")
+        else [
+            token
+            for token in latin_leakage_tokens(f"{analysis.headline_fa}\n{analysis.summary_fa}")
+            if not approved_latin_token(token)
+        ]
     )
     hint = "، ".join(flagged)[:300] or "واژه‌های عربی"
     foreign_hint = "، ".join(foreign)[:200]
@@ -600,6 +606,27 @@ def _introduces_ungrounded_numbers(before: str, after: str, source: str) -> bool
     """
     known = {value for value, _, _ in extract_numbers(f"{before}\n{source}")}
     return any(value not in known for value, _, _ in extract_numbers(after))
+def _needs_second_repair_attempt(after_blocking: bool, latin_blocking: bool) -> bool:
+    """Whether a second repair attempt is worth a model call (B3).
+
+    The retry exists for any blocking signal, not only the Arabic one: a Latin-only
+    leak that survived attempt 1 gets the same fallback-model attempt as an Arabic
+    one. Both inputs are already mode-gated by their detector result.
+    """
+    return bool(after_blocking or latin_blocking)
+
+
+def _latin_blocking_now(analysis: NewsAnalysis, latin_leakage_mode: str) -> bool:
+    """Latin blocking state of the current draft, under the configured mode (B3)."""
+    if latin_leakage_mode != "block":
+        return False
+    return bool(
+        detect_latin_leakage(
+            analysis.headline_fa, analysis.summary_fa, mode="block"
+        ).get("blocking")
+    )
+
+
 def _repair_field_decision(
     current: str,
     candidate: str,
@@ -626,7 +653,11 @@ def _repair_field_decision(
             return False, "still_arabic"
     if detect_arabic_residue(candidate, "")["blocking"]:
         return False, "still_arabic"
-    if latin_leakage_mode != "off" and detect_latin_leakage(candidate, "", mode="block")["detected"]:
+    # B1: the candidate gate is part of the block policy. In off/log/warn the mode
+    # contract is report-only, so a repaired field is never rejected for Latin glue
+    # there; otherwise a repair that fixed the Arabic residue would be thrown away and
+    # the article parked by the Arabic gate, which ignores its own mode.
+    if latin_leakage_mode == "block" and detect_latin_leakage(candidate, "", mode="block")["blocking"]:
         return False, "still_latin_leakage"
     # Post-candidate residual overlap against the source (phrase-aware).
     try:
@@ -1045,8 +1076,16 @@ async def analyze_article(
     # Arabic that is still there to be translated, which is the only path from a
     # defect to an actual translation. A failed repair keeps the original output.
     _source_text = f"{title or ''}\n{(body or '')[:MODEL_BODY_CHAR_LIMIT]}"
-    residue = detect_arabic_residue(
-        analysis.headline_fa, analysis.summary_fa, source_text=_source_text
+    # A: the same off/log/warn/block contract as the Latin gate. "off" disables the
+    # detector, its repair hint and its ai_payload record; the publish decision is gated
+    # again in the pipeline, where every other gate lives.
+    _arabic_residue_mode = getattr(settings, "arabic_residue_mode", "block")
+    residue = (
+        empty_arabic_residue()
+        if _arabic_residue_mode == "off"
+        else detect_arabic_residue(
+            analysis.headline_fa, analysis.summary_fa, source_text=_source_text
+        )
     )
     _overlap_tokens_before = (residue.get("signals") or {}).get("source_overlap_tokens") or []
     _overlap_phrases_before = (residue.get("signals") or {}).get("source_overlap_phrases") or []
@@ -1069,6 +1108,7 @@ async def analyze_article(
             else ("source_overlap" if _source_overlap_before else "none")
         ),
         "signals": residue["signals"],
+        "arabic_residue_mode": _arabic_residue_mode,
     }
     if _latin_leakage_mode != "off":
         language_meta["latin_leakage"] = latin_leakage
@@ -1137,7 +1177,10 @@ async def analyze_article(
         if outcome1 == "invalid_payload":
             language_meta["repair_rejected"] = rejection1 or "repair payload validation failed"
         # --- Attempt 2: a different model (only if attempt 1 did not resolve blocking) ---
-        if after1["blocking"]:
+        # B3: "blocking" includes Latin leakage, not only the Arabic detector.
+        if _needs_second_repair_attempt(
+            bool(after1["blocking"]), _latin_blocking_now(analysis, _latin_leakage_mode)
+        ):
             fallback_provider = None
             if isinstance(ai_provider, GeminiProvider):
                 # P1: build the recovery provider from a model attempt 1 did not use.
@@ -1277,6 +1320,11 @@ async def analyze_article(
     if _latin_leakage_mode != "off":
         language_meta["latin_leakage_after"] = detect_latin_leakage(
             analysis.headline_fa, analysis.summary_fa, mode=_latin_leakage_mode
+        )
+        # E: `final_blocking` above keeps its old meaning (the Arabic detector only).
+        # This separate key reports the Latin gate so a Latin-only park is never hidden.
+        language_meta["final_blocking_latin"] = bool(
+            language_meta["latin_leakage_after"].get("blocking")
         )
     # Ensure normalization key exists (may not be set if repair didn't run)
     if "normalization" not in language_meta:

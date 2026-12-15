@@ -838,6 +838,7 @@ async def publish_immediate_analysis(
 FLAG_REASON_LABELS = {
     "injection_detected": "تلاش برای تزریق پرامپت در متن منبع",
     "number_mismatch": "عدد بدون پشتوانه در متن فارسی",
+    "arabic_residue": "باقی‌ماندن متن عربی پس از تلاش بازیابی",
     "latin_leakage": "نشتی حروف لاتین در واژه‌های فارسی",
     "other": "دلیل دیگر (بازبینی دستی)",
 }

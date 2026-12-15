@@ -98,6 +98,8 @@
 - `arabic_residue_mode` defaults to `"log"` (record only).
 - Promotion to `"warn"` or `"block"` requires explicit approval.
 
+> **Updated 2026-12-15 (PR #38, local only — not committed, not merged):** the default is now `"block"`. The setting is now actually read (05 §8.2), so `off`, `log` and `warn` are real modes. `block` preserves the behaviour production already had, so no article that is parked today starts publishing. The rule below still holds for any *new* gate: measure first, then gate with approval.
+
 ### 2.5 Metadata Preservation
 - Every decision stored in `ai_payload` for auditability.
 - Repair metadata includes attempts, outcomes, models, fields, blocking status.
@@ -115,6 +117,7 @@
 8. **Don't change `arabic_residue_mode` without approval** — publishing policy decision.
 9. **Don't change publication gate without approval** — affects what gets published.
 10. **Don't modify reference docs without approval** — R-07 in AGENTS.md.
+11. **Don't let a raw detector result decide a report** — the policy that ran must travel with the finding (`ai_payload.arabic_residue.policy`). Without it, an article published under `log`/`warn` keeps `blocking=true` and silently disappears from the daily and Telegraph reports.
 
 ## 4. Key Insights
 

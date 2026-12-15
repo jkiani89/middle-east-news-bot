@@ -775,6 +775,134 @@ def latin_leakage_tokens(text: str) -> list[str]:
     return sorted(result)
 
 
+# Phase B (B2): a real name, acronym or URL written directly next to a Persian word is
+# legitimate Persian style, not corruption. «موشک‌هایF-35», «فناوری‌هایAI» and a URL that
+# follows a Persian letter all happen in good output. Only the Latin part is compared,
+# case-insensitively, and the list stays a name allowlist: any other glued fragment
+# («ندmam», «جرusalem») is still treated as a corrupted token.
+APPROVED_LATIN_NAMES: frozenset[str] = frozenset(
+    {
+        "AI",
+        "AP",
+        "AFP",
+        "BBC",
+        "B-2",
+        "B-52",
+        "C-130",
+        "CENTCOM",
+        "CNN",
+        "E-1",
+        "EU",
+        "F-15",
+        "F-16",
+        "F-35",
+        "GCC",
+        "HTS",
+        "IAEA",
+        "IDF",
+        "IRGC",
+        "ISIL",
+        "ISIS",
+        "ISW",
+        "MQ-9",
+        "NATO",
+        "OPCW",
+        "OPEC",
+        "PKK",
+        "S-300",
+        "S-400",
+        "TASS",
+        "THAAD",
+        "UAE",
+        "UK",
+        "UKMTO",
+        "UN",
+        "UNIFIL",
+        "UNRWA",
+        "US",
+        "USA",
+    }
+)
+
+_LATIN_RUN_RE = re.compile(r"[A-Za-z][A-Za-z0-9.\-]*")
+# A URL is recognised only as its own run: scheme or ``www.`` followed by a domain-like
+# body. The earlier substring test ("does the token contain http://") also exempted a
+# corrupted token that merely carried a URL, for example «ندmamhttps://x.com».
+_URL_RE = re.compile(
+    r"(?:https?://|www\.)[^\s/]+(?:/[^\s]*)?",
+    re.IGNORECASE,
+)
+_ASCII_LETTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+
+
+def _has_latin_letter(text: str) -> bool:
+    return any(char in _ASCII_LETTERS for char in text or "")
+
+
+def _url_host(url: str) -> str:
+    """The host part of a URL: no scheme, no ``www.``, no path, query or fragment."""
+    body = re.sub(r"^(?:https?://|www\.)", "", url or "", flags=re.IGNORECASE)
+    return re.split(r"[/?#]", body, maxsplit=1)[0]
+
+
+def _host_label_mixes_scripts(host: str) -> bool:
+    """Whether one host label carries both Persian and Latin letters.
+
+    A real address never mixes the two scripts inside one label. «ندmam.com» and
+    «exامple.com» are corrupted tokens that happen to carry a URL, so they must not be
+    approved by the URL rule. A single-script label is left alone: Latin domains and
+    Persian-script (IDN) labels both stay valid.
+    """
+    for label in (host or "").split("."):
+        if _has_latin_letter(label) and any(_is_persian_letter(ch) for ch in label):
+            return True
+    return False
+
+
+# A bare domain (no scheme, no ``www.``) glued to a Persian word is ambiguous:
+# «منبعexample.com» is a source citation, «ندmam.org» is a two-letter fragment attached
+# to a domain. Only a Persian word long enough to stand on its own is treated as a
+# citation; shorter fragments stay suspicious, which keeps the conservative side.
+_DOMAIN_RE = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$"
+)
+MIN_PERSIAN_PREFIX_FOR_BARE_DOMAIN = 4
+
+
+def _persian_letter_count(text: str) -> int:
+    return sum(1 for char in text or "" if _is_persian_letter(char))
+
+
+def approved_latin_token(token: str) -> bool:
+    """Whether a mixed token is a real name, acronym, URL or domain next to a word.
+
+    A URL is approved only when the part before it carries no Latin letter at all:
+    «منبعhttps://x.com» is legitimate, «ندmamhttps://x.com» is corruption and stays
+    blocked. A bare domain follows the same rule, plus a minimum length for the Persian
+    prefix, so a two-letter fragment such as «ند» never qualifies.
+    """
+    body = token or ""
+    url = _URL_RE.search(body)
+    if url and not _has_latin_letter(body[: url.start()]):
+        # The prefix is clean, but the address itself can still be corrupt:
+        # «منبعhttps://ندmam.com» and «منبعhttps://exامple.com» stay blocked.
+        return not _host_label_mixes_scripts(_url_host(url.group(0)))
+    if url:
+        return False
+    runs = _LATIN_RUN_RE.findall(body)
+    if not runs:
+        return False
+    if all(run.upper() in APPROVED_LATIN_NAMES for run in runs):
+        return True
+    if len(runs) == 1 and _DOMAIN_RE.match(runs[0]):
+        prefix = body[: body.find(runs[0])]
+        return (
+            not _has_latin_letter(prefix)
+            and _persian_letter_count(prefix) >= MIN_PERSIAN_PREFIX_FOR_BARE_DOMAIN
+        )
+    return False
+
+
 LATIN_LEAKAGE_MAX_TOKENS = 6
 LATIN_LEAKAGE_MAX_TOKEN_CHARS = 40
 
@@ -782,6 +910,49 @@ LATIN_LEAKAGE_MAX_TOKEN_CHARS = 40
 def bounded_latin_tokens(tokens: list[str]) -> list[str]:
     """Limit a repair hint to the documented token count and token length."""
     return [str(token)[:LATIN_LEAKAGE_MAX_TOKEN_CHARS] for token in tokens[:LATIN_LEAKAGE_MAX_TOKENS]]
+
+
+def residue_blocks_publication(residue: Any) -> bool:
+    """Whether stored Arabic-residue metadata keeps an article out of a report.
+
+    The detector result is report-only; the *policy* that ran decides. `block` removes
+    the article. `log` and `warn` publish it, so the reports must not drop it. Rows
+    written before the `policy` field existed keep the conservative reading, because
+    their status and payload were produced under the unconditional gate.
+    """
+    if not isinstance(residue, dict):
+        return False
+    if residue.get("blocking") is not True:
+        return False
+    policy = residue.get("policy")
+    if policy is None:
+        return True
+    return policy == "block"
+
+
+def empty_arabic_residue() -> dict[str, Any]:
+    """The neutral Arabic-residue result used when the gate is switched off.
+
+    ``arabic_residue_mode="off"`` must disable the gate without every consumer
+    needing a ``None`` check, so the shape stays identical to a real result.
+    """
+    return {
+        "level": "none",
+        "score": 0,
+        "blocking": False,
+        "signals": {
+            "markers": [],
+            "al_tokens": [],
+            "parenthetical_gloss": [],
+            "leak_phrases": [],
+            "always_block": [],
+            "foreign_script": [],
+            "source_overlap_tokens": [],
+            "source_overlap_phrases": [],
+            "marker_density": 0.0,
+        },
+        "source_overlap_would_block": False,
+    }
 
 
 def detect_latin_leakage(
@@ -808,17 +979,26 @@ def detect_latin_leakage(
 
     text = f"{headline or ''}\n{summary or ''}"
     tokens = latin_leakage_tokens(text)
+    approved = [token for token in tokens if approved_latin_token(token)]
+    approved_set = set(approved)
+    mixed = [token for token in tokens if token not in approved_set]
     detected = bool(tokens)
 
+    # B2: an approved name or URL next to a Persian word is recorded but never blocks.
+    blocking = bool(mixed and mode == "block")
+    score = 3 if mixed else (1 if approved else 0)
+
+    # C: ``level`` is the action that applies, never a claim the detector cannot back.
+    # ``blocking is True`` if and only if ``level == "block"``; approved-only findings in
+    # block mode are recorded as ``log``, not reported as a block.
     if not detected:
         level = "none"
-    elif mode in {"log", "warn", "block"}:
-        level = mode
+    elif blocking:
+        level = "block"
+    elif mode == "warn":
+        level = "warn"
     else:
-        level = "none"
-
-    blocking = bool(detected and mode == "block")
-    score = 3 if detected else 0
+        level = "log" if mode in {"log", "warn", "block"} else "none"
 
     return {
         "detected": detected,
@@ -827,7 +1007,8 @@ def detect_latin_leakage(
         "score": score,
         "blocking": blocking,
         "signals": {
-            "mixed_tokens": tokens[:LATIN_LEAKAGE_MAX_TOKENS],
+            "mixed_tokens": mixed[:LATIN_LEAKAGE_MAX_TOKENS],
+            "approved_tokens": approved[:LATIN_LEAKAGE_MAX_TOKENS],
             "token_count": len(tokens),
         },
     }

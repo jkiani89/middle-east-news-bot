@@ -462,6 +462,14 @@ def test_latin_leakage_alert_has_own_label_and_recovery_info() -> None:
     assert "preserved" in text
 
 
+def test_arabic_residue_alert_has_its_own_label() -> None:
+    """B7: an Arabic park must not fall back to «دلیل دیگر»."""
+    text = format_flag_alert([_entry(44, reason="arabic_residue")], total=1, max_items=5)
+
+    assert "باقی‌ماندن متن عربی" in text
+    assert "دلیل دیگر" not in text
+
+
 def test_arabic_residue_alert_includes_complete_recovery_info() -> None:
     entry = _entry(42, reason="arabic_residue", headline="تیتر تست")
     entry.update(
