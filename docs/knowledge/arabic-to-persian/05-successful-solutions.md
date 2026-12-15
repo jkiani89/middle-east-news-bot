@@ -226,9 +226,25 @@ Every row above was measured with its **exact** input via `detect_latin_leakage(
    | `https://ند_mam.com` | no | false |
 
    A URL that starts the token is **covered**: `https://ندmam.com` is collected, because the host itself glues a Persian letter to a Latin one. The open case is only the separated form. This is a **limitation of the current tokenizer, not a regression**: the collector has always required letter-to-letter adjacency, and these three shapes behaved the same before the host rule existed. Real corruption glues the letters, so the exposed surface is small. A tokenizer that split a URL into its labels would close it.
+
+   > **Closed 2026-12-15 (local, after PR #38):** the tokenizer now also collects a URL token when the host looks corrupt, so the separated forms no longer escape. `_host_looks_corrupt()` reads the whole host and finds two shapes: one label carrying both scripts (`ندmam.com`, `ند-mam.com`, `ند_mam.com`), and a Persian label shorter than four letters (`ند.mam.com`). The length test reuses the bare-domain threshold, so a real IDN name such as `example.ایران` or `ایران.ir` stays valid. Measured with the same call:
+   >
+   > | Token | Collected | Blocking |
+   > |---|---|---|
+   > | `https://ندmam.com` | yes | **true** |
+   > | `https://ند-mam.com` | yes | **true** |
+   > | `https://ند.mam.com` | yes | **true** |
+   > | `https://ند_mam.com` | yes | **true** |
+   > | `https://example.com/a?b=1` | no | false |
+   > | `https://my-source.example.com/a_b?c=d` | no | false |
+   > | `https://example.ایران/a-b` | no | false |
+   > | `https://ایران.ir/خبر` | no | false |
+   > | `https://fa.wikipedia.org/wiki/ایران` | no | false |
+   >
+   > Known limitation: a real IDN whose Persian label is shorter than four letters, such as `ند.ir`, is also treated as corrupt and is blocked. This is the same threshold as a bare-domain prefix and is a known residual false positive; it is not a bug-free guarantee.
 3. `https://` alone, `www.` alone and one-letter TLDs are not treated as URLs.
 4. Only ASCII letters count as Latin; other scripts are out of scope for this gate.
 
-**Verified by:** `tests/test_latin_leakage.py` (`test_bare_domain_threshold_is_exactly_four_persian_letters`, `test_url_with_a_mixed_script_host_is_blocked`, `test_valid_urls_are_not_blocked_by_adjacent_persian_text`, `test_genuine_leakage_next_to_a_valid_url_is_still_blocked`). Classification: VERIFIED for the tested cases; PARTIALLY VERIFIED for unseen URL shapes.
+**Verified by:** `tests/test_latin_leakage.py` (`test_bare_domain_threshold_is_exactly_four_persian_letters`, `test_url_with_a_mixed_script_host_is_blocked`, `test_separator_inside_a_host_is_detected_without_letter_adjacency`, `test_separator_rule_keeps_single_script_hosts_valid`, `test_real_news_urls_stay_valid`, `test_valid_urls_are_not_blocked_by_adjacent_persian_text`, `test_genuine_leakage_next_to_a_valid_url_is_still_blocked`). Classification: VERIFIED for the tested cases; PARTIALLY VERIFIED for unseen URL shapes.
 
-**Source:** `app/ai/persian_lint.py` (`approved_latin_token`, `_url_host`, `_host_label_mixes_scripts`, `MIN_PERSIAN_PREFIX_FOR_BARE_DOMAIN`), `tests/test_latin_leakage.py`
+**Source:** `app/ai/persian_lint.py` (`latin_leakage_tokens`, `approved_latin_token`, `_url_host`, `_host_looks_corrupt`, `_has_adjacent_letters`, `MIN_PERSIAN_WORD_LENGTH`), `tests/test_latin_leakage.py`

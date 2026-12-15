@@ -753,25 +753,31 @@ def _normalize_for_latin_leakage(text: str) -> str:
     return "".join(ch for ch in body if unicodedata.category(ch) != "Cf")
 
 
-def latin_leakage_tokens(text: str) -> list[str]:
-    """Tokens where a Persian letter is immediately adjacent to a Latin letter.
+def _has_adjacent_letters(token: str) -> bool:
+    return any(
+        (_is_persian_letter(token[i]) and _is_latin_letter(token[i + 1]))
+        or (_is_latin_letter(token[i]) and _is_persian_letter(token[i + 1]))
+        for i in range(len(token) - 1)
+    )
 
-    Only direct letter-to-letter adjacency counts. Punctuation, digits, spaces
-    and combining marks break the adjacency, so legitimate standalone Latin
-    tokens and Persian words followed by Latin punctuation are not reported.
+
+def latin_leakage_tokens(text: str) -> list[str]:
+    """Tokens with a Persian letter glued to a Latin letter, or with a corrupt URL host.
+
+    Direct letter-to-letter adjacency is the rule. Punctuation, digits, spaces and
+    combining marks break it, so standalone Latin tokens and Persian words followed by
+    Latin punctuation are not reported.
+
+    A URL host is the one extra case: «https://ند-mam.com» has no adjacent letters,
+    because a separator sits between the scripts, yet the host is corrupt. Collecting
+    it lets the allowlist reject it instead of ignoring it.
     """
     normalized = _normalize_for_latin_leakage(text)
     result: set[str] = set()
     for raw in normalized.split():
         token = raw.strip(".,;:!?»«()[]{}\"'،؛؟")
-        if not token:
-            continue
-        for index in range(len(token) - 1):
-            if (_is_persian_letter(token[index]) and _is_latin_letter(token[index + 1])) or (
-                _is_latin_letter(token[index]) and _is_persian_letter(token[index + 1])
-            ):
-                result.add(token)
-                break
+        if token and (_has_adjacent_letters(token) or _url_host_looks_corrupt(token)):
+            result.add(token)
     return sorted(result)
 
 
@@ -845,18 +851,29 @@ def _url_host(url: str) -> str:
     return re.split(r"[/?#]", body, maxsplit=1)[0]
 
 
-def _host_label_mixes_scripts(host: str) -> bool:
-    """Whether one host label carries both Persian and Latin letters.
+def _host_looks_corrupt(host: str) -> bool:
+    """Whether a host mixes scripts in a way a real address never does.
 
-    A real address never mixes the two scripts inside one label. «ندmam.com» and
-    «exامple.com» are corrupted tokens that happen to carry a URL, so they must not be
-    approved by the URL rule. A single-script label is left alone: Latin domains and
-    Persian-script (IDN) labels both stay valid.
+    Two shapes are corrupt: one label carrying both scripts («ندmam.com»,
+    «ند-mam.com», «ند_mam.com»), and a Persian label too short to be a real name
+    («ند.mam.com»). The length test reuses the same threshold as a bare domain, so a
+    real IDN name stays valid: «example.ایران» and «ایران.ir» are approved.
     """
-    for label in (host or "").split("."):
-        if _has_latin_letter(label) and any(_is_persian_letter(ch) for ch in label):
+    labels = (host or "").split(".")
+    for label in labels:
+        persian_letters = _persian_letter_count(label)
+        if not persian_letters:
+            continue
+        if _has_latin_letter(label):
+            return True
+        if persian_letters < MIN_PERSIAN_WORD_LENGTH:
             return True
     return False
+
+
+def _url_host_looks_corrupt(token: str) -> bool:
+    url = _URL_RE.search(token or "")
+    return bool(url) and _host_looks_corrupt(_url_host(url.group(0)))
 
 
 # A bare domain (no scheme, no ``www.``) glued to a Persian word is ambiguous:
@@ -866,7 +883,7 @@ def _host_label_mixes_scripts(host: str) -> bool:
 _DOMAIN_RE = re.compile(
     r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$"
 )
-MIN_PERSIAN_PREFIX_FOR_BARE_DOMAIN = 4
+MIN_PERSIAN_WORD_LENGTH = 4
 
 
 def _persian_letter_count(text: str) -> int:
@@ -886,7 +903,7 @@ def approved_latin_token(token: str) -> bool:
     if url and not _has_latin_letter(body[: url.start()]):
         # The prefix is clean, but the address itself can still be corrupt:
         # «منبعhttps://ندmam.com» and «منبعhttps://exامple.com» stay blocked.
-        return not _host_label_mixes_scripts(_url_host(url.group(0)))
+        return not _host_looks_corrupt(_url_host(url.group(0)))
     if url:
         return False
     runs = _LATIN_RUN_RE.findall(body)
@@ -898,7 +915,7 @@ def approved_latin_token(token: str) -> bool:
         prefix = body[: body.find(runs[0])]
         return (
             not _has_latin_letter(prefix)
-            and _persian_letter_count(prefix) >= MIN_PERSIAN_PREFIX_FOR_BARE_DOMAIN
+            and _persian_letter_count(prefix) >= MIN_PERSIAN_WORD_LENGTH
         )
     return False
 
