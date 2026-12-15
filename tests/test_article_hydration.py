@@ -95,3 +95,18 @@ async def test_hydration_ignores_shorter_extraction(monkeypatch):
 
     assert article.text_source == "rss_summary"
     assert article.original_text == "A much longer RSS summary already present"
+
+
+@pytest.mark.asyncio
+async def test_hydration_skips_telegram_post_url(monkeypatch):
+    fetcher = AsyncMock(return_value="Full article body " * 100)
+    monkeypatch.setattr("app.processors.pipeline.fetch_article_full_text", fetcher)
+
+    article = _article(text="RSS summary text", text_source="rss_summary")
+    article.canonical_url = "https://t.me/ClashReport/123"
+    article.original_url = "https://t.me/ClashReport/123"
+    await _hydrate_article_body(article)
+
+    fetcher.assert_not_awaited()
+    assert article.text_source == "rss_summary"
+    assert article.original_text == "RSS summary text"

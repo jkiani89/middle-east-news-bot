@@ -15,6 +15,7 @@ from app.collectors.rss_collector import (
     fetch_article_full_text,
     fetch_feed,
     is_google_news_wrapper_url,
+    is_telegram_post_url,
     is_retryable_http_error,
     make_hash,
 )
@@ -400,3 +401,41 @@ def test_rss_summary_quality_threshold():
     )
     assert is_sufficient_full is True
 
+
+
+def test_is_telegram_post_url_valid():
+    assert is_telegram_post_url("https://t.me/ClashReport/110530")
+    assert is_telegram_post_url("https://telegram.me/ClashReport/110530")
+    assert is_telegram_post_url("https://T.ME/ClashReport/110530")
+    assert is_telegram_post_url("https://t.me/channel_1/123")
+    assert is_telegram_post_url("https://t.me/ClashReport/123?single")
+    assert is_telegram_post_url("https://t.me/ClashReport/123#frag")
+    assert is_telegram_post_url("https://t.me/ClashReport/123/")
+
+
+def test_is_telegram_post_url_non_post():
+    assert not is_telegram_post_url("https://t.me/s/ClashReport")
+    assert not is_telegram_post_url("https://t.me/ClashReport")
+    assert not is_telegram_post_url("https://t.me/+invite")
+    assert not is_telegram_post_url("https://t.me/joinchat/abc")
+    assert not is_telegram_post_url("https://t.me/ClashReport/abc")
+    assert not is_telegram_post_url("https://t.me/ClashReport/123/extra")
+    assert not is_telegram_post_url("https://example.com/ClashReport/123")
+    assert not is_telegram_post_url("")
+
+
+def test_is_telegram_post_url_host_safety():
+    assert not is_telegram_post_url("https://www.t.me/ClashReport/123")
+    assert not is_telegram_post_url("https://t.me.evil.com/ClashReport/123")
+    assert not is_telegram_post_url("https://t.me:443/ClashReport/123")
+    assert not is_telegram_post_url("not a url")
+    assert not is_telegram_post_url("ftp://t.me/ClashReport/123")
+    assert not is_telegram_post_url("https://t.me/channel%2Fname/123")
+
+
+@pytest.mark.asyncio
+async def test_fetch_article_full_text_skips_telegram_post_url():
+    mock_client = AsyncMock()
+    text = await fetch_article_full_text("https://t.me/ClashReport/123", client=mock_client)
+    assert text is None
+    mock_client.get.assert_not_called()
