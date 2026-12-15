@@ -1,5 +1,7 @@
 import asyncio
+import html
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -25,7 +27,7 @@ from app.ai.summarizer import (
     analyze_article,
     analyze_perspectives,
 )
-from app.collectors.rss_collector import fetch_article_full_text, fetch_feed
+from app.collectors.rss_collector import fetch_article_full_text, fetch_feed, is_telegram_post_url
 from app.collectors.telegram_collector import collect_telegram_posts
 from app.config import IMMEDIATE_PUBLISH_DELAY_CAP_SECONDS, settings
 from app.database.connection import SessionLocal
@@ -640,6 +642,9 @@ async def _hydrate_article_body(article: Article) -> None:
     target_url = article.canonical_url or article.original_url
     if not target_url:
         return
+    if is_telegram_post_url(target_url):
+        logger.debug("Skipping hydration for Telegram post URL; collector text is used: %s", target_url)
+        return
     try:
         full_text = await asyncio.wait_for(
             fetch_article_full_text(target_url),
@@ -671,6 +676,41 @@ def should_flag_title_only(mode: str | None, original_text: str | None) -> bool:
     return not (original_text or "").strip()
 
 
+_WIDGET_UI_LABELS = frozenset(
+    {"download", "context", "embed", "view in channel", "copy"}
+)
+
+
+def _is_widget_only(text: str | None) -> bool:
+    """Whether *text* consists only of Telegram widget markup and UI labels.
+
+    This is a detection-only helper: it never mutates *text*. It returns True only
+    when, after stripping script tags, HTML tags and the known Telegram widget UI
+    labels, no meaningful prose remains. Any real prose (including short news or
+    suspicious natural-language text) makes it return False.
+    """
+    if not (text or "").strip():
+        return False
+    # Remove <script>...</script> blocks (the widget loader) entirely.
+    cleaned = re.sub(
+        r"<script\b[^>]*>.*?</script>", "", text, flags=re.IGNORECASE | re.DOTALL
+    )
+    # Remove any remaining HTML tags.
+    cleaned = re.sub(r"<[^>]+>", "", cleaned)
+    cleaned = html.unescape(cleaned)
+    # Drop lines that are exactly a known widget UI label.
+    meaningful = []
+    for line in cleaned.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.lower() in _WIDGET_UI_LABELS:
+            continue
+        meaningful.append(stripped)
+    # Widget-only means prose is empty but the original had (markup/label) content.
+    return len(meaningful) == 0
+
+
 @dataclass(slots=True)
 class _AnalysisAttempt:
     """The network half of one article, finished off the batch's critical path."""
@@ -682,6 +722,7 @@ class _AnalysisAttempt:
     error: Exception | None = None
     transient: bool = False
     skipped_title_only: bool = False
+    skipped_widget_only: bool = False
 
 
 class _ConcurrentAnalysis:
@@ -738,6 +779,17 @@ class _ConcurrentAnalysis:
         async with self._semaphore:
             try:
                 await _hydrate_article_body(article)
+                # Telegram widget gate (defense in depth): a Telegram post whose body is
+                # only widget markup + UI labels has no meaningful text to analyse.
+                _target_url = getattr(article, "canonical_url", None) or getattr(article, "original_url", None)
+                if is_telegram_post_url(_target_url) and _is_widget_only(article.original_text):
+                    attempt.skipped_widget_only = True
+                    logger.warning(
+                        "Article ID %d has no meaningful text (Telegram widget only); "
+                        "rejecting it without a model call.",
+                        article.id,
+                    )
+                    return attempt
                 # Phase 15 (policy A): no body means no faithful summary is possible, so
                 # the item is parked before the model is paid for. Full-text hydration
                 # runs first, so an item whose body was just recovered is analysed normally.
@@ -925,6 +977,18 @@ async def process_collected_articles(
                     "source_completeness": "title_only",
                     "policy": "title_only_flag",
                     "note": "no source body; re-queue after the full text is available",
+                }
+                processed_count += 1
+                await session.commit()
+                continue
+
+            if attempt.skipped_widget_only:
+                # Telegram widget-only: no meaningful text, no model call, no Event/Summary.
+                article.status = "rejected"
+                article.ai_payload = {
+                    "final_status_reason": "no_meaningful_content",
+                    "source_completeness": "widget_only",
+                    "policy": "widget_markup_gate",
                 }
                 processed_count += 1
                 await session.commit()

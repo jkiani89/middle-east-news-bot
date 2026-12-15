@@ -2,6 +2,7 @@
 
 import hashlib
 import logging
+import re
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -146,6 +147,44 @@ def extract_full_text_from_html(html_content: str, url: str | None = None) -> st
 GOOGLE_NEWS_HOSTS = frozenset({"news.google.com", "www.news.google.com"})
 GOOGLE_NEWS_ARTICLE_PATHS = ("/rss/articles/", "/articles/")
 
+TELEGRAM_POST_HOSTS = frozenset({"t.me", "telegram.me"})
+_TELEGRAM_CHANNEL_RE = re.compile(r"^[A-Za-z0-9_]+$")
+_TELEGRAM_MESSAGE_ID_RE = re.compile(r"^\d+$")
+
+
+def is_telegram_post_url(url: str) -> bool:
+    """Whether a URL points to a single Telegram post (``t.me/<channel>/<id>``).
+
+    Such pages are Telegram's own widget/preview surface: Trafilatura extracts the
+    embed markup (script tag + UI labels) instead of the message text, which then
+    overwrites the collector's clean text. They are therefore treated like Google
+    News redirect stubs -- no HTTP request, no Trafilatura run.
+    """
+    if not url:
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme.lower() not in ("http", "https"):
+        return False
+    if parts.netloc.lower() not in TELEGRAM_POST_HOSTS:
+        return False
+    path = parts.path.strip("/")
+    if not path:
+        return False
+    segments = path.split("/")
+    if len(segments) != 2:
+        return False
+    channel, message_id = segments
+    if not channel or not message_id:
+        return False
+    if not _TELEGRAM_CHANNEL_RE.match(channel):
+        return False
+    if not _TELEGRAM_MESSAGE_ID_RE.match(message_id):
+        return False
+    return True
+
 
 def is_google_news_wrapper_url(url: str) -> bool:
     """Whether a URL is an obfuscated Google News redirect stub, not the article.
@@ -181,6 +220,9 @@ async def fetch_article_full_text(
     """
     if is_google_news_wrapper_url(url):
         logger.debug("Skipping Google News redirect stub; the RSS title/summary is used: %s", url)
+        return None
+    if is_telegram_post_url(url):
+        logger.debug("Skipping Telegram post URL; the collector text is used: %s", url)
         return None
     req_timeout = timeout or DEFAULT_TIMEOUT
     try:
