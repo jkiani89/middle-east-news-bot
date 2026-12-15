@@ -15,8 +15,8 @@ from app.collectors.rss_collector import (
     fetch_article_full_text,
     fetch_feed,
     is_google_news_wrapper_url,
-    is_telegram_post_url,
     is_retryable_http_error,
+    is_telegram_post_url,
     make_hash,
 )
 
