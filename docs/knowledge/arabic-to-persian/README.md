@@ -109,6 +109,66 @@ No finding in this knowledge base should be presented at a higher classification
 - Result applies only to these two tested paths, not the full Pipeline.
 - Risk: `CLOSED — TESTED PATHS`.
 
+## R-1.2 + Phase 2B-1 — Production Release (2026-12-17)
+
+Independent release note. Records the Merge and first Production Deploy of PR #41.
+No prior note is removed or rewritten.
+
+### Git and PR
+
+- Repository: `jkiani89/middle-east-news-bot`
+- PR: `#41`
+- PR URL: https://github.com/jkiani89/middle-east-news-bot/pull/41
+- Merge method: Squash
+- Merge commit: `e88107bd60c4b6e65f9127376b1b556a643bd364`
+- Branch: `main`
+- Merge time: `2026-12-17 11:26:58 UTC`
+- PR contained exactly the 9 expected files.
+
+### CI
+
+- Five CI checks passed (Lint ruff 3.12/3.15, Test pytest 3.12/3.15, Docs constants drift).
+- DB-backed tests: skipped in non-loopback CI environment; passed locally against PostgreSQL (per prior evidence).
+
+### Production Deploy
+
+- Workflow: `cron.yml`
+- Trigger: `workflow_dispatch`
+- Run ID: `50042154705`
+- Run URL: https://github.com/jkiani89/middle-east-news-bot/actions/runs/50042154705
+- Start: `11:27:33 UTC`
+- End: `11:35:20 UTC`
+- Result: `success`
+- Job: `Batch Ingestion & Daily Report`
+- Articles processed: 35
+
+### First-run evidence and limitations
+
+- No migration ran; schema was already current (`a8b9c0d1e2f3`).
+- No hydration or schema change was performed.
+- No rows were deleted from `original_text` or `ai_payload`.
+- `cleanup_heavy_columns` stopped after a DB ping timeout (60s); no rows were cleaned.
+- One WARN: Arabic source-overlap, token `osce` (WARN only, no publish effect).
+- One Arabic residue triggered a Language Repair call (per design).
+- No new error attributable to this PR.
+- Telegraph was not exercised this run (no active slot in the catch-up window).
+- Daily Card was outside its time window; not run.
+- Briefing was not published (no active slot in the catch-up window).
+
+### Pending verification (next cycles)
+
+1. Actual Telegraph publish in the next `08:00` or `20:00` Tehran slot.
+2. Daily Card in the `07:00` Tehran cycle.
+3. Actual Briefing publish in the next active slot.
+4. Re-check of DB ping timeout in `cleanup_heavy_columns`.
+5. Rollback behavior in Production (not tested in this release).
+
+### Evidence status
+
+- Merge, CI, and Deploy facts: VERIFIED (GitHub API + workflow logs).
+- First-run Pipeline behavior: VERIFIED (workflow log).
+- Telegraph / Briefing / Daily Card / Rollback: UNKNOWN (not triggered this run).
+
 ## Open Decisions
 
 Five decisions require human approval before implementation. They are documented in [09-open-issues.md](09-open-issues.md):
