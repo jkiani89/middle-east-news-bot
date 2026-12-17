@@ -129,7 +129,7 @@ async def test_source_overlap_repair_rejected_when_flagged_token_survives() -> N
     assert provider.purposes == ["analysis", "language_repair"]
     meta = analysis.prompt_meta["language_repair"]
     assert meta["applied"] is False
-    assert meta["fields"]["summary_fa"] == "still_arabic"
+    assert meta["fields"]["summary_fa"] == "overlap_error"
     assert "فواتیر" in analysis.summary_fa
 
 
