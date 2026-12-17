@@ -1,7 +1,9 @@
 # Arabic-to-Persian Translation Knowledge Base
 
-**Version:** 1.3.1 · **Date:** 2026-12-15 · **Scope:** `middle-east-news-bot` Arabic→Persian translation quality
+**Version:** 1.3.2 · **Date:** 2026-12-15 · **Scope:** `middle-east-news-bot` Arabic→Persian translation quality
 
+> **v1.3.2 (2026-12-15):** the separated-script host gap is closed. A URL whose host mixes Persian and Latin letters now blocks even when `-`, `.` or `_` sits between the scripts (`https://ند-mam.com`, `https://ند.mam.com`, `https://ند_mam.com`). Single-script hosts and real IDN names like `example.ایران` stay valid. Document 05 §8.4 carries the new table. Local only; nothing is committed or deployed.
+>
 > **v1.3.1 (2026-12-15):** document 05 gains §8.4, which records the URL and bare-domain allowlist: the four-Persian-letter threshold, the mixed-script host rule (`منبعhttps://ندmam.com` and `منبعhttps://exامple.com` stay blocked), and the known limits of both rules. Local only; nothing is committed or deployed. The same note corrects an earlier wrong limitation: a URL that starts the token (`https://ندmam.com`) **is** detected; the real tokenizer limit is script mixing separated by `-`, `.` or `_`.
 >
 > **v1.3 (2026-12-15):** documents 05 and 07 record a local, uncommitted change to the Arabic-residue gate (PR #38): the `off`/`log`/`warn`/`block` contract is now implemented, the default is `block`, and the reports read `ai_payload.arabic_residue.policy` instead of the raw `blocking` flag. Earlier text is kept with dated correction notes.
@@ -95,6 +97,17 @@ Every important finding in this knowledge base is classified using one of three 
 - **UNKNOWN**: Insufficient evidence; full data unavailable; Production path not triggered.
 
 No finding in this knowledge base should be presented at a higher classification than its evidence supports. Contradictory findings are preserved, not silently reconciled.
+
+## Pipeline Detector Exception — DB-Backed Verification
+
+**Date:** 2026-12-16 · **Scope:** `tests/test_pipeline_detector_exception_pg.py`
+
+- Both DB-backed tests passed against temporary isolated PostgreSQL 16.2 (`newsbot_test`, `127.0.0.1:5432`).
+- Test A: detector exception propagated, uncommitted changes rolled back on Session close, current Article stayed `collected`, and no publication occurred.
+- Test B: explicit rollback completed, `JobLog` recorded as `failed`, current Article stayed `collected`, and no publication occurred.
+- Tagged test data was cleaned; temporary PostgreSQL was stopped and removed.
+- Result applies only to these two tested paths, not the full Pipeline.
+- Risk: `CLOSED — TESTED PATHS`.
 
 ## Open Decisions
 

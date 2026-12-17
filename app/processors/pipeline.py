@@ -5,6 +5,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import and_, case, distinct, func, or_, select, update
@@ -711,12 +712,27 @@ def _is_widget_only(text: str | None) -> bool:
     return len(meaningful) == 0
 
 
+@dataclass(frozen=True, slots=True)
+class _ArticleAnalysisInput:
+    """Immutable values copied from the ORM row before a worker is scheduled."""
+
+    article_id: int
+    source_id: int
+    title: str
+    original_text: str | None
+    text_source: str
+    canonical_url: str | None
+    original_url: str | None
+
+
 @dataclass(slots=True)
 class _AnalysisAttempt:
-    """The network half of one article, finished off the batch's critical path."""
+    """Network result; ORM mutations are applied later by the serial consumer."""
 
     article: Article
     source_name: str
+    hydrated_text: str | None = None
+    hydrated_text_source: str | None = None
     prefilter: dict[str, object] | None = None
     result: NewsAnalysis | None = None
     error: Exception | None = None
@@ -771,48 +787,82 @@ class _ConcurrentAnalysis:
         self._consume_index = 0
         self._accepting = True
 
-    async def _attempt(self, article: Article) -> _AnalysisAttempt:
+    @staticmethod
+    def _snapshot_article(article: Article) -> _ArticleAnalysisInput:
+        """Copy every ORM value a worker needs before it can yield control."""
+        return _ArticleAnalysisInput(
+            article_id=article.id,
+            source_id=article.source_id,
+            title=article.title or "",
+            original_text=article.original_text,
+            text_source=getattr(article, "text_source", None) or "rss_summary",
+            canonical_url=getattr(article, "canonical_url", None),
+            original_url=getattr(article, "original_url", None),
+        )
+
+    async def _attempt(
+        self,
+        article: Article,
+        analysis_input: _ArticleAnalysisInput | None = None,
+    ) -> _AnalysisAttempt:
+        # Workers only receive a detached value snapshot. In particular, hydration
+        # mutates this namespace, never the SQLAlchemy instance attached to AsyncSession.
+        snapshot = analysis_input or self._snapshot_article(article)
+        hydration_target = SimpleNamespace(
+            id=snapshot.article_id,
+            text_source=snapshot.text_source,
+            canonical_url=snapshot.canonical_url,
+            original_url=snapshot.original_url,
+            original_text=snapshot.original_text,
+        )
         attempt = _AnalysisAttempt(
             article=article,
-            source_name=self._sources_map.get(article.source_id, "Unknown Source"),
+            source_name=self._sources_map.get(snapshot.source_id, "Unknown Source"),
         )
         async with self._semaphore:
             try:
-                await _hydrate_article_body(article)
+                await _hydrate_article_body(hydration_target)
+                # Only return fields that hydration actually changed. In particular,
+                # preserve a database NULL when extraction fails or returns no longer
+                # text; the previous implementation left that value untouched.
+                if hydration_target.original_text != snapshot.original_text:
+                    attempt.hydrated_text = hydration_target.original_text
+                if hydration_target.text_source != snapshot.text_source:
+                    attempt.hydrated_text_source = hydration_target.text_source
                 # Telegram widget gate (defense in depth): a Telegram post whose body is
                 # only widget markup + UI labels has no meaningful text to analyse.
-                _target_url = getattr(article, "canonical_url", None) or getattr(article, "original_url", None)
-                if is_telegram_post_url(_target_url) and _is_widget_only(article.original_text):
+                _target_url = snapshot.canonical_url or snapshot.original_url
+                if is_telegram_post_url(_target_url) and _is_widget_only(hydration_target.original_text):
                     attempt.skipped_widget_only = True
                     logger.warning(
                         "Article ID %d has no meaningful text (Telegram widget only); "
                         "rejecting it without a model call.",
-                        article.id,
+                        snapshot.article_id,
                     )
                     return attempt
                 # Phase 15 (policy A): no body means no faithful summary is possible, so
                 # the item is parked before the model is paid for. Full-text hydration
                 # runs first, so an item whose body was just recovered is analysed normally.
-                if should_flag_title_only(settings.title_only_mode, article.original_text):
+                if should_flag_title_only(settings.title_only_mode, hydration_target.original_text):
                     attempt.skipped_title_only = True
                     logger.warning(
                         "Article ID %d has no source body (title only); parking it for review "
                         "without a model call (title_only_mode=flag).",
-                        article.id,
+                        snapshot.article_id,
                     )
                     return attempt
                 # Phase Y-11: cheap, log-only relevance check over exactly the text the
                 # model is about to see. It never rejects, changes a status or calls the model.
                 attempt.prefilter = prefilter_analysis(
-                    article.title or "", (article.original_text or "")[:MODEL_BODY_CHAR_LIMIT]
+                    snapshot.title, (hydration_target.original_text or "")[:MODEL_BODY_CHAR_LIMIT]
                 )
                 attempt.result = await analyze_article(
-                    title=article.title,
-                    body=article.original_text or "",
+                    title=snapshot.title,
+                    body=hydration_target.original_text or "",
                     source_name=attempt.source_name,
                     provider=self._provider,
-                    article_id=article.id,
-                    source_id=article.source_id,
+                    article_id=snapshot.article_id,
+                    source_id=snapshot.source_id,
                 )
             except Exception as exc:  # noqa: BLE001 - the caller owns status handling
                 attempt.error = exc
@@ -837,7 +887,9 @@ class _ConcurrentAnalysis:
             and len(self._running) < limit
         ):
             index = self._next_index
-            task = asyncio.create_task(self._attempt(self._articles[index]))
+            article = self._articles[index]
+            snapshot = self._snapshot_article(article)
+            task = asyncio.create_task(self._attempt(article, snapshot))
             self._tasks[index] = task
             self._running.add(task)
             task.add_done_callback(self._on_attempt_done)
@@ -963,6 +1015,12 @@ async def process_collected_articles(
 
             article = attempt.article
             source_name = attempt.source_name
+            # Hydration results are applied only here, in the serial consumer, never by
+            # a concurrent worker mutating an ORM object during another commit/flush.
+            if attempt.hydrated_text is not None:
+                article.original_text = attempt.hydrated_text
+            if attempt.hydrated_text_source is not None:
+                article.text_source = attempt.hydrated_text_source
             # Attempt bookkeeping stays in the serial half: a request the breaker cancels
             # must not consume one of the article's remaining retries.
             article.attempt_count = (article.attempt_count or 0) + 1

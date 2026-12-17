@@ -18,6 +18,7 @@ from app.ai.persian_lint import (
     detect_arabic_residue,
     detect_latin_leakage,
     empty_arabic_residue,
+    is_context_exempt_arabic_token,
     is_protected_proper_noun,
     latin_leakage_tokens,
 )
@@ -44,6 +45,7 @@ MAX_SCHEMA_REPAIR_ATTEMPTS = 1
 # (app/processors/pipeline.py).
 MAX_LANGUAGE_REPAIR_ATTEMPTS = 2
 LANGUAGE_REPAIR_MAX_CHARS = 4000
+
 # Phase Y-2: a raw model payload larger than this is not worth a repair round-trip;
 # the article is failed instead so a human can inspect the incident.
 SCHEMA_REPAIR_RAW_MAX_CHARS = 6000
@@ -509,8 +511,22 @@ def _normalize_model_payload(data: Any) -> tuple[Any, dict]:
             meta.get("arabic_only_after", 0),
         )
     return {**data, "headline_fa": new_headline, "summary_fa": new_summary}, meta
-def _flagged_arabic_tokens(residue: dict[str, Any], text: str = "") -> set[str]:
-    """The Arabic tokens the detector actually reported, letter-normalised."""
+# «خلال» is also an ordinary Persian preposition ("در خلال"), so it is not evidence
+# of untranslated text on its own.
+_PERSIAN_SAFE_MARKERS: frozenset[str] = frozenset({"خلال"})
+
+
+def _flagged_arabic_tokens(
+    residue: dict[str, Any], text: str = "", *, include_overlap: bool = False
+) -> set[str]:
+    """Arabic tokens that are evidence of untranslated text, letter-normalised.
+
+    Source overlap is not evidence by itself: «اقتصادی» and «رئیس» are ordinary
+    Persian words that also occur in an Arabic source. Naming them in the repair
+    hint, or rejecting a candidate that keeps them, punished a correct translation
+    (article 31125). Overlap stays available through ``include_overlap=True`` for
+    reporting only.
+    """
     signals = residue.get("signals") or {}
     phrases = signals.get("source_overlap_phrases") or []
     normalized_text = _normalize_for_overlap(text or "")
@@ -518,24 +534,38 @@ def _flagged_arabic_tokens(residue: dict[str, Any], text: str = "") -> set[str]:
         " " in item and _normalize_for_overlap(item) in normalized_text
         for item in _protected_proper_nouns() if " " in item
     ) or any(is_protected_proper_noun(str(item)) and " " in str(item) for item in phrases)
-    raw = [
-        *(signals.get("al_tokens") or []),
+    # Context exemption applies only to al_tokens, and only against the output text.
+    output_text = text or ""
+    raw: list[Any] = []
+    for token in (signals.get("al_tokens") or []):
+        item = str(token).strip()
+        if item and is_context_exempt_arabic_token(output_text, item):
+            continue
+        raw.append(token)
+    raw += [
         *(signals.get("markers") or []),
         *(signals.get("parenthetical_gloss") or []),
-        *(signals.get("source_overlap_tokens") or []),
-        *phrases,
+        *(signals.get("leak_phrases") or []),
     ]
+    if include_overlap:
+        raw += [
+            *(signals.get("source_overlap_tokens") or []),
+            *phrases,
+        ]
     result: set[str] = set()
     for token in raw:
         item = str(token).strip()
         if not item:
+            continue
+        normalized_item = normalize_letters(item).casefold()
+        if normalized_item in _PERSIAN_SAFE_MARKERS:
             continue
         if is_protected_proper_noun(item):
             # Protected phrases are never flagged. Their constituents are only
             # suppressed when the full protected phrase is present.
             if " " in item or protected_phrase_present:
                 continue
-        result.add(normalize_letters(item).casefold())
+        result.add(normalized_item)
     return result
 def _build_language_repair_prompt(
     analysis: NewsAnalysis,
@@ -549,7 +579,9 @@ def _build_language_repair_prompt(
     draft, and "add nothing that is not in the source" would be an instruction it
     cannot check. Both the source and the draft are wrapped as untrusted data.
     """
-    flagged = sorted(_flagged_arabic_tokens(residue))
+    flagged = sorted(
+        _flagged_arabic_tokens(residue, f"{analysis.headline_fa}\n{analysis.summary_fa}")
+    )
     foreign = sorted(set(residue.get("signals", {}).get("foreign_script") or []))
     latin_tokens = (
         []
@@ -627,6 +659,109 @@ def _latin_blocking_now(analysis: NewsAnalysis, latin_leakage_mode: str) -> bool
     )
 
 
+def _residual_overlap_items(text: str, source_text: str) -> list[str]:
+    """Source-overlap evidence in *text* that is not a protected proper noun."""
+    tokens, phrases = _source_overlap_tokens(
+        text or "", "", source_text or "", None
+    )
+    return [
+        str(item)
+        for item in (tokens or []) + (phrases or [])
+        if not is_protected_proper_noun(str(item))
+    ]
+
+
+
+def _has_unprotected_arabic_evidence(text: str) -> bool:
+    """True when the field still carries Arabic evidence the detector reported.
+
+    Relying on ``blocking`` alone is not enough: two «ال»-shaped words with no Arabic
+    marker do not block, and the phase-1 audit showed such a candidate passing the
+    overlap rule while real Arabic stayed in the field (dropping one shared word was
+    enough). Known Arabic leak phrases are evidence too, even though the detector
+    keeps them at warning level. Protected proper nouns are exempt, and «خلال» is
+    exempt because it is also an ordinary Persian word. Shared words like «اقتصادی»
+    are never «ال»-shaped, so a correct Persian translation is not rejected here.
+    """
+    try:
+        signals = detect_arabic_residue(text or "", "").get("signals") or {}
+        items: list[Any] = []
+        for token in (signals.get("al_tokens") or []):
+            item = str(token).strip()
+            if item and is_context_exempt_arabic_token(text or "", item):
+                continue
+            items.append(token)
+        items += [
+            *(signals.get("markers") or []),
+            *(signals.get("leak_phrases") or []),
+        ]
+        for item in items:
+            token = str(item).strip()
+            if not token or is_protected_proper_noun(token) or token in _PERSIAN_SAFE_MARKERS:
+                continue
+            return True
+        return False
+    except Exception as exc:  # noqa: BLE001 - fail closed: an evidence error is not proof of safety
+        logger.warning("Arabic evidence check failed: %s", exc)
+        return True
+
+
+def _overlap_improves(current: str, candidate: str, source_text: str) -> bool:
+    """A repair must remove overlap evidence, not merely keep the same words.
+
+    Requiring zero overlap rejected a correct Persian translation, because words like
+    «اقتصادی» and «رئیس» exist in both languages (article 31125). The rule is now
+    "no overlap at all, or strictly fewer overlap items than the draft". A candidate
+    that adds overlap, or keeps the same amount, still fails.
+
+    A smaller overlap is not enough by itself: the candidate must also carry no
+    unprotected Arabic token, or a lazy copy that drops one shared word would pass
+    while the rest of the Arabic stayed (phase-1 R-1).
+    """
+    try:
+        if _has_unprotected_arabic_evidence(candidate):
+            return False
+    except Exception as exc:  # noqa: BLE001 - fail closed: an evidence error is not proof of safety
+        logger.warning("Arabic evidence check failed in overlap gate: %s", exc)
+        return False
+    if not source_text:
+        return True
+    try:
+        before = len(_residual_overlap_items(current, source_text))
+        after = len(_residual_overlap_items(candidate, source_text))
+    except Exception as exc:  # noqa: BLE001 - fail closed: an overlap error is not proof of safety
+        logger.warning("Source-overlap calculation failed: %s", exc)
+        return False
+    return after == 0 or after < before
+
+
+def _overlap_improves_with_reason(
+    current: str, candidate: str, source_text: str
+) -> tuple[bool, str]:
+    """Like ``_overlap_improves``, but report why it failed.
+
+    Reasons are ``still_arabic`` (unprotected Arabic remains), ``detector_error``
+    (the Arabic detector failed), ``overlap_error`` (overlap could not be measured
+    or did not improve) and ``improved``.
+    """
+    try:
+        if _has_unprotected_arabic_evidence(candidate):
+            return False, "still_arabic"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Arabic evidence check failed in overlap gate: %s", exc)
+        return False, "detector_error"
+    if not source_text:
+        return True, "improved"
+    try:
+        before = len(_residual_overlap_items(current, source_text))
+        after = len(_residual_overlap_items(candidate, source_text))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Source-overlap calculation failed: %s", exc)
+        return False, "overlap_error"
+    if after == 0 or after < before:
+        return True, "improved"
+    return False, "overlap_error"
+
 def _repair_field_decision(
     current: str,
     candidate: str,
@@ -647,11 +782,20 @@ def _repair_field_decision(
         normalized_item = _normalize_for_overlap(str(item)).casefold().replace("\u200c", " ").strip()
         if not normalized_item:
             continue
+        if normalized_item in _PERSIAN_SAFE_MARKERS:
+            continue
         if " " in normalized_item and normalized_item in normalized_candidate:
             return False, "still_arabic"
-        if normalized_item in words:
-            return False, "still_arabic"
-    if detect_arabic_residue(candidate, "")["blocking"]:
+        if " " not in normalized_item:
+            present = normalized_item in words or normalized_item in normalized_candidate
+            if present and not is_context_exempt_arabic_token(candidate, str(item)):
+                return False, "still_arabic"
+    try:
+        candidate_blocking = detect_arabic_residue(candidate, "")["blocking"]
+    except Exception as exc:  # noqa: BLE001 - fail closed: a detector error is not acceptance
+        logger.warning("Arabic residue detector failed for repair candidate: %s", exc)
+        return False, "detector_error"
+    if candidate_blocking:
         return False, "still_arabic"
     # B1: the candidate gate is part of the block policy. In off/log/warn the mode
     # contract is report-only, so a repaired field is never rejected for Latin glue
@@ -660,19 +804,13 @@ def _repair_field_decision(
     if latin_leakage_mode == "block" and detect_latin_leakage(candidate, "", mode="block")["blocking"]:
         return False, "still_latin_leakage"
     # Post-candidate residual overlap against the source (phrase-aware).
-    try:
-        overlap_tokens, overlap_phrases = _source_overlap_tokens(
-            candidate, "", source_text or "", None
-        )
-        residual = [
-            item
-            for item in (overlap_tokens or []) + (overlap_phrases or [])
-            if not is_protected_proper_noun(str(item))
-        ]
-        if residual:
-            return False, "still_arabic"
-    except Exception:  # noqa: BLE001 - validation must not crash the repair path
-        pass
+    # A correct translation keeps words that exist in both languages, so the gate
+    # asks for improvement over the draft, not for zero overlap.
+    improved, overlap_reason = _overlap_improves_with_reason(
+        current, candidate, source_text
+    )
+    if not improved:
+        return False, overlap_reason
     if _introduces_ungrounded_numbers(current, candidate, source_text):
         return False, "ungrounded_number"
     if len(candidate.strip()) < max(20, len(current.strip()) // 2):
@@ -867,7 +1005,11 @@ async def _attempt_repair(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("Repair attempt failed with error: %s", exc)
-        after = detect_arabic_residue(analysis.headline_fa, analysis.summary_fa, source_text=source_text)
+        try:
+            after = detect_arabic_residue(analysis.headline_fa, analysis.summary_fa, source_text=source_text)
+        except Exception as det_exc:  # noqa: BLE001 - keep the known pre-repair residue
+            logger.warning("Arabic residue detector failed after repair error: %s", det_exc)
+            after = residue
         detail = _attempt_detail(
             outcome="error",
             supplied=[],
@@ -905,7 +1047,11 @@ async def _attempt_repair(
         except ValidationError as exc:
             rejection = str(exc)[:200]
     if candidate is None:
-        after = detect_arabic_residue(analysis.headline_fa, analysis.summary_fa, source_text=source_text)
+        try:
+            after = detect_arabic_residue(analysis.headline_fa, analysis.summary_fa, source_text=source_text)
+        except Exception as det_exc:  # noqa: BLE001 - keep the known pre-repair residue
+            logger.warning("Arabic residue detector failed for invalid repair payload: %s", det_exc)
+            after = residue
         detail = _attempt_detail(
             outcome="invalid_payload",
             supplied=supplied,
@@ -925,10 +1071,11 @@ async def _attempt_repair(
         )
     repaired = _normalize_structured_names(candidate)
     flagged = _flagged_arabic_tokens(
-        residue, f"{source_text}\n{analysis.headline_fa}\n{analysis.summary_fa}"
+        residue, f"{analysis.headline_fa}\n{analysis.summary_fa}"
     )
     updates: dict[str, Any] = {}
     decisions: dict[str, str] = {}
+    detector_failure: str | None = None
     for field in ("headline_fa", "summary_fa"):
         accepted, reason = _repair_field_decision(
             getattr(analysis, field),
@@ -938,36 +1085,116 @@ async def _attempt_repair(
             latin_leakage_mode=latin_leakage_mode,
         )
         decisions[field] = reason
+        if reason == "detector_error":
+            detector_failure = "detector_error"
         if accepted:
             updates[field] = getattr(repaired, field)
+    if detector_failure:
+        # A detector failure makes post-validation impossible. Keep the original
+        # draft for both fields and do not call the failing detector again. Field
+        # decisions stay independent; an accepted decision is not rewritten.
+        detail = _attempt_detail(
+            outcome="error",
+            supplied=supplied,
+            decisions=decisions,
+            changed_before={},
+            post_validation_rejected=[],
+            rejection=rejection,
+            error=detector_failure,
+        )
+        return (
+            analysis,
+            "error",
+            False,
+            decisions,
+            {},
+            residue,
+            model_name,
+            sorted(supplied),
+            rejection,
+            detail,
+        )
     changed = {
         field: value
         for field, value in updates.items()
         if value != getattr(analysis, field)
     }
     merged = analysis.model_copy(update=changed) if changed else analysis
-    after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=source_text)
+    if changed:
+        try:
+            after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=source_text)
+        except Exception as exc:  # noqa: BLE001 - fail closed: discard unverified changes
+            logger.warning("Arabic residue detector failed after repair candidate: %s", exc)
+            changed_before = dict(changed)
+            detail = _attempt_detail(
+                outcome="error",
+                supplied=supplied,
+                decisions=decisions,
+                changed_before=changed_before,
+                post_validation_rejected=list(changed_before),
+                rejection=rejection,
+                error="detector_error",
+            )
+            return (
+                analysis,
+                "error",
+                False,
+                decisions,
+                {},
+                residue,
+                model_name,
+                sorted(supplied),
+                rejection,
+                detail,
+            )
+    else:
+        after = residue
     # Phase 20-A post-repair validation
     changed_before = dict(changed)
     changed_field_valid: dict[str, bool] = {}
+    post_validation_detector_failure = False
     for field in changed_before:
         field_text = changed_before[field]
-        field_residue = detect_arabic_residue(field_text, "", source_text=source_text)
-        field_overlap_tokens, field_overlap_phrases = _source_overlap_tokens(
-            field_text, "", source_text or "", None
-        )
+        if post_validation_detector_failure:
+            changed_field_valid[field] = False
+            continue
+        try:
+            field_residue = detect_arabic_residue(field_text, "", source_text=source_text)
+        except Exception as exc:  # noqa: BLE001 - fail closed for this field
+            logger.warning("Arabic residue detector failed during post-validation for %s: %s", field, exc)
+            post_validation_detector_failure = True
+            changed_field_valid[field] = False
+            continue
         # B2-A: the first field gate (``_repair_field_decision``) already exempts a
-        # protected proper noun from residual overlap. Post-validation must use the
-        # same exemption, or a candidate that gate accepted is thrown away one step
-        # later. The exemption comes only from the existing function; the candidate's
-        # own ``blocking`` result is still enforced here.
-        residual_overlap = [
-            item
-            for item in (field_overlap_tokens or []) + (field_overlap_phrases or [])
-            if not is_protected_proper_noun(str(item))
-        ]
+        # protected proper noun from residual overlap, and accepts a candidate whose
+        # overlap is strictly smaller than the draft's. Post-validation must use the
+        # same rule, or a candidate the gate accepted is thrown away one step later.
+        # The candidate's own ``blocking`` result is still enforced here.
         changed_field_valid[field] = (
-            not field_residue.get("blocking", False) and not residual_overlap
+            not field_residue.get("blocking", False)
+            and _overlap_improves(getattr(analysis, field), field_text, source_text)
+        )
+    if post_validation_detector_failure:
+        detail = _attempt_detail(
+            outcome="error",
+            supplied=supplied,
+            decisions=decisions,
+            changed_before=changed_before,
+            post_validation_rejected=list(changed_before),
+            rejection=rejection,
+            error="detector_error",
+        )
+        return (
+            analysis,
+            "error",
+            False,
+            decisions,
+            {},
+            residue,
+            model_name,
+            sorted(supplied),
+            rejection,
+            detail,
         )
     post_validation_rejected = [
         name for name in changed_before if not changed_field_valid[name]
@@ -975,7 +1202,34 @@ async def _attempt_repair(
     for field in post_validation_rejected:
         changed.pop(field, None)
     merged = analysis.model_copy(update=changed) if changed else analysis
-    after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=source_text)
+    if changed:
+        try:
+            after = detect_arabic_residue(merged.headline_fa, merged.summary_fa, source_text=source_text)
+        except Exception as exc:  # noqa: BLE001 - fail closed: discard unverified changes
+            logger.warning("Arabic residue detector failed on post-validation merge: %s", exc)
+            detail = _attempt_detail(
+                outcome="error",
+                supplied=supplied,
+                decisions=decisions,
+                changed_before=changed_before,
+                post_validation_rejected=list(changed_before),
+                rejection=rejection,
+                error="detector_error",
+            )
+            return (
+                analysis,
+                "error",
+                False,
+                decisions,
+                {},
+                residue,
+                model_name,
+                sorted(supplied),
+                rejection,
+                detail,
+            )
+    else:
+        after = residue
     repair_validated = bool(changed_before) and all(changed_field_valid.values())
     if not changed and not updates:
         outcome = "unchanged"
@@ -1080,15 +1334,26 @@ async def analyze_article(
     # detector, its repair hint and its ai_payload record; the publish decision is gated
     # again in the pipeline, where every other gate lives.
     _arabic_residue_mode = getattr(settings, "arabic_residue_mode", "block")
-    residue = (
-        empty_arabic_residue()
-        if _arabic_residue_mode == "off"
-        else detect_arabic_residue(
-            analysis.headline_fa, analysis.summary_fa, source_text=_source_text
-        )
-    )
-    _overlap_tokens_before = (residue.get("signals") or {}).get("source_overlap_tokens") or []
-    _overlap_phrases_before = (residue.get("signals") or {}).get("source_overlap_phrases") or []
+    detector_failed = False
+    detector_error: str | None = None
+    if _arabic_residue_mode == "off":
+        residue: dict[str, Any] | None = empty_arabic_residue()
+    else:
+        try:
+            residue = detect_arabic_residue(
+                analysis.headline_fa, analysis.summary_fa, source_text=_source_text
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed: no repair on an unverified detector result
+            logger.warning("Initial Arabic residue detector failed: %s", exc)
+            residue = None
+            detector_failed = True
+            detector_error = f"{type(exc).__name__}: {exc}"[:300]
+    if residue is None:
+        _overlap_tokens_before: list[str] = []
+        _overlap_phrases_before: list[str] = []
+    else:
+        _overlap_tokens_before = (residue.get("signals") or {}).get("source_overlap_tokens") or []
+        _overlap_phrases_before = (residue.get("signals") or {}).get("source_overlap_phrases") or []
     _source_overlap_before = bool(_overlap_tokens_before or _overlap_phrases_before)
     _latin_leakage_mode = getattr(settings, "latin_leakage_mode", "log")
     latin_leakage = detect_latin_leakage(
@@ -1098,17 +1363,23 @@ async def analyze_article(
         "applied": False,
         "repair_validated": False,
         "repair_outcome": "not_triggered",
-        "blocking_before": residue["blocking"],
+        "blocking_before": (residue.get("blocking") if residue is not None else None),
         "source_overlap_before": _source_overlap_before,
         "source_overlap_tokens_before": list(_overlap_tokens_before),
         "source_overlap_phrases_before": list(_overlap_phrases_before),
         "repair_triggered_by": (
-            "blocking"
-            if residue["blocking"]
-            else ("source_overlap" if _source_overlap_before else "none")
+            "detector_error"
+            if detector_failed
+            else (
+                "blocking"
+                if residue is not None and residue.get("blocking")
+                else ("source_overlap" if _source_overlap_before else "none")
+            )
         ),
-        "signals": residue["signals"],
+        "signals": (residue.get("signals") if residue is not None else None),
         "arabic_residue_mode": _arabic_residue_mode,
+        "detector_failed": detector_failed,
+        "detector_error": detector_error,
     }
     if _latin_leakage_mode != "off":
         language_meta["latin_leakage"] = latin_leakage
@@ -1118,6 +1389,15 @@ async def analyze_article(
                 title,
                 latin_leakage.get("signals", {}),
             )
+    last_known_residue: dict[str, Any] | None
+    last_known_text: str | None
+    if detector_failed:
+        last_known_residue = None
+        last_known_text = None
+    else:
+        last_known_residue = residue
+        last_known_text = _source_text
+
     # Phase 6: reliable source-overlap evidence may trigger a bounded repair call,
     # in addition to the existing blocking condition. Source-overlap alone never
     # authorizes acceptance: _repair_field_decision gates still decide per field.
@@ -1131,7 +1411,15 @@ async def analyze_article(
     _recovery_skips: list[dict[str, str]] = []
     _recovery_details: list[dict[str, Any]] = []
     _final_after = residue
-    if (residue["blocking"] or _source_overlap_before or latin_leakage.get("blocking")) and MAX_LANGUAGE_REPAIR_ATTEMPTS:
+    if (
+        not detector_failed
+        and (
+            (residue is not None and residue.get("blocking"))
+            or _source_overlap_before
+            or latin_leakage.get("blocking")
+        )
+        and MAX_LANGUAGE_REPAIR_ATTEMPTS
+    ):
         # --- Attempt 1: current provider ---
         _recovery_attempts += 1
         logger.warning(
@@ -1150,6 +1438,8 @@ async def analyze_article(
         _recovery_models.append(model1)
         _recovery_details.append({"attempt": 1, "model": model1, **detail1})
         _final_after = after1
+        last_known_residue = after1
+        last_known_text = _source_text
         language_meta["repair_fields_supplied"] = supplied1
         language_meta.update({
             "attempted": True,
@@ -1234,9 +1524,14 @@ async def analyze_article(
                 )
                 _recovery_attempts += 1
                 try:
-                    residue2 = detect_arabic_residue(
-                        analysis.headline_fa, analysis.summary_fa, source_text=_source_text
-                    )
+                    if last_known_residue is not None and last_known_text == _source_text:
+                        residue2 = last_known_residue
+                    else:
+                        residue2 = detect_arabic_residue(
+                            analysis.headline_fa, analysis.summary_fa, source_text=_source_text
+                        )
+                        last_known_residue = residue2
+                        last_known_text = _source_text
                     merged2, outcome2, validated2, decisions2, changed2, after2, model2, supplied2, rejection2, detail2 = await _attempt_repair(
                         analysis, residue2, title, body, _source_text, fallback_provider,
                         article_id, source_id, latin_leakage_mode=_latin_leakage_mode,
@@ -1246,6 +1541,8 @@ async def analyze_article(
                     _recovery_models.append(model2)
                     _recovery_details.append({"attempt": 2, "model": model2, **detail2})
                     _final_after = after2
+                    last_known_residue = after2
+                    last_known_text = _source_text
                     language_meta.update({
                         "applied": bool(changed2) or language_meta.get("applied", False),
                         "repair_validated": bool(validated2),
@@ -1283,13 +1580,14 @@ async def analyze_article(
                             ),
                         }
                     )
-                    _final_after = detect_arabic_residue(
-                        analysis.headline_fa, analysis.summary_fa, source_text=_source_text
-                    )
+                    _final_after = None
+                    last_known_residue = None
+                    last_known_text = None
                     language_meta.update({
                         "repair_outcome": "error",
-                        "blocking_after": _final_after["blocking"],
-                        "signals_after": _final_after["signals"],
+                        "detector_failed": True,
+                        "blocking_after": None,
+                        "signals_after": None,
                     })
                 finally:
                     if fallback_provider is not ai_provider:
@@ -1303,7 +1601,12 @@ async def analyze_article(
     language_meta["models_used"] = _recovery_models
     language_meta["attempts_detail"] = _recovery_details
     language_meta["skipped"] = _recovery_skips
-    language_meta["final_blocking"] = _final_after["blocking"]
+    if _final_after is None:
+        language_meta["final_blocking"] = True
+        language_meta["blocking_after"] = None
+        language_meta["signals_after"] = None
+    else:
+        language_meta["final_blocking"] = bool(_final_after.get("blocking"))
     language_meta["recovery_path"] = (
         "none" if _recovery_attempts == 0
         else ("fallback_repair" if _recovery_attempts >= 2 else "initial_repair")
@@ -1313,8 +1616,13 @@ async def analyze_article(
         language_meta.setdefault("repair_outcome", "not_triggered")
         language_meta.setdefault("repair_validated", False)
         language_meta.setdefault("applied", False)
-        language_meta.setdefault("blocking_after", residue["blocking"])
-        language_meta.setdefault("signals_after", residue["signals"])
+        language_meta.setdefault(
+            "blocking_after",
+            (residue.get("blocking") if residue is not None else None),
+        )
+        language_meta.setdefault(
+            "signals_after", (residue.get("signals") if residue is not None else None)
+        )
         language_meta.setdefault("attempts_detail", [])
     # Keep the Latin-leakage view aligned with the (possibly repaired) final output.
     if _latin_leakage_mode != "off":

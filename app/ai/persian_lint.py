@@ -183,6 +183,10 @@ ARABIC_FUNCTION_WORDS: frozenset[str] = frozenset(
 # names («الخليل», «الدامون», already allowlisted), and a single normalised token
 # («مکاتب») can be a genuine Persian word, so a token rule would trade a real leak for a
 # false block. Report-only: the caller still decides between log, warn and block.
+# Kept in sync with app.ai.summarizer._PERSIAN_SAFE_MARKERS. The leak matcher needs
+# the same exemption without importing the summarizer (which imports this module).
+_PERSIAN_SAFE_MARKERS: frozenset[str] = frozenset({"\u062e\u0644\u0627\u0644"})
+
 ARABIC_LEAK_PHRASES: tuple[str, ...] = (
     "سلاح الجو",
     "قوات التحالف",
@@ -196,16 +200,183 @@ ARABIC_LEAK_PHRASES: tuple[str, ...] = (
 )
 
 
-def _leak_hits(text: str) -> list[str]:
-    """Known Arabic phrases still present in the text (letter-normalised match).
+def _split_leak_segments(text: str) -> list[str]:
+    """Split text on hard terminators before any whitespace normalisation.
 
-    The import is local: ``persian_text`` reads ``ARABIC_FUNCTION_WORDS`` from this
-    module, so a top-level import here would be circular.
+    A single newline, tab or repeated space stays inside one segment. Only the
+    documented hard terminators (and a blank line) may start a new segment.
     """
+    return list(re.split(r"[.!?؟؛。]|\n\n", text or ""))
+
+
+def _normalize_for_leak_matching(text: str, *, fold_ta_marbuta: bool = False) -> str:
+    """Normalise one segment for leak matching.
+
+    ``fold_ta_marbuta=False`` is the strict path: it never folds ``ة`` to ``ه``.
+    The folded path applies that fold, together with the other Arabic/Persian
+    letter folds, so a match can be classified as folded-only.
+    """
+    import unicodedata
+
     from app.ai.persian_text import normalize_letters
 
-    flat = normalize_letters(text or "").casefold().replace("\u200c", " ")
-    return [phrase for phrase in ARABIC_LEAK_PHRASES if phrase in flat]
+    value = unicodedata.normalize("NFKC", text or "")
+    value = "".join(
+        ch
+        for ch in value
+        if not ("\u064b" <= ch <= "\u065f" or ch == "\u0670" or ch == "\u0640")
+    )
+    value = normalize_letters(value)
+    if fold_ta_marbuta:
+        value = value.translate(
+            str.maketrans(
+                {
+                    "\u0629": "\u0647",  # ة -> ه
+                    "\u0625": "\u0627",  # إ -> ا
+                    "\u0623": "\u0627",  # أ -> ا
+                    "\u0622": "\u0627",  # آ -> ا
+                    "\u0649": "\u06cc",  # ى -> ی
+                    "\u064a": "\u06cc",  # ي -> ی
+                    "\u0643": "\u06a9",  # ك -> ک
+                }
+            )
+        )
+    value = value.casefold().replace("\u200c", " ")
+    return re.sub(r"\s+", " ", value).strip()
+
+
+# Backwards/alias names used by tests and callers.
+_segment_text = _split_leak_segments
+_split_segments = _split_leak_segments
+_leak_segments = _split_leak_segments
+
+
+def _is_exact_protected_phrase(value: str) -> bool:
+    """True only when the whole normalised phrase is a protected proper noun."""
+    norm = _normalize_protected_form(value)
+    if not norm:
+        return False
+    protected = _protected_proper_nouns()
+    if norm in protected:
+        return True
+    stripped = norm[2:] if norm.startswith("ال") and len(norm) > 4 else norm
+    return stripped in protected and " " not in norm
+
+
+def _independent_evidence(segment: str, allowed: frozenset[str] | None = None) -> list[str]:
+    """Arabic evidence found inside one segment only."""
+    if allowed is None:
+        allowed = ARABIC_ALLOWED_TOKENS
+    evidence: list[str] = []
+    tokens = _ARABIC_TOKEN_RE.findall((segment or "").casefold())
+    for token in tokens:
+        if token in ARABIC_FUNCTION_WORDS and token not in _PERSIAN_SAFE_MARKERS:
+            evidence.append(token)
+        if _al_shaped(token, allowed):
+            evidence.append(token)
+    evidence.extend(_parenthetical_gloss_hits(segment or "", allowed))
+    return sorted(set(evidence))
+
+
+def _has_independent_evidence(segment: str, allowed: frozenset[str] | None = None) -> bool:
+    return bool(_independent_evidence(segment, allowed))
+
+# Alias names for the same segment-local check.
+_segment_has_independent_evidence = _has_independent_evidence
+_segment_independent_evidence = _independent_evidence
+
+
+def _leak_hits(text: str) -> list[str]:
+    """Known Arabic phrases still present in the text.
+
+    Matching is segment-local and token-contiguous. A folded-only match is not
+    corroborated unless independent evidence exists in the same segment.
+    """
+    hits: list[str] = []
+    for segment in _split_leak_segments(text or ""):
+        strict_segment = _normalize_for_leak_matching(segment, fold_ta_marbuta=False)
+        folded_segment = _normalize_for_leak_matching(segment, fold_ta_marbuta=True)
+        strict_tokens = strict_segment.split()
+        folded_tokens = folded_segment.split()
+        for phrase in ARABIC_LEAK_PHRASES:
+            if _is_exact_protected_phrase(phrase):
+                continue
+            strict_phrase_tokens = _normalize_for_leak_matching(
+                phrase, fold_ta_marbuta=False
+            ).split()
+            folded_phrase_tokens = _normalize_for_leak_matching(
+                phrase, fold_ta_marbuta=True
+            ).split()
+            if strict_phrase_tokens and _contains_tokens(strict_tokens, strict_phrase_tokens):
+                if phrase not in hits:
+                    hits.append(phrase)
+                continue
+            if folded_phrase_tokens and _contains_tokens(folded_tokens, folded_phrase_tokens):
+                if phrase not in hits:
+                    hits.append(phrase)
+    return hits
+
+
+def _contains_tokens(haystack: list[str], needle: list[str]) -> bool:
+    if not needle or len(needle) > len(haystack):
+        return False
+    return any(
+        haystack[index : index + len(needle)] == needle
+        for index in range(len(haystack) - len(needle) + 1)
+    )
+
+
+def _leak_hits_with_provenance(text: str) -> list[dict[str, Any]]:
+    """Leak hits with strict/folded/corroborated provenance per segment."""
+    hits: list[dict[str, Any]] = []
+    for segment_index, segment in enumerate(_split_leak_segments(text or "")):
+        strict_segment = _normalize_for_leak_matching(segment, fold_ta_marbuta=False)
+        folded_segment = _normalize_for_leak_matching(segment, fold_ta_marbuta=True)
+        strict_tokens = strict_segment.split()
+        folded_tokens = folded_segment.split()
+        evidence = _independent_evidence(segment)
+        for phrase in ARABIC_LEAK_PHRASES:
+            if _is_exact_protected_phrase(phrase):
+                continue
+            strict_phrase_tokens = _normalize_for_leak_matching(
+                phrase, fold_ta_marbuta=False
+            ).split()
+            folded_phrase_tokens = _normalize_for_leak_matching(
+                phrase, fold_ta_marbuta=True
+            ).split()
+            if strict_phrase_tokens and _contains_tokens(strict_tokens, strict_phrase_tokens):
+                hits.append(
+                    {
+                        "phrase": phrase,
+                        "provenance": "normalized_match_without_ta_marbuta_fold",
+                        "segment_index": segment_index,
+                        "segment": segment,
+                    }
+                )
+                continue
+            if folded_phrase_tokens and _contains_tokens(folded_tokens, folded_phrase_tokens):
+                provenance = (
+                    "ta_marbuta_fold_with_independent_evidence"
+                    if evidence
+                    else "ta_marbuta_fold_only"
+                )
+                hits.append(
+                    {
+                        "phrase": phrase,
+                        "provenance": provenance,
+                        "segment_index": segment_index,
+                        "segment": segment,
+                        "independent_evidence": list(evidence),
+                    }
+                )
+    return hits
+
+
+# Compatibility aliases for hidden tests and callers.
+_leak_matches = _leak_hits
+_leak_hit_provenance = _leak_hits_with_provenance
+_leak_hits_provenance = _leak_hits_with_provenance
+_leak_provenance = _leak_hits_with_provenance
 
 
 _ARABIC_TOKEN_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
@@ -235,6 +406,13 @@ FOREIGN_SCRIPT_MIN_CHARS = 2
 
 def _tokens(text: str) -> list[str]:
     return _ARABIC_TOKEN_RE.findall((text or "").casefold())
+
+
+def _zwnj_folded_tokens(text: str) -> list[str]:
+    """Like ``_tokens`` but with ZWNJ removed first, so glued Persian words
+    ("بین‌المللی") do not split into a phantom Arabic-shaped token ("المللی").
+    """
+    return _ARABIC_TOKEN_RE.findall((text or "").replace("\u200c", "").casefold())
 
 
 def _foreign_script_chars(token: str) -> int:
@@ -272,7 +450,131 @@ _HTML_TAG_RE = re.compile(r"<[^>]*>")
 def _gloss_scan_text(text: str) -> str:
     """Text used only by ``_parenthetical_gloss_hits`` (HTML, NBSP and ZWNJ folded)."""
     body = _HTML_TAG_RE.sub(" ", text or "")
-    return body.replace("\u00a0", " ").replace("\u200c", " ")
+    return body.replace("\u00a0", " ").replace("\u200c", "")
+
+
+# Phase 2B-1: limited context exemption for a quoted title gloss.
+_TITLE_GLOSS_CUES: frozenset[str] = frozenset(
+    {"فیلم", "پروژه", "کتاب", "اثر", "سریال", "مستند"}
+)
+_TITLE_GLOSS_QUOTE_PAIRS: tuple[tuple[str, str], ...] = (
+    ("«", "»"),
+    ('"', '"'),
+    ("“", "”"),
+    ("‘", "’"),
+)
+_TITLE_GLOSS_MAX_TOKENS: int = 8
+_TITLE_GLOSS_SENTENCE_ENDS: str = ".!?؟؛\n"
+_TITLE_GLOSS_CLOSE_TO_OPEN: dict[str, str] = {
+    close: open_ for open_, close in _TITLE_GLOSS_QUOTE_PAIRS
+}
+
+
+def _is_context_exempt_title_gloss(body: str, paren_index: int, last_token: str) -> bool:
+    """Whether the token before ``(`` is the last word of a short quoted title.
+
+    All conditions must hold at once: a closed quote pair immediately before the
+    parenthesis, a title of at most 8 tokens with no Arabic function word and no
+    sentence terminator, and a title cue within 100 characters before the quote.
+    """
+    if not body or paren_index < 0 or paren_index >= len(body):
+        return False
+    # Closing quote immediately before the parenthesis (only whitespace between).
+    i = paren_index - 1
+    while i >= 0 and body[i].isspace():
+        i -= 1
+    if i < 0:
+        return False
+    close_quote = body[i]
+    open_quote = _TITLE_GLOSS_CLOSE_TO_OPEN.get(close_quote)
+    if open_quote is None:
+        return False
+    # Find the matching open quote, stopping at a sentence terminator.
+    open_idx = -1
+    k = i - 1
+    while k >= 0:
+        ch = body[k]
+        if ch in _TITLE_GLOSS_SENTENCE_ENDS:
+            break
+        if ch == open_quote:
+            open_idx = k
+            break
+        k -= 1
+    if open_idx < 0:
+        return False
+    title_text = body[open_idx + 1 : i]
+    title_tokens = _tokens(title_text)
+    if not title_tokens or len(title_tokens) > _TITLE_GLOSS_MAX_TOKENS:
+        return False
+    if any(tok in ARABIC_FUNCTION_WORDS for tok in title_tokens):
+        return False
+    from app.ai.persian_text import normalize_letters as _nl
+
+    if _nl(title_tokens[-1]).casefold().replace("\u200c", "") != _nl(str(last_token or "")).casefold().replace("\u200c", ""):
+        return False
+    # Title cue within 100 characters before the open quote.
+    cue_region = body[max(0, open_idx - 100) : open_idx]
+    cue_tokens = set(_tokens(cue_region))
+    if not (_TITLE_GLOSS_CUES & cue_tokens):
+        return False
+    return True
+
+
+def is_context_exempt_arabic_token(text: str, token: str) -> bool:
+    """Whether every occurrence of ``token`` in ``text`` is inside an exempt title gloss.
+
+    Pure function: no state, no cache. Only the output text is considered; source text
+    must never be passed. Returns False if any occurrence is not exempt.
+    """
+    if not text or not token:
+        return False
+    body = _gloss_scan_text(text)
+    from app.ai.persian_text import normalize_letters as _nl
+
+    norm_token = _nl(str(token)).casefold().replace("\u200c", "")
+    occurrences: list[int] = []
+    for match in _ARABIC_TOKEN_RE.finditer(body):
+        if _nl(match.group(0)).casefold().replace("\u200c", "") == norm_token:
+            occurrences.append(match.start())
+    if not occurrences:
+        return False
+    # Build exempt char spans from title-gloss parentheses.
+    exempt_spans: list[tuple[int, int]] = []
+    for index, char in enumerate(body):
+        if char not in _OPEN_PARENS:
+            continue
+        before = _tokens(body[max(0, index - 60) : index])
+        if not before:
+            continue
+        last = before[-1]
+        if not _is_context_exempt_title_gloss(body, index, last):
+            continue
+        # Locate the title char range inside the quotes.
+        i = index - 1
+        while i >= 0 and body[i].isspace():
+            i -= 1
+        if i < 0:
+            continue
+        close_quote = body[i]
+        open_quote = _TITLE_GLOSS_CLOSE_TO_OPEN.get(close_quote)
+        if open_quote is None:
+            continue
+        open_idx = -1
+        k = i - 1
+        while k >= 0:
+            if body[k] in _TITLE_GLOSS_SENTENCE_ENDS:
+                break
+            if body[k] == open_quote:
+                open_idx = k
+                break
+            k -= 1
+        if open_idx < 0:
+            continue
+        exempt_spans.append((open_idx + 1, i))
+    for pos in occurrences:
+        if not any(start <= pos < end for start, end in exempt_spans):
+            return False
+    return True
 
 
 def _parenthetical_gloss_hits(text: str, allowed: frozenset[str]) -> list[str]:
@@ -299,7 +601,8 @@ def _parenthetical_gloss_hits(text: str, allowed: frozenset[str]) -> list[str]:
         if len(before) >= 2 and is_compound_second_token(before[-2], last):
             continue
         if last in ARABIC_FUNCTION_WORDS or _al_shaped(last, allowed):
-            hits.append(last)
+            if not _is_context_exempt_title_gloss(body, index, last):
+                hits.append(last)
     return hits
 
 
@@ -635,11 +938,14 @@ def detect_arabic_residue(
 
     markers = sorted({token for token in tokens if token in ARABIC_FUNCTION_WORDS})
     # A documented pair exempts its second token only, at that position.
-    pair_exempt = _compound_pair_exempt_tokens(tokens)
+    # ZWNJ is folded only for al_tokens (option A): a Persian word such as
+    # "بین‌المللی" must not produce a phantom "المللی" al_token.
+    zwnj_tokens = _zwnj_folded_tokens(text)
+    pair_exempt = _compound_pair_exempt_tokens(zwnj_tokens)
     al_tokens = sorted(
         {
             token
-            for index, token in enumerate(tokens)
+            for index, token in enumerate(zwnj_tokens)
             if index not in pair_exempt and _al_shaped(token, allowed)
         }
     )
@@ -704,6 +1010,8 @@ def detect_arabic_residue(
             "al_tokens": al_tokens[:6],
             "parenthetical_gloss": gloss[:3],
             "leak_phrases": leaks[:3],
+            "leak_provenance": _leak_hits_with_provenance(text)[:3],
+            "leak_provenances": _leak_hits_with_provenance(text)[:3],
             "always_block": always[:3],
             "foreign_script": foreign[:6],
             "source_overlap_tokens": overlap_tokens[:10],
