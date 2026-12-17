@@ -6,7 +6,7 @@ These tests use a real PostgreSQL session. They do not modify production code.
 from __future__ import annotations
 
 import ipaddress
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -182,7 +182,7 @@ def _analysis() -> NewsAnalysis:
 
 async def _seed_articles(session, tag: str) -> tuple[int, int, datetime]:
     """Seed one committed article and one collected article."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     source = Source(name=f"{tag}-src")
     session.add(source)
