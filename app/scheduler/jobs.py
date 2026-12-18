@@ -806,7 +806,7 @@ async def cleanup_heavy_columns() -> None:
 
     from datetime import timedelta
 
-    from sqlalchemy import update
+    from sqlalchemy import null, update
 
     from app.database.connection import SessionLocal
     from app.database.models import Article
@@ -831,7 +831,7 @@ async def cleanup_heavy_columns() -> None:
                 stmt = (
                     update(Article)
                     .where(Article.id.in_(ids))
-                    .values(original_text=None, ai_payload=None)
+                    .values(original_text=None, ai_payload=null())
                 )
                 result = await session.execute(stmt)
                 await session.commit()
