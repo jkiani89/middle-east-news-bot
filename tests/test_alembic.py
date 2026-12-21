@@ -29,6 +29,7 @@ def test_alembic_config_and_script_directory():
     assert "9a8b7c6d5e4f" in rev_ids  # article has_media
     assert "8b7c6d5e4f3a" in rev_ids  # gemini_usage
     assert "a8b9c0d1e2f3" in rev_ids  # summaries event_id index
+    assert "b1c2d3e4f5a6" in rev_ids  # article processing claim lease/fence fields
 
     # Structural: no branch conflicts (single linear chain)
     heads = script.get_heads()
@@ -36,4 +37,4 @@ def test_alembic_config_and_script_directory():
 
     # Snapshot: current head (update when intentionally adding migrations)
     head_rev = script.get_current_head()
-    assert head_rev == "a8b9c0d1e2f3"
+    assert head_rev == "b1c2d3e4f5a6"

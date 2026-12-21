@@ -87,9 +87,10 @@ class _Result:
 class _Session:
     """Minimal async session: enough for the queue helpers, no database."""
 
-    def __init__(self, *, scalars_items=None, scalar_value=None, rowcount=0):
+    def __init__(self, *, scalars_items=None, scalar_value=None, rowcount=0, clock_value=None):
         self._scalars = scalars_items if scalars_items is not None else []
         self._scalar = scalar_value
+        self.clock_value = clock_value if clock_value is not None else datetime.now(UTC)
         self.rowcount = rowcount
         self.executed: list[object] = []
         self.added: list[object] = []

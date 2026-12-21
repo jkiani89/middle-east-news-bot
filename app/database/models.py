@@ -62,6 +62,13 @@ class Article(Base):
     status: Mapped[str] = mapped_column(String(30), default="new")
     attempt_count: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0", nullable=False)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_claim_token: Mapped[str | None] = mapped_column(String(64))
+    processing_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_generation: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    processing_worker_id: Mapped[str | None] = mapped_column(String(128))
     text_source: Mapped[str] = mapped_column(String(30), default="rss_summary", server_default="rss_summary", nullable=False)
     has_media: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     ai_payload: Mapped[dict | None] = mapped_column(JSONB)

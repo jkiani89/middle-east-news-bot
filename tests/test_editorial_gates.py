@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -53,6 +54,7 @@ class FakeSession:
     def __init__(self, articles: list[Article], source_count: int = 1):
         self.articles = articles
         self.source_count = source_count
+        self.clock_value = datetime.now(UTC)
         self.commit_count = 0
         self.added: list[Any] = []
         self.updated: list[Any] = []

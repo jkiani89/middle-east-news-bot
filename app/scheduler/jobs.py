@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Callable, Coroutine
@@ -13,7 +14,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.provider import (
@@ -76,8 +77,29 @@ def utcnow() -> datetime:
 
 
 async def count_pending_articles(session: AsyncSession) -> int:
-    """Count articles waiting for AI processing (status == 'collected')."""
-    stmt = select(func.count(Article.id)).where(Article.status == "collected")
+    """Count unclaimed articles waiting for AI processing (status == 'collected')."""
+    if hasattr(session, "clock_value"):
+        value = session.clock_value
+    else:
+        try:
+            result = session.scalar(select(func.clock_timestamp()))
+            if asyncio.iscoroutine(result):
+                result = await result
+        except Exception as exc:
+            raise RuntimeError("database clock unavailable") from exc
+        value = result
+    if not isinstance(value, datetime):
+        return utcnow()
+    moment = value
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    stmt = select(func.count(Article.id)).where(
+        Article.status == "collected",
+        or_(
+            Article.processing_lease_expires_at.is_(None),
+            Article.processing_lease_expires_at <= moment,
+        ),
+    )
     res = await session.scalar(stmt)
     return res or 0
 

@@ -184,6 +184,7 @@ class _Result:
 class FakeSession:
     def __init__(self, articles: list[Article], events: list[str] | None = None):
         self.articles = articles
+        self.clock_value = datetime.now(UTC)
         self.added: list[Any] = []
         self.events: list[str] = events if events is not None else []
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -60,6 +61,7 @@ class FakeSession:
     def __init__(self, articles: list[Article], sources: list[tuple[int, str]] | None = None):
         self.articles = articles
         self.sources = sources or [(1, "Source A")]
+        self.clock_value = datetime.now(UTC)
         self.commit_count = 0
         self.rollback_count = 0
         self.added: list[Any] = []

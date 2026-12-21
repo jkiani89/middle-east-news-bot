@@ -153,6 +153,13 @@ class Settings(BaseSettings):
     # parallel because it is pure I/O wait. Four keeps a 45-article batch inside the
     # hourly window while staying far below the ~30 RPM Lite ceiling (~48 calls/hour).
     ai_processing_concurrency: int = 4
+    # Phase A: atomic Article processing claim lease. The lease is renewed by a
+    # lightweight heartbeat every lease/3 while an article is in flight, because one
+    # analysis can include a multi-model timeout chain and language repair that run much
+    # longer than a short fixed lease. If the process stops, the lease expires and a later
+    # run can reclaim the article; fencing generation prevents the old worker from
+    # finalizing after takeover.
+    article_claim_lease_seconds: int = 300
     # A publisher that takes longer than this loses its turn for full-text extraction; the
     # stored RSS summary is analysed instead, so one slow site cannot hold a batch slot.
     article_body_fetch_timeout_seconds: float = 15.0
@@ -252,6 +259,14 @@ class Settings(BaseSettings):
         """Zero turns retry off on purpose; a negative window has no meaning."""
         if int(value) < 0:
             raise ValueError("failed_retry_window_hours must be >= 0")
+        return int(value)
+
+    @field_validator("article_claim_lease_seconds")
+    @classmethod
+    def _require_positive_claim_lease(cls, value: int) -> int:
+        """A non-positive lease would expire before any worker could own the article."""
+        if int(value) < 1:
+            raise ValueError("article_claim_lease_seconds must be >= 1")
         return int(value)
 
     @field_validator("database_url", mode="before")
