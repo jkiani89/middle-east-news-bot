@@ -585,7 +585,11 @@ def _parenthetical_gloss_hits(text: str, allowed: frozenset[str]) -> list[str]:
     A documented compound pair (for example «عبد القادر (…)») exempts only its
     second token, and only when that token sits directly before the parenthesis.
     """
-    body = _gloss_scan_text(text)
+    # One ZWNJ-free coordinate space for token matches, protected indexes and
+    # parenthesis positions, so the three lists always use the same tokenization.
+    body = _gloss_scan_text(text).replace("\u200c", "")
+    token_matches = list(_ARABIC_TOKEN_RE.finditer(body.casefold()))
+    protected_indexes = _protected_phrase_token_indexes(body)
     hits: list[str] = []
     for index, char in enumerate(body):
         if char not in _OPEN_PARENS:
@@ -596,7 +600,12 @@ def _parenthetical_gloss_hits(text: str, allowed: frozenset[str]) -> list[str]:
         last = before[-1]
         if last in allowed or last in PERSIAN_AL_WORDS or last in PERSIAN_COMMON_WORDS:
             continue
-        if is_protected_proper_noun(last):
+        last_token_index = -1
+        for position, match in enumerate(token_matches):
+            if match.end() > index:
+                break
+            last_token_index = position
+        if is_exact_protected_proper_noun(last) or last_token_index in protected_indexes:
             continue
         if len(before) >= 2 and is_compound_second_token(before[-2], last):
             continue
@@ -788,6 +797,11 @@ _PROTECTED_PROPER_NOUN_FORMS: tuple[str, ...] = (
     "اسعد",
     "ردع",
     "عدوان",
+    # Article 35774: Mezzeh airport (Damascus) is a proper place name. Only the
+    # complete phrase (and its ta-marbuta form, folded by _normalize_for_overlap)
+    # is protected; a standalone «المزه» stays eligible as Arabic residue.
+    "مطار المزه",
+    "مطار مزه",
 )
 
 
@@ -797,6 +811,71 @@ def _normalize_protected_form(value: str) -> str:
 
 def _protected_proper_nouns() -> frozenset[str]:
     return frozenset(_normalize_protected_form(value) for value in _PROTECTED_PROPER_NOUN_FORMS)
+
+
+def is_exact_protected_proper_noun(value: str) -> bool:
+    """Whether ``value`` itself is a listed protected name (not only a constituent)."""
+    return _normalize_protected_form(value) in _protected_proper_nouns()
+
+
+_PROTECTED_PHRASE_SEPARATORS: frozenset[str] = frozenset(" \t\u00a0")
+
+
+def _protected_phrase_token_indexes(text: str) -> set[int]:
+    """Indexes of tokens covered by a complete protected multi-word phrase.
+
+    The words of a protected phrase must be joined by ordinary whitespace only.
+    Punctuation, line breaks and ZWNJ between the words do not form the phrase.
+    Indexes match the token list returned by ``_zwnj_folded_tokens(text)``.
+    """
+    body = (text or "").replace("\u200c", "")
+    matches = list(_ARABIC_TOKEN_RE.finditer(body.casefold()))
+    normalized = [_normalize_protected_form(match.group(0)) for match in matches]
+    indexes: set[int] = set()
+    for form in _PROTECTED_PROPER_NOUN_FORMS:
+        parts = _normalize_protected_form(form).split()
+        if len(parts) < 2:
+            continue
+        for start in range(0, len(normalized) - len(parts) + 1):
+            if normalized[start : start + len(parts)] != parts:
+                continue
+            covered = True
+            for offset in range(len(parts) - 1):
+                separator = body[
+                    matches[start + offset].end() : matches[start + offset + 1].start()
+                ]
+                if not separator or any(
+                    char not in _PROTECTED_PHRASE_SEPARATORS for char in separator
+                ):
+                    covered = False
+                    break
+            if covered:
+                indexes.update(range(start, start + len(parts)))
+    return indexes
+
+
+def is_protected_proper_noun_in_context(text: str, value: str) -> bool:
+    """Whether ``value`` is protected at its occurrences in ``text``.
+
+    A listed protected name is always protected. A constituent of a multi-word
+    protected phrase (for example «المزه» in «مطار المزه») is protected only when
+    every occurrence in ``text`` sits inside a complete protected phrase.
+    """
+    if is_exact_protected_proper_noun(value):
+        return True
+    if not is_protected_proper_noun(value):
+        return False
+    tokens = _zwnj_folded_tokens(text or "")
+    normalized_value = _normalize_protected_form(value)
+    occurrences = [
+        index
+        for index, token in enumerate(tokens)
+        if _normalize_protected_form(token) == normalized_value
+    ]
+    if not occurrences:
+        return False
+    protected_indexes = _protected_phrase_token_indexes(text or "")
+    return all(index in protected_indexes for index in occurrences)
 
 
 def is_protected_proper_noun(value: str) -> bool:
@@ -942,11 +1021,14 @@ def detect_arabic_residue(
     # "بین‌المللی" must not produce a phantom "المللی" al_token.
     zwnj_tokens = _zwnj_folded_tokens(text)
     pair_exempt = _compound_pair_exempt_tokens(zwnj_tokens)
+    protected_indexes = _protected_phrase_token_indexes(text)
     al_tokens = sorted(
         {
             token
             for index, token in enumerate(zwnj_tokens)
-            if index not in pair_exempt and _al_shaped(token, allowed)
+            if index not in pair_exempt
+            and index not in protected_indexes
+            and _al_shaped(token, allowed)
         }
     )
     gloss = _parenthetical_gloss_hits(text, allowed)
