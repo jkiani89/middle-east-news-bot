@@ -639,11 +639,8 @@ async def _db_now(session: AsyncSession) -> datetime:
             raise RuntimeError("database clock unavailable") from exc
         value = result
     if not isinstance(value, datetime):
-        # Fail closed for real sessions: never substitute the Worker clock.
-        # Test scaffolding (mock sessions) is identified by its mock marker and
-        # keeps a deterministic convenience value; production never reaches here.
-        if hasattr(session, "_mock_name"):
-            return datetime.now(UTC)
+        # Fail closed: only an explicit clock_value (test injection) or a valid
+        # datetime from the database is accepted. No Worker-clock fallback.
         raise ValueError("database clock unavailable")
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)

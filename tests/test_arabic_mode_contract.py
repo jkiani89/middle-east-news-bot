@@ -11,6 +11,7 @@ elsewhere, and a mode contract that only exists in a helper would not prove anyt
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -68,6 +69,7 @@ async def _run(monkeypatch: pytest.MonkeyPatch, **modes) -> Article:
         status="collected",
     )
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     articles = MagicMock()
     articles.all.return_value = [article]

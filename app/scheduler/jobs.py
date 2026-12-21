@@ -89,8 +89,6 @@ async def count_pending_articles(session: AsyncSession) -> int:
             raise RuntimeError("database clock unavailable") from exc
         value = result
     if not isinstance(value, datetime):
-        if hasattr(session, "_mock_name"):
-            return utcnow()
         raise ValueError("database clock unavailable")
     moment = value
     if moment.tzinfo is None:

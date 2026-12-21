@@ -1,5 +1,6 @@
 import logging
 import re
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -404,6 +405,7 @@ async def _run_pipeline(monkeypatch: pytest.MonkeyPatch, mode: str) -> tuple[Art
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     articles = MagicMock()
     articles.all.return_value = [article]

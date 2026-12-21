@@ -1093,3 +1093,41 @@ async def test_count_pending_invalid_db_clock_value_does_not_fallback():
 
     with pytest.raises(ValueError):
         await jobs.count_pending_articles(BadSession())
+
+
+async def test_db_now_accepts_explicit_clock_value():
+    """An explicit clock_value (test injection) is accepted as the DB clock."""
+    class Session:
+        def __init__(self):
+            self.clock_value = datetime(2026, 1, 1, tzinfo=UTC)
+
+    value = await pipeline._db_now(Session())
+    assert value == datetime(2026, 1, 1, tzinfo=UTC)
+
+
+async def test_count_pending_accepts_explicit_clock_value():
+    """count_pending_articles accepts an explicit clock_value."""
+    from app.scheduler import jobs
+
+    class Session:
+        def __init__(self):
+            self.clock_value = datetime(2026, 1, 1, tzinfo=UTC)
+            self._result = 0
+
+        async def scalar(self, stmt):
+            return self._result
+
+        async def scalars(self, stmt):
+            class R:
+                def all(self):
+                    return []
+            return R()
+
+        async def execute(self, stmt):
+            class R:
+                rowcount = 0
+            return R()
+
+    # Should not raise; returns an int count.
+    result = await jobs.count_pending_articles(Session())
+    assert isinstance(result, int)
