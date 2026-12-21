@@ -167,3 +167,13 @@ def test_original_article_combination_stays_blocking() -> None:
     flagged = _flagged_arabic_tokens(report, f"{HEADLINE_REAL}\n{SUMMARY_REAL}")
     assert "الحقیقه" in flagged
     assert "المزه" not in flagged
+
+
+def test_previously_protected_exact_name_keeps_baseline_al_token_behavior() -> None:
+    # Baseline (67bb9658) reported «الأسعد» in al_tokens with no gloss and no block.
+    # The Mezzeh fix must not change that pre-existing detector behavior.
+    text = "پرونده الأسعد را دنبال می‌کنیم"
+    report = detect_arabic_residue("", text)
+    assert report["signals"]["al_tokens"] == ["الأسعد"]
+    assert report["signals"]["parenthetical_gloss"] == []
+    assert report["blocking"] is False

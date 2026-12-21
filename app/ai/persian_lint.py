@@ -1029,7 +1029,6 @@ def detect_arabic_residue(
             if index not in pair_exempt
             and index not in protected_indexes
             and _al_shaped(token, allowed)
-            and not is_exact_protected_proper_noun(token)
         }
     )
     gloss = _parenthetical_gloss_hits(text, allowed)
