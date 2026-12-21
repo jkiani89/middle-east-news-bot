@@ -1,5 +1,6 @@
 """Unit tests for Phase 3 pipeline processing and deduplication logic."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -292,6 +293,7 @@ async def test_refresh_event_perspectives_runs_after_article_commit(monkeypatch)
     class _TrackingSession:
         def __init__(self) -> None:
             self.added: list[object] = []
+            self.clock_value = datetime.now(UTC)
 
         def add(self, obj: object) -> None:
             self.added.append(obj)

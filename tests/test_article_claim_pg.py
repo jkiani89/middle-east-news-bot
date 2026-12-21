@@ -1071,3 +1071,25 @@ async def test_db_clock_failure_does_not_fallback_to_worker_clock():
 
     with pytest.raises(RuntimeError):
         await pipeline._db_now(FailingSession())
+
+
+async def test_invalid_db_clock_value_does_not_fallback_to_worker_clock():
+    """A non-datetime DB clock result must raise, not fall back to the Worker clock."""
+    class BadSession:
+        def scalar(self, stmt):
+            return 42
+
+    with pytest.raises(ValueError):
+        await pipeline._db_now(BadSession())
+
+
+async def test_count_pending_invalid_db_clock_value_does_not_fallback():
+    """count_pending_articles must fail closed on an invalid DB clock result."""
+    from app.scheduler import jobs
+
+    class BadSession:
+        def scalar(self, stmt):
+            return 42
+
+    with pytest.raises(ValueError):
+        await jobs.count_pending_articles(BadSession())

@@ -6,6 +6,7 @@ Test C-10 proves the rollback bug (ISS-031) where JobLog is lost on article Inte
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -50,6 +51,7 @@ class RollbackAwareMockSession:
 
     def __init__(self, objects: list[Any] | None = None):
         self.objects: list[Any] = list(objects) if objects else []
+        self.clock_value = datetime.now(UTC)
         self.pending_adds: list[Any] = []
         self.flushed: list[Any] = []
         self.commit_count = 0
