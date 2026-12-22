@@ -185,6 +185,24 @@ None of IC-1..IC-4 may be inferred from another. Each requires independent raw e
 
 The following tests are designed for items that lack sufficient read-only evidence. None have been executed. Each requires explicit user approval and a confirmed non-production Aiven instance before execution. Test independence must be proven by per-test cleanup or recreation of the target.
 
+### Test Paths (A and B) — Non-Interchangeable
+
+Two independent restore paths must be tested separately. Results from one path must not be generalized to the other.
+
+**Path A — Logical Backup/Restore (`pg_dump` / `pg_restore`)**
+- Independent archive (custom format recommended).
+- Restore into an independent test database.
+- Record time, size, checksum, and validation results.
+- Test `--single-transaction`, `--no-owner`, and `--no-acl` limitations.
+- This path tests direct logical restore feasibility on Aiven.
+
+**Path B — Aiven Managed Backup/Restore (service-level)**
+- Managed Backup and Restore/Fork-based behavior.
+- Determine whether restore occurs on the same service or creates a new service/fork.
+- Verify against actual plan and service capabilities and documentation.
+- No assumption about PITR, WAL replay, or in-place restore without evidence.
+- If Path B is unavailable or untestable, mark UNVERIFIED (not PASS or FAIL).
+
 ### TM-01 — Write Cessation (P-03)
 
 - **Prerequisites:** Application deployed on non-production; worker processes identifiable; application write counter or audit log available.
@@ -201,10 +219,21 @@ The following tests are designed for items that lack sufficient read-only eviden
 
 - **Prerequisites:** TM-01 passed; application user identified; `pg_terminate_backend` available to avnadmin.
 - **Environment:** Non-production Aiven instance; test database.
-- **Operations:** After worker stop, identify application sessions in `pg_stat_activity`; terminate only those sessions with `pg_terminate_backend`; verify `pg_prepared_xacts` is empty for the application's transactions; verify write counter stable.
-- **PASS:** All three criteria met simultaneously: no active/idle-in-transaction sessions for the application user in scope; no prepared transactions in scope; write counter unchanged.
-- **FAIL:** Any criterion not met; or administrative/monitoring sessions terminated.
-- **Evidence:** `pg_stat_activity` snapshot before and after; `pg_prepared_xacts` snapshot; write counter values; list of terminated session IDs.
+- **Operations:** After worker stop, identify application sessions in `pg_stat_activity`; terminate only those sessions with `pg_terminate_backend`; verify prepared transactions belonging to the restore operation; verify write counter stable.
+
+  Prepared transaction identification (must be scoped, not global):
+  - Identify by restore-operation-specific identifier (GID) if used, plus database, owner, and operation time window.
+  - `pg_prepared_xacts` being empty globally is NOT sufficient evidence.
+  - Absence of a GID alone does NOT prove the operation is complete or safe.
+  - Unrelated prepared transactions, service-management transactions, and monitoring transactions must NOT be touched.
+  - `pg_terminate_backend` may be used only on explicitly identified application sessions belonging to the test.
+  - If the identity or relationship of any transaction to the restore operation is uncertain, the result is UNVERIFIED and the operation stops.
+
+  Note: `max_prepared_transactions = 0` in the reviewed environment means prepared transactions cannot be created. This does not remove the need to verify normal (non-prepared) transaction drain. Normal active/idle-in-transaction sessions must still be checked.
+
+- **PASS:** All criteria met simultaneously: no active/idle-in-transaction sessions for the application user in scope; no prepared transactions in scope (identified per the rules above); write counter unchanged.
+- **FAIL:** Any criterion not met; or administrative/monitoring sessions terminated; or any transaction identity uncertain.
+- **Evidence:** `pg_stat_activity` snapshot before and after; `pg_prepared_xacts` snapshot with identification criteria; write counter values; list of terminated session IDs; identification method documented.
 - **Cleanup:** Restart workers; verify connections re-established.
 - **Recovery on failure:** Investigate session termination errors; do not proceed to restore.
 - **Risk:** Medium. Terminating wrong sessions could disrupt monitoring. Scope must be limited to application sessions.
@@ -213,7 +242,10 @@ The following tests are designed for items that lack sufficient read-only eviden
 
 - **Prerequisites:** TM-01 and TM-02 passed; backup tooling available; restore-point backup procedure defined.
 - **Environment:** Non-production Aiven instance; test database.
-- **Operations:** Stop writes; drain; take pre-operation safety backup; take restore-point backup; record timestamps; restore from restore-point backup; measure RPO (time between last write and restore point).
+- **Operations:** Run both paths independently:
+  - Path A: Stop writes; drain; take pre-operation safety backup and restore-point backup using `pg_dump`; restore into independent test database using `pg_restore`; record time, size, checksum; measure RPO.
+  - Path B: Use Aiven Managed Backup/Restore per service documentation; determine whether restore creates a new service/fork or restores in place; record capabilities and limitations.
+  Do not generalize Path A results to Path B or vice versa.
 - **PASS:** Restore-point backup taken after drain; RPO measured and documented; RPO deemed acceptable.
 - **FAIL:** Backup taken before drain; RPO unacceptable; backup fails.
 - **Evidence:** Backup timestamps; RPO measurement; backup file metadata; checksums.
@@ -235,10 +267,10 @@ The following tests are designed for items that lack sufficient read-only eviden
 
 ### TM-05 — External Publication History Consistency (P-07)
 
-- **Prerequisites:** TM-04 passed; external publication log available (e.g., Telegram message IDs, RSS feed entries).
-- **Environment:** Non-production Aiven instance; test database; external log store.
-- **Operations:** Compare restored Outbox published-event records against external publication logs; verify every published event has a corresponding external record.
-- **PASS:** Every published event in restored Outbox has a matching external publication record; no published event missing from external record.
+- **Prerequisites:** TM-04 passed; external publication log available (e.g., Telegram message IDs, RSS feed entries). Production destination is explicitly out of scope.
+- **Environment:** Non-production Aiven instance; test database; external log store. Use only an independent test destination and test identifiers.
+- **Operations:** Compare restored Outbox published-event records against external publication logs; verify every published event has a corresponding external record. No messages to production Telegram or any public/real channel. Use test IDs and independent publication history. If no safe test destination exists, TM-05 and TM-06 are not executed and remain UNVERIFIED.
+- **PASS:** Every published event in restored Outbox has a matching external publication record; no published event missing from external record. Measured without side effects on real users.
 - **FAIL:** Any mismatch between Outbox published records and external logs.
 - **Evidence:** Outbox published-event list; external publication log; comparison report.
 - **Cleanup:** None (read-only comparison).
@@ -247,10 +279,10 @@ The following tests are designed for items that lack sufficient read-only eviden
 
 ### TM-06 — Duplicate Publication Prevention (P-08)
 
-- **Prerequisites:** TM-04 and TM-05 passed; workers stopped and restored; observation period defined (e.g., 5 minutes).
-- **Environment:** Non-production Aiven instance; application instance.
-- **Operations:** After restore and reopen, re-enable workers; monitor for duplicate publications by comparing Outbox event IDs against external publication logs for the observation period.
-- **PASS:** Zero duplicate publications detected during observation; all published events match exactly once.
+- **Prerequisites:** TM-04 and TM-05 passed; workers stopped and restored; observation period defined (e.g., 5 minutes). Production destination is explicitly out of scope.
+- **Environment:** Non-production Aiven instance; application instance. Use only an independent test destination and test identifiers.
+- **Operations:** After restore and reopen, re-enable workers; monitor for duplicate publications by comparing Outbox event IDs against external publication logs for the observation period. No messages to production Telegram or any public/real channel. The test must have no side effects on real users. Duplicate and lost publication criteria must be measured separately.
+- **PASS:** Zero duplicate publications detected during observation; all published events match exactly once. Duplicate and lost publication measured as separate criteria.
 - **FAIL:** Any duplicate publication detected.
 - **Evidence:** Worker reopen timestamp; observation period log; duplicate detection report.
 - **Cleanup:** Stop workers if duplicates detected.
@@ -295,7 +327,8 @@ The following tests are designed for items that lack sufficient read-only eviden
 
 ### TM-10 — Backup Restoration (P-12)
 
-- **Prerequisites:** Pre-operation safety backup and restore-point backup available; test database.
+- **Prerequisites:** Pre-operation safety backup and restore-point backup available; test database. Both Path A (logical) and Path B (Aiven managed) must be tested independently.
+- **Note:** Scenarios apply to each path separately. Path A results must not be generalized to Path B or vice versa. If a path is unavailable, mark UNVERIFIED.
 - **Environment:** Non-production Aiven instance; test database.
 - **Operations:** Execute four scenarios: (a) restore fails before completion — restore from restore-point backup; (b) validation fails after restore — restore from pre-operation safety backup; (c) revert to pre-operation safety backup; (d) attempt recovery of post-restore-point writes. Document rollback point, data loss, and recovery method for each.
 - **PASS:** For each scenario: rollback point identified; data loss quantified; rollback success verified with evidence.
