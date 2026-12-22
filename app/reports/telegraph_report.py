@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.persian_lint import residue_blocks_publication
 from app.config import settings
+from app.safe_mode import is_worker_safe_mode
 from app.database.models import Article, ArticleEvent, Event, Source, TelegraphReport, utcnow
 from app.editorial.headlines import first_sentence, sanitize_headline
 from app.editorial.telegraph_topics import (
@@ -1258,6 +1259,22 @@ async def publish_telegraph_report(
     and re-runs never create duplicate pages. Progress is committed after every page, so
     a crash halfway leaves the finished topics recorded for the next attempt.
     """
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_telegraph_report suppressed.")
+        return {
+            "status": TELEGRAPH_DISABLED,
+            "index_url": "",
+            "index_path": "",
+            "pages": {},
+            "created": 0,
+            "reused": 0,
+            "failures": [],
+            "skipped": True,
+            "item_count": 0,
+            "window_start": None,
+            "window_end": None,
+            "sections": [],
+        }
     if slot_hour is None:
         slot_hour = current_slot_hour()
     rep_date = report_date or slot_report_date(slot_hour)

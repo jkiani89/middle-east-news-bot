@@ -4,7 +4,7 @@ import ssl
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Cap for the inter-message pause in immediate Telegram publishing. A misconfigured
@@ -78,6 +78,10 @@ def build_asyncpg_ssl_context(
 
 class Settings(BaseSettings):
     app_env: str = "development"
+    # Explicit safe-test mode for controlled Worker startup against an isolated test DB.
+    # When enabled, startup collection/reconciliation/sync and all publication/Telegraph
+    # side effects are suppressed. Fail-closed: cannot be enabled in production.
+    worker_safe_mode: bool = False
     database_url: str = "postgresql+asyncpg://newsbot:CHANGE_THIS_PASSWORD@localhost:5432/newsbot"
     postgres_sslrootcert: str = ""  # optional CA bundle path (e.g. Aiven ca.pem) to verify the DB certificate
     gemini_api_key: str = ""
@@ -217,6 +221,13 @@ class Settings(BaseSettings):
     bulletin_section1_max: int = 12
     bulletin_require_regional: bool = True
     show_silent_parties: bool = False
+
+    @model_validator(mode="after")
+    def _reject_safe_mode_in_production(self) -> "Settings":
+        """Fail closed: safe-test mode must never run in production."""
+        if self.worker_safe_mode and str(self.app_env).lower() == "production":
+            raise ValueError("worker_safe_mode cannot be enabled when APP_ENV is production")
+        return self
 
     model_config = SettingsConfigDict(
         env_file=".env",

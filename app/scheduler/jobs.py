@@ -686,6 +686,13 @@ async def daily_report(
     is what recovery needs for a slot that was missed. Without ``slot_hour`` the legacy
     24-hour text report is produced unchanged.
     """
+    from app.safe_mode import is_worker_safe_mode
+
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: daily_report suppressed.")
+        job_log = JobLog(job_name="daily_report", started_at=utcnow(), status="skipped_safe_mode", processed_count=0)
+        job_log.finished_at = utcnow()
+        return job_log
     async with SessionLocal() as session:
         job_log = JobLog(
             job_name="daily_report",
@@ -757,6 +764,13 @@ async def daily_card_job(
     target: str | None = None,
 ) -> JobLog:
     """Render and send the 07:00 seasonal daily card with yesterday's top Iran headline."""
+    from app.safe_mode import is_worker_safe_mode
+
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: daily_card_job suppressed.")
+        job_log = JobLog(job_name="daily_card", started_at=utcnow(), status="skipped_safe_mode", processed_count=0)
+        job_log.finished_at = utcnow()
+        return job_log
     tz = ZoneInfo(settings.timezone)
     today = target_date or datetime.now(tz).date()
 
@@ -994,6 +1008,12 @@ async def _scheduled_briefing() -> list[JobLog]:
 def build_scheduler() -> AsyncIOScheduler:
     """Build and configure APScheduler instance."""
     scheduler = AsyncIOScheduler(timezone=ZoneInfo(settings.timezone))
+    # Safe-test mode: no collection, publication, alert, or cleanup jobs.
+    from app.safe_mode import is_worker_safe_mode
+
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: scheduler started with an empty job registry.")
+        return scheduler
     scheduler.add_job(
         hourly_collection,
         trigger=IntervalTrigger(minutes=settings.collection_interval_minutes),

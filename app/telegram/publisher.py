@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import IMMEDIATE_PUBLISH_DELAY_CAP_SECONDS, settings
+from app.safe_mode import is_worker_safe_mode
 from app.database.connection import SessionLocal
 from app.database.models import DailyReport
 from app.reports.daily_report import format_persian_daily_report
@@ -164,6 +165,9 @@ async def send_telegram_message_resilient(
     **kwargs: Any,
 ) -> Any:
     """Send Telegram message with exponential backoff and FloodWait handling."""
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: send_telegram_message_resilient suppressed.")
+        return None
     for attempt in range(1, max_retries + 1):
         try:
             return await bot.send_message(
@@ -227,6 +231,9 @@ async def publish_report(
     - Admin Chat: Receives operational summary and telemetry info, unless the caller
       sends its own fail-safe admin report and disables this summary.
     """
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_report suppressed.")
+        return []
     if not dry_run and content_quality != "real":
         if settings.app_env != "test":
             raise MockPublishRefusedError(
@@ -412,6 +419,9 @@ async def publish_admin_report(
     channel delivery. In the test environment an injected bot is used as-is; without an
     injected bot nothing is sent, so the suite never touches the Telegram network.
     """
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_admin_report suppressed.")
+        return []
     target = str(admin_chat_id or settings.telegram_admin_chat_id or "")
     if not target or target == "0":
         logger.warning("Admin report skipped: TELEGRAM_ADMIN_CHAT_ID is not configured.")
@@ -464,6 +474,9 @@ async def publish_daily_card_photo(
     dry_run: bool = False,
 ) -> list[dict[str, Any]]:
     """Send the 07:00 seasonal daily card image to admin chat and/or channel."""
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_daily_card_photo suppressed.")
+        return []
     mode = (target or settings.daily_card_target or "admin").strip().lower()
     destinations: list[tuple[str, str]] = []
     if mode in {"admin", "both"} and settings.telegram_admin_chat_id:
@@ -769,6 +782,9 @@ async def publish_immediate_analysis(
     ``admin_only`` routes a high-impact single-source story to the admin chat
     instead of the public channel, so unverified claims are never broadcast.
     """
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_immediate_analysis suppressed.")
+        return []
     effective_dry_run = settings.immediate_publish_dry_run if dry_run is None else dry_run
     if admin_only:
         target_channel = str(settings.telegram_admin_chat_id)
@@ -971,6 +987,9 @@ async def publish_flag_alert(
     sends nothing. Telegram failures are logged and swallowed so the batch keeps
     its normal course.
     """
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_flag_alert suppressed.")
+        return []
     if not settings.flag_alert_enabled or not entries:
         return []
     total_count = total if total is not None else len(entries)
