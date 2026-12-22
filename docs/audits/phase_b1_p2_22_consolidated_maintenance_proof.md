@@ -41,8 +41,8 @@ Environment identity verified before every operation: `SELECT current_database()
 | P-08 | Duplicate Publication Prevention | UNVERIFIED | No safe test publication destination |
 | P-09 | Restore Timing Measurement | PASS WITH CONDITIONS | TM-07: ~7 sec on synthetic 2-table dataset |
 | P-10 | Validation Procedure | PASS WITH CONDITIONS | TM-08: row counts, checksums, constraints pass |
-| P-11 | Rollback: Transaction-Level | PASS (extended) | TM-09: mid-restore rollback proven |
-| P-12 | Rollback: Backup Restoration | PARTIAL | Scenario (a) proven via TM-09; (b)-(d) not executed |
+| P-11 | Rollback: Transaction-Level | PASS WITH CONDITIONS | Pre-first-change rollback proven (P2.20); mid-restore rollback UNVERIFIED (TM-09) |
+| P-12 | Rollback: Backup Restoration | PARTIAL | Scenario (a): restore failure (exit 1) observed; post-failure state unchanged evidenced; mid-restore rollback NOT proven (TM-09 UNVERIFIED); subsequent restore from restorepoint_backup.dump succeeded. Scenarios (b)-(d) not executed. |
 | P-13 | Rollback: Post-Backup Data Recovery | UNVERIFIED | No accessible PITR/WAL replay on Aiven |
 
 ### Independent acceptance criteria
@@ -131,9 +131,13 @@ Environment identity verified before every operation: `SELECT current_database()
 
 ### TM-10 — Backup Restoration (P-12): PARTIAL (not full PASS)
 
-- **Scenario (a) — restore fails before completion, then restore from restore-point backup:** Proven via TM-09 (restore failed with exit 1; state unchanged; subsequent restore from `restorepoint_backup.dump` succeeded on `p222_scenario_a_db`, exit 0, resulting in test_schema tables present).
-- **Scenarios (b)-(d):** Not executed (validation-fail rollback, revert to safety backup, post-restore-point write recovery). Only scenario (a) evidenced.
-- **Result:** PARTIAL. Full TM-10 requires all four scenarios. Marked UNVERIFIED for complete P-12 until (b)-(d) are executed.
+- **Scenario (a) — restore fails before completion, then restore from restore-point backup:**
+  - Proven (failure): `pg_restore --single-transaction` on `p222_rollback_db` failed with exit code 1 (`ERROR: relation "zzz_existing_tbl" already exists`).
+  - Proven (post-failure state): inventory shows only `zzz_existing_tbl` (1 row); `aaa_new_tbl` absent. Count of objects unchanged from pre-test state.
+  - NOT proven: mid-restore rollback of a successfully created object (TM-09 is UNVERIFIED). The evidence shows the failure and the final state, but not that a prior DDL succeeded and was rolled back.
+  - Proven (recovery restore): subsequent `pg_restore --no-owner --no-acl` from `restorepoint_backup.dump` into `p222_scenario_a_db` succeeded (exit 0), resulting in test_schema tables present.
+- **Scenarios (b)-(d):** Not executed (validation-fail rollback, revert to safety backup, post-restore-point write recovery). Only partial evidence for (a).
+- **Result:** PARTIAL. Full TM-10 requires all four scenarios. P-12 remains PARTIAL until (b)-(d) are executed and (a) mid-rollback is proven.
 
 ### TM-11 — Post-Backup Data Recovery (P-13): UNVERIFIED
 
@@ -169,7 +173,7 @@ Environment identity verified before every operation: `SELECT current_database()
 ## 7. Architecture Result and Next Step
 
 - **Candidate C:** BLOCKED (unchanged). Fencing, drain, validator gaps, rollback-reversible DROP, and Aiven ownership remain unproven.
-- **Option C:** RECOMMENDED WITH CONDITIONS (unchanged). Path A feasibility strengthened (restore, validation proven on synthetic data), but write cessation, drain, RPO, publication safety, mid-restore rollback evidence, and Path B remain unproven.
+- **Option C:** RECOMMENDED WITH CONDITIONS (unchanged). Path A feasibility strengthened (restore, validation proven on synthetic data), but write cessation, drain, RPO, publication safety, mid-restore rollback evidence (UNVERIFIED), and Path B remain unproven.
 - **V9.3, V8.4, Outbox, Phase A:** untouched.
 - **defaultdb:** unchanged (14 tables).
 
