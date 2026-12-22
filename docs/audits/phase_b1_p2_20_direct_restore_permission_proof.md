@@ -8,9 +8,15 @@ This phase executes P-01 (Aiven Direct Restore Feasibility) and P-02 (Required P
 
 **P-02 result: PASS WITH CONDITIONS.** avnadmin has sufficient privileges for direct restore (CREATE on database, CREATE on schema, USAGE on schema). Ownership transfer to avnadmin works when `--no-owner` is used. Without `--no-owner`, pg_restore attempts to assign ownership to the original role, which fails. ACL restoration without `--no-acl` was not fully testable because the archive had no explicit ACLs beyond default owner grants.
 
-**--single-transaction rollback: PASS.** A controlled failure (duplicate schema) in a single-transaction restore was fully rolled back. Database state remained unchanged (1 table, 1 row before and after).
+**--single-transaction rollback (pre-first-change failure): PASS.** A controlled failure (duplicate schema) in a single-transaction restore occurred before any new object was created; the transaction rolled back and database state remained unchanged (1 table, 1 row before and after). Mid-restore transactional rollback (failure after at least one object created): UNVERIFIED.
 
 **Cleanup: PASS.** Test database dropped. No test objects remain. 14 application tables unchanged.
+
+**Test independence (A-D): UNVERIFIED.** The report does not document per-test cleanup or recreation of `restore_test_db`.
+
+**Explicit ACL restoration: UNVERIFIED.** The archive contained no explicit ACLs.
+
+**Mid-restore transactional rollback: UNVERIFIED.** The rollback test failed before the first change.
 
 ## 2. Environment Identity
 
@@ -96,6 +102,19 @@ pg_restore --single-transaction --no-owner --no-acl -h <host> -p 27362 -U avnadm
 
 Exit code: 1. Error: "schema restore_test_schema already exists" (CREATE SCHEMA failed). Transaction rolled back. State unchanged: 1 table, 1 row (before and after).
 
+## 5.1 Test Independence Assessment (P2.20.1)
+
+The report does not document whether `restore_test_db` was cleaned or recreated between Tests A, B, C, and D. No per-test database state, no per-test cleanup step, and no per-test recreation step is recorded. Therefore the independence of each test result cannot be confirmed from the available evidence.
+
+| Test | Database/schema state before restore | Prior test objects removed or DB recreated? | Result independently evaluable? | Output/exit code from that independent run? |
+|---|---|---|---|---|
+| A | Not documented | Not documented | UNVERIFIED | UNVERIFIED |
+| B | Not documented | Not documented | UNVERIFIED | UNVERIFIED |
+| C | Not documented | Not documented | UNVERIFIED | UNVERIFIED |
+| D | Not documented | Not documented | UNVERIFIED | UNVERIFIED |
+
+Conclusion: Test independence for Tests A-D is UNVERIFIED. No inference of independence is made. No new test was executed. The reported exit codes and outputs are recorded as observed; whether each belongs to an independent run on a clean destination is not proven.
+
 ## 6. P-01 Results — Aiven Direct Restore Feasibility
 
 | Criterion | Result | Evidence |
@@ -108,9 +127,10 @@ Exit code: 1. Error: "schema restore_test_schema already exists" (CREATE SCHEMA 
 | Data restored | PASS | 1 row (id=1, name='test_row', value=42) |
 | No permission errors (with --no-owner) | PASS | Exit code 0, no stderr output |
 | Ownership assignment (without --no-owner) | FAIL | 4 "role archive_owner does not exist" errors |
-| Single-transaction rollback | PASS | State unchanged after controlled failure |
+| Single-transaction rollback (pre-first-change failure) | PASS | State unchanged after controlled failure |
+| Mid-restore transactional rollback | UNVERIFIED | Failure occurred before first change; no mid-restore failure evidence |
 
-**P-01: PASS WITH CONDITIONS.** Direct `pg_restore` into an existing database on Aiven is feasible. The restore succeeds with `--no-owner --no-acl` (exit code 0). Without `--no-owner`, ownership assignment fails because the original role does not exist on Aiven. The data and schema are restored correctly in all cases. The `--single-transaction` option works and provides transactional rollback.
+**P-01: PASS WITH CONDITIONS.** Direct `pg_restore` into an existing database on Aiven is feasible. The restore succeeds with `--no-owner --no-acl` (exit code 0). Without `--no-owner`, ownership assignment fails because the original role does not exist on Aiven. The data and schema are restored correctly in all cases. The `--single-transaction` option works and provides rollback on pre-first-change failure. Mid-restore transactional rollback remains UNVERIFIED.
 
 ## 7. P-02 Results — Required Permissions for Restore
 
@@ -143,7 +163,7 @@ Exit code: 1. Error: "schema restore_test_schema already exists" (CREATE SCHEMA 
 | C (--no-acl) | Yes | avnadmin only |
 | D (both) | Yes | avnadmin only |
 
-Note: The test archive did not contain explicit ACLs beyond default owner grants. Therefore, ACL restoration capability was not fully tested. The `--no-acl` flag's effect on explicit ACLs remains UNVERIFIED.
+Note: The test archive did not contain explicit ACLs beyond default owner grants. Therefore, ACL restoration capability was not fully tested. The `--no-acl` flag's effect on explicit ACLs remains UNVERIFIED. Effect of `--no-acl` on explicit ACLs is unproven. Transfer of real application permissions still requires review. `--no-acl` must not be accepted as a definitive restore command without ACL review.
 
 **P-02: PASS WITH CONDITIONS.** avnadmin has sufficient privileges for direct restore (CREATE on database, CREATE on schema, USAGE on schema). Ownership transfer to avnadmin works when `--no-owner` is used. Without `--no-owner`, pg_restore attempts to assign ownership to the original role, which fails because that role does not exist on Aiven. This is expected PostgreSQL behavior, not an Aiven restriction. ACL restoration was not fully tested because the archive contained no explicit ACLs.
 
@@ -154,9 +174,13 @@ Note: The test archive did not contain explicit ACLs beyond default owner grants
 | Table count | 1 | 1 |
 | Row count | 1 | 1 |
 
-The `--single-transaction` restore failed on `CREATE SCHEMA` (schema already exists). The entire transaction was rolled back. No partial changes remained. State was identical before and after.
+The `--single-transaction` restore failed on `CREATE SCHEMA` (schema already exists). This failure occurred before any new object was created by that restore attempt. The transaction rolled back. State was identical before and after (table count and row count only; no broader object inventory was compared).
 
-**Result: PASS.** Transactional rollback works with `--single-transaction` on Aiven. The archive type (custom format) is compatible with `--single-transaction`.
+**Pre-first-change rollback: PASS.** The transaction rolled back and no partial changes remained when the failure occurred before the first change.
+
+**Mid-restore transactional rollback: UNVERIFIED.** The failure did not occur after at least one object had been created. No evidence shows rollback of a partially-applied restore. Only table count and row count were compared; other objects (sequences, constraints, functions, triggers, views) were not verified.
+
+**Result: PASS (pre-first-change only).** Transactional rollback on pre-first-change failure works with `--single-transaction` on Aiven. The archive type (custom format) is compatible with `--single-transaction`. Mid-restore transactional rollback remains UNVERIFIED.
 
 ## 9. Connection Usage
 
@@ -206,15 +230,22 @@ Cleanup completed successfully. Application database integrity verified: 14 tabl
 
 7. **Aiven Managed Restore/Fork:** Not tested. This is a separate capability from direct `pg_restore`.
 
+8. **Test independence (A-D):** The report does not document whether `restore_test_db` was cleaned or recreated between Tests A, B, C, and D. Independence of each test result is UNVERIFIED.
+
+9. **Mid-restore transactional rollback:** The rollback test failed before the first change. Mid-restore rollback (failure after at least one object created) is UNVERIFIED.
+
+10. **ACL on explicit grants:** `--no-acl` effect on explicit ACLs is UNVERIFIED (archive had none). Transfer of real application permissions still requires review.
+
 ## 13. Final Decision
 
 ### P-01: PASS WITH CONDITIONS
-Direct `pg_restore` into an existing database on Aiven is feasible. The restore succeeds with `--no-owner --no-acl` (exit code 0). Without `--no-owner`, ownership assignment fails because the original role does not exist on Aiven. The data and schema are restored correctly in all cases. The `--single-transaction` option works and provides transactional rollback.
+Direct `pg_restore` into an existing database on Aiven is feasible. The restore succeeds with `--no-owner --no-acl` (exit code 0). Without `--no-owner`, ownership assignment fails because the original role does not exist on Aiven. The data and schema are restored correctly in all cases. The `--single-transaction` option works and provides rollback on pre-first-change failure.
 
 Conditions:
 - Use `--no-owner` to avoid ownership assignment failure (original role may not exist on Aiven).
-- Use `--no-acl` if ACL restoration is not needed or if explicit ACLs are not present.
-- `--single-transaction` is compatible with custom-format archives and provides rollback on failure.
+- Use `--no-acl` only after reviewing required application ACLs; effect on explicit ACLs is UNVERIFIED.
+- `--single-transaction` is compatible with custom-format archives and provides rollback on pre-first-change failure. Mid-restore transactional rollback remains UNVERIFIED.
+- Test independence for Tests A-D is UNVERIFIED.
 
 ### P-02: PASS WITH CONDITIONS
 avnadmin has sufficient privileges for direct restore (CREATE on database, CREATE on schema, USAGE on schema). Ownership transfer to avnadmin works when `--no-owner` is used. Without `--no-owner`, pg_restore attempts to assign ownership to the original role, which fails because that role does not exist on Aiven.
@@ -228,6 +259,15 @@ Conditions:
 - Candidate C: BLOCKED.
 - Option C: RECOMMENDED WITH CONDITIONS.
 - V9.3, V8.4, Outbox, Phase A: untouched.
+
+### P2.20.1 Clarifications (statuses unchanged)
+- P-01: PASS WITH CONDITIONS.
+- P-02: PASS WITH CONDITIONS.
+- Explicit ACL restoration: UNVERIFIED.
+- Mid-restore transactional rollback: UNVERIFIED.
+- Test independence (A-D): UNVERIFIED.
+- Candidate C: BLOCKED.
+- Option C: RECOMMENDED WITH CONDITIONS.
 
 ## 14. Publication
 
