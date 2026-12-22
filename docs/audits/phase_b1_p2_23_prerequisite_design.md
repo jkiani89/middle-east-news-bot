@@ -68,14 +68,17 @@ All of the following must be captured with raw output:
 
 ### 3.5 Required evidence for TM-02 (Drain Verification)
 
+Drain must be attempted first by graceful worker shutdown. Only if graceful shutdown leaves identifiable test-worker sessions may those specific sessions be terminated. `pg_terminate_backend` is not the default drain mechanism.
+
 All of the following must be captured:
 
-1. `pg_stat_activity` snapshot before termination, scoped to the application user and test database.
-2. List of terminated session IDs (only explicitly identified application sessions).
-3. `pg_stat_activity` snapshot after termination: no active or idle-in-transaction sessions for the application user in scope.
-4. `pg_prepared_xacts` check scoped by restore-operation identifier, database, owner, and time window (not global emptiness).
-5. Write counter unchanged during drain.
-6. No administrative, monitoring, or unrelated sessions terminated.
+1. `pg_stat_activity` snapshot before drain, scoped to the application user and test database.
+2. Evidence of graceful worker shutdown (process stop, scheduler shutdown log).
+3. `pg_stat_activity` snapshot after graceful shutdown: no active or idle-in-transaction sessions for the application user in scope.
+4. If explicit session termination is used: list of terminated session IDs (only explicitly identified test-worker sessions). No administrative, monitoring, or unrelated sessions may be terminated.
+5. `pg_prepared_xacts` check scoped by restore-operation identifier, database, owner, and time window (not global emptiness).
+6. Write counter unchanged during drain.
+7. No administrative, monitoring, or unrelated sessions terminated.
 
 ### 3.6 Connecting a test worker to an independent database
 
@@ -120,7 +123,11 @@ No production channel or bot is involved. No real users are reached.
 
 Permissions needed: bot must be admin in the test channel with send-message rights. The test channel must be private (not discoverable).
 
-### 4.3 Recording and matching external publication history
+### 4.3 Test publication isolation (initial practical testing)
+
+Initial practical testing may use only a separate test Bot and a private test channel. Production credentials and destinations must be excluded. Telegraph publishing is out of scope for this initial test. Only Telegram message IDs from the test destination may be recorded.
+
+### 4.4 Recording and matching external publication history
 
 The application records publication state in two places:
 
@@ -130,14 +137,14 @@ The application records publication state in two places:
 For TM-05/TM-06, the external publication history must be captured independently:
 
 1. After a test publication, record the Telegram message IDs returned by the API.
-2. Record the Telegraph index URL and page URLs (if Telegraph is enabled).
+2. (Out of scope for initial test: Telegraph index URL and page URLs. Telegraph publishing is not part of the initial practical test.)
 3. Store these in a test-scoped log or file (not in production tables).
 4. After restore, compare the restored `DailyReport.telegram_message_ids` against the external log.
 5. Every published event in the restored Outbox/DailyReport must have a matching external record (IC-2).
 6. No duplicate message IDs may appear (IC-3).
 7. No event may be missing from the external record (IC-4).
 
-### 4.4 Required test scenarios
+### 4.5 Required test scenarios
 
 For TM-05 and TM-06, the following scenarios must be covered:
 
@@ -149,7 +156,11 @@ For TM-05 and TM-06, the following scenarios must be covered:
 
 Each scenario must be measured with separate, quantifiable criteria for duplicate and lost publication.
 
-### 4.5 Required evidence for IC-2, IC-3, IC-4 and TM-05/TM-06
+### 4.6 Duplicate delivery ambiguity (must be documented)
+
+Persisted `telegram_message_ids` supports partial-delivery resume but does not prove exactly-once delivery. A known ambiguous case: Telegram accepts a message but the HTTP response is lost; the client retries and sends a second message with a new ID. In this case `telegram_message_ids` may contain both IDs, or only the second, and duplicate publication cannot be ruled out by the stored list alone. Duplicate prevention remains UNVERIFIED until tested with idempotency evidence.
+
+### 4.7 Required evidence for IC-2, IC-3, IC-4 and TM-05/TM-06
 
 - External publication log (message IDs, timestamps, destination).
 - Restored Outbox/DailyReport state (event IDs, statuses, message IDs).
@@ -157,7 +168,7 @@ Each scenario must be measured with separate, quantifiable criteria for duplicat
 - Worker stop/restart timestamps.
 - Observation period duration and outcome.
 
-### 4.6 Limitations
+### 4.8 Limitations
 
 - Creating a test bot and channel requires manual action outside the repository (BotFather, Telegram client). This is not automated.
 - Telegraph test pages would be created on the real Telegraph service; this is a side effect but not a production channel.
