@@ -94,11 +94,13 @@ Note: Aiven Managed Restore/Fork (service-level) is a separate capability from d
 
 | Field | Detail |
 |---|---|
-| What to prove | All database sessions and prepared transactions are cleared before restore |
-| Method | On non-production: after stopping workers, terminate remaining sessions (`pg_terminate_backend`), then verify: (a) `pg_stat_activity` shows no active/idle-in-transaction sessions for the application user, (b) `pg_prepared_xacts` is empty, (c) application write counter unchanged |
-| Acceptance criteria | All three criteria met simultaneously; no active sessions; no prepared transactions; write counter stable |
+| What to prove | All database sessions and prepared transactions belonging to the restore operation are cleared before restore |
+| Method | On non-production: after stopping workers, terminate only identified application sessions belonging to the restore operation (`pg_terminate_backend`), then verify: (a) `pg_stat_activity` shows no active/idle-in-transaction sessions for the application user within the scope of the restore operation, (b) `pg_prepared_xacts` is empty for transactions belonging to the restore operation, (c) application write counter unchanged |
+| Acceptance criteria | All three criteria met simultaneously within the scoped operation; no active application sessions in scope; no prepared transactions in scope; write counter stable |
 | Current status | UNVERIFIED (design exists from P2.13; not end-to-end tested) |
 | Risk if not proven | If sessions remain, restore may block on locks or cause inconsistent state |
+
+Note: `pg_prepared_xacts` must be empty only for transactions belonging to the restore operation, not globally. Administrative sessions, monitoring connections, and unrelated services must not be terminated. `pg_terminate_backend` must be used only on identified, authorized sessions in the test environment. The absence of active sessions alone does not prove complete drain; application-level write cessation and write counter stability are also required.
 
 ### P-05 — Backup Freshness and Restore-Point Timing
 
@@ -173,20 +175,24 @@ Note: Stopping workers alone does not guarantee no duplicate publication. Outbox
 | Field | Detail |
 |---|---|
 | What to prove | An in-progress restore transaction can be rolled back if it fails before commit |
-| Method | On non-production: begin restore in a transaction; simulate failure; verify rollback undoes all changes |
+| Method | On non-production: use `pg_restore --single-transaction` to wrap restore in one transaction; create a comparable initial state; execute the test restore; introduce a controlled failure; verify complete state rollback by comparing before and after states |
 | Acceptance criteria | Transaction rollback succeeds; database state returns to pre-restore condition; no partial changes remain |
 | Current status | UNVERIFIED (PostgreSQL transactional DDL supports this in principle, but not tested in this context) |
 | Risk if not proven | If transaction rollback fails, partial restore state may persist, requiring backup restoration |
+
+Note: PostgreSQL transactional DDL alone does not prove that all `pg_restore` operations can be rolled back uniformly. `pg_restore --single-transaction` is the testable method. Limitations of `--single-transaction`: (a) incompatibility with parallel jobs (`-j`); (b) commands or operations that execute outside a transaction may not be rolled back; (c) result depends on the archive type and the commands contained in it. The test must include: creating a comparable initial state, executing the test restore, introducing a controlled failure, and verifying complete state rollback.
 
 ### P-12 — Rollback: Backup Restoration
 
 | Field | Detail |
 |---|---|
 | What to prove | If restore fails or validation fails, the previous state can be restored from backup |
-| Method | On non-production: simulate restore failure; restore from the previous (pre-operation) backup; verify database returns to pre-operation state |
-| Acceptance criteria | Previous state fully restored; service can be reopened; no data loss beyond RPO |
+| Method | On non-production: distinguish two backup types — (1) Pre-operation Safety Backup (precautionary, taken before starting the operation) and (2) Restore-point Backup (final, taken after write cessation and drain). Test four scenarios: (a) restore fails before completion — rollback point is the Restore-point Backup; (b) validation fails after restore — rollback point is the Pre-operation Safety Backup; (c) need to revert to Pre-operation Safety Backup — restore from that backup; (d) need to recover data created after Restore-point Backup — WAL/PITR or manual reconciliation may be required |
+| Acceptance criteria | For each scenario: rollback point identified; data loss quantified (what may be lost); WAL/PITR or manual recovery requirement documented; rollback success verified with evidence |
 | Current status | UNVERIFIED |
 | Risk if not proven | If backup restoration fails, the system may be in an unrecoverable state, requiring extended recovery |
+
+Note: For each scenario, the following must be specified: (1) what the rollback point is, (2) what data may be lost, (3) whether WAL/PITR or manual recovery is required, (4) what evidence is needed to confirm rollback success. No Aiven capability or PITR availability should be assumed without evidence. All items remain UNVERIFIED.
 
 ### P-13 — Rollback: Post-Backup Data Recovery
 
@@ -200,13 +206,18 @@ Note: Stopping workers alone does not guarantee no duplicate publication. Outbox
 
 ### Rollback Type Summary
 
+Two backup types must be distinguished:
+- **Pre-operation Safety Backup:** precautionary backup taken before starting the operation.
+- **Restore-point Backup:** final backup taken after write cessation and drain (the restore source).
+
 | Rollback Type | When It Applies | Method | Data Loss Risk |
 |---|---|---|---|
-| Transaction rollback | Restore fails before commit | PostgreSQL transactional DDL rollback | None (transaction never committed) |
-| Backup restoration | Restore or validation fails after commit | Restore from pre-operation backup | RPO gap (writes between backup and failure) |
-| Post-backup data recovery | Need to recover writes after restore-point backup | WAL replay, PITR, or manual reconciliation | Depends on method availability; may be total loss |
+| Transaction rollback | Restore fails before commit | PostgreSQL transactional DDL rollback (`pg_restore --single-transaction`) | None (transaction never committed) |
+| Backup restoration (pre-operation) | Restore or validation fails after commit; need to revert to pre-operation state | Restore from Pre-operation Safety Backup | RPO gap (writes between pre-operation backup and failure) |
+| Backup restoration (restore-point) | Restore fails before completion; need to retry from restore point | Restore from Restore-point Backup | RPO gap (writes after restore point) |
+| Post-backup data recovery | Need to recover writes after Restore-point Backup | WAL replay, PITR, or manual reconciliation | Depends on method availability; may be total loss; UNVERIFIED whether available on Aiven |
 
-These three types are distinct and must not be confused. Transaction rollback is the fastest and safest but only works before commit. Backup restoration requires a valid backup and extends downtime. Post-backup data recovery depends on WAL availability and may not be possible.
+These rollback types are distinct and must not be confused. Transaction rollback is the fastest and safest but only works before commit. Backup restoration requires a valid backup and extends downtime. Post-backup data recovery depends on WAL availability and may not be possible. WAL/PITR availability on Aiven is UNVERIFIED and must not be assumed.
 
 ## 6. Outbox and Duplicate Publication — Independent Acceptance Criteria
 
@@ -245,9 +256,9 @@ Before Option C can be implemented, P-01 (Aiven Direct Restore Feasibility) and 
 ### Drain sequence (design only, not executed)
 
 1. **Application write cessation:** Stop all worker processes. Verify no new writes via application write counter.
-2. **Session termination:** Terminate remaining application sessions using `pg_terminate_backend`.
-3. **Prepared transaction check:** Verify `pg_prepared_xacts` is empty.
-4. **Multi-criteria verification:** Confirm all three criteria (no active sessions, no prepared transactions, stable write counter) simultaneously.
+2. **Session termination:** Terminate only identified application sessions belonging to the restore operation using `pg_terminate_backend`. Administrative sessions, monitoring connections, and unrelated services must not be terminated.
+3. **Prepared transaction check:** Verify `pg_prepared_xacts` is empty for transactions belonging to the restore operation (not globally).
+4. **Multi-criteria verification:** Confirm all three criteria (no active application sessions in scope, no prepared transactions in scope, stable write counter) simultaneously. The absence of active sessions alone does not prove complete drain.
 5. **Drain complete:** Only after all criteria are met.
 
 ### What is UNVERIFIED
