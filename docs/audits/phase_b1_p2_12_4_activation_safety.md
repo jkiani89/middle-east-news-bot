@@ -136,7 +136,7 @@ Session advisory locks have the same session lifetime. Returning a connection to
 | Prepared transactions (2PC) after rename | Hold locks; must resolve before rename |
 | Connection pool prepared statements | Session-local; pool routing matters |
 
-Conclusion: Stale sessions can retain prepared statements and advisory locks that reference the old schema. Prepared statements fail on re-execution (not silent redirect). Session-level advisory locks persist and must be explicitly managed. Prepared transactions block rename until resolved. Connection pools must account for session-local state.
+Conclusion: Stale sessions can retain prepared statements and advisory locks that reference the old schema. Prepared statements may fail on re-execution depending on explicit schema qualification, search_path, and which objects remain accessible after rename; neither universal failure nor silent redirection should be assumed. Session-level advisory locks persist and must be explicitly managed. Prepared transactions block rename until resolved. Connection pools must account for session-local state.
 
 ## 5. Workstream C — Fencing and Generation
 
@@ -233,7 +233,7 @@ The design involves three roles:
 - `REASSIGN OWNED BY old_role TO new_role`: reassigns ownership of **all** objects owned by `old_role` in the current database, plus shared objects such as databases and tablespaces. It is not scoped to a single schema (e.g., staging). Requires being a superuser or having the privileges to perform the corresponding ownership changes. [PostgreSQL 18 REASSIGN OWNED]
 - `ALTER ... OWNER TO new_owner`: changes ownership of a specific object. Requires being the current owner or a superuser, and being able to `SET ROLE` to `new_owner`.
 
-Difference: `REASSIGN OWNED` is bulk (all objects of a role across the database and shared objects). `ALTER OWNER TO` is per-object. Both require sufficient privileges. For `ALTER TABLE ... OWNER TO`, the new owner must be able to `SET ROLE` to itself (membership) and must have `CREATE` privilege on the target schema. [PostgreSQL 18 ALTER TABLE] Neither is documented as available to `avnadmin` on Aiven for arbitrary role pairs.
+Difference: `REASSIGN OWNED` is bulk (all objects of a role across the database and shared objects). `ALTER OWNER TO` is per-object. Both require sufficient privileges. For `ALTER TABLE ... OWNER TO`, the executing role must be able to `SET ROLE` to the new owning role, and the new owning role must have `CREATE` privilege on the target table's schema. [PostgreSQL 18 ALTER TABLE] Neither is documented as available to `avnadmin` on Aiven for arbitrary role pairs.
 
 ### 7.4 Aiven constraints (from P2.12.3)
 
