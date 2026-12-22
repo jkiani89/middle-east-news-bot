@@ -1,4 +1,4 @@
-# Phase B-1 — Trust Anchor and Backup Ledger Design V9 (Read-only Feasibility)
+# Phase B-1 — Trust Anchor and Backup Ledger Design V9.1 (Correctness Review and Design Closure)
 
 Status: Read-only design and feasibility assessment — NOT implementation authorization; NOT final approval
 Repository: jkiani89/middle-east-news-bot
@@ -16,17 +16,18 @@ Evidence classes used: VERIFIED IN CODE, VERIFIED IN DOCUMENTATION, VERIFIED LOC
 
 ## 1. Purpose and Result
 
-V9 answers one question: how can the system prove that a backup is the exact backup that was previously created, hashed, uploaded, manifested, and declared valid, and that its history was not rewritten, rolled back, replayed, or deleted?
-
-V9 does not implement the ledger or anchor. It defines the minimum architecture, independence rules, failure behavior, cost limits, and read-only checks needed before any implementation.
+V9.1 corrects the logical and security gaps identified in V9. It keeps the same architecture, but makes the validity, revocation, canonicalization, missing-data, identity, and remote-hash rules precise enough for independent implementation and review.
 
 Core results:
 
-- A hash chain alone is not enough. It detects accidental or unauthorized changes only if at least one independent checkpoint survives.
-- Backup Ledger and Trust Anchor must be separate trust domains. Two copies in the same account or credential are not independent.
-- `valid_restorable` is a derived state, not a stored flag. It requires successful file, manifest, ledger, and anchor read-backs.
-- Missing data is not proof of safety. A missing ledger event, manifest, or anchor makes the backup not restorable.
-- GitHub and B2 are candidates only. Their actual append-only, retention, deletion, and read-back behavior is UNVERIFIED.
+- A hash chain alone is not enough. It detects inconsistency, but not full history replacement.
+- Backup Ledger and Trust Anchor must be separate trust domains.
+- `backup_integrity_valid` and `restore_preflight_passed` are separate concepts. Restore authorization requires both.
+- Validity and revocation have an explicit protocol with crash analysis.
+- Missing, unavailable, and invalid states are distinct. None of them permits restore.
+- Canonicalization uses a named standard, versioned identifier, exact hash inputs, and a locally computed test vector.
+- Remote file hash verification requires read-back. Upload success and provider ETag are not enough.
+- GitHub and B2 remain candidates only. Their capabilities are UNVERIFIED.
 - No paid service, plan upgrade, or new infrastructure is proposed.
 
 ## 2. Baseline
@@ -38,6 +39,8 @@ Core results:
 | V8.4 SHA-256 | bee54dad7c508de575068aad567b34fb8288f1ae1b17bd635c6ab45409d9cdad |
 | Local validation report SHA-256 | c26b1a23b45ee4d4933f7e3d555ded0cd71ffe4ba49832fc5f6d108726751b79 |
 | phase_a_evidence.patch SHA-256 | f33464e6c9184377d82f9442f63640e4cffd08f585cd15f9709ad63031ca1c3c |
+| V9.1 file | docs/audits/phase_b1_trust_anchor_backup_ledger_design_v9.md |
+| V9.1 line count before this edit | 559 |
 | Tracked modified files | none |
 
 All values above are VERIFIED LOCALLY.
@@ -49,7 +52,11 @@ In scope:
 - Architecture for an independent Backup Ledger.
 - Architecture for an independent Trust Anchor.
 - Event model, hash chain, checkpoint model, and read-back protocol.
-- State machine for backup validity.
+- Validity and revocation protocol.
+- Missing, unavailable, and invalid state handling.
+- Canonicalization and hash specification.
+- Backup identity and generation rules.
+- Remote file hash verification rules.
 - Threat analysis for rewrite, rollback, replay, deletion, and credential loss.
 - Candidate assessment for GitHub and B2 under free-tier limits.
 - Read-only feasibility checks that can be performed later without changing production.
@@ -67,7 +74,7 @@ Out of scope:
 
 - VERIFIED IN CODE: current repository scripts and files.
 - VERIFIED IN DOCUMENTATION: PostgreSQL, GitHub, or B2 documentation, if cited.
-- VERIFIED LOCALLY: commands run in this workspace, including PostgreSQL 18.7 local validation.
+- VERIFIED LOCALLY: commands run in this workspace, including PostgreSQL 18.7 local validation and SHA-256 computation for test vectors.
 - VERIFIED ON AIVEN: none in this phase.
 - INFERRED: reasoning from verified facts.
 - UNVERIFIED: external capability or state not tested.
@@ -121,7 +128,10 @@ Minimum event types:
 - manifest_registered
 - backup_valid
 - backup_invalid
-- backup_valid_anchored (optional effectuation marker; see Section 12)
+
+Validity-determining events are `backup_valid` and `backup_invalid`. All other events are readiness events. They prepare the backup for validity but do not change validity by themselves.
+
+`backup_valid` must be the last ledger event before the anchor checkpoint for that backup. If any readiness or validity event is appended after `backup_valid`, the current validity state is no longer trusted and a new validity decision is required.
 
 Event hash rule:
 
@@ -138,7 +148,7 @@ The canonical event includes:
 - actor
 - payload_hash
 
-`previous_event_hash` for the first event is a fixed, versioned genesis value. The genesis value must be recorded in the design and must not be secret.
+`previous_event_hash` for the first event is the versioned genesis hash defined in Section 14.
 
 Hash chain rule:
 
@@ -185,7 +195,7 @@ Minimum behavior:
 - The anchor is append-only from the application's point of view.
 - The anchor is read back after every write.
 - The anchor is stored and read through a different credential or authority than the ledger writer.
-- The anchor checkpoint must cover the exact `backup_valid` event sequence and hash.
+- The anchor checkpoint must cover the latest ledger event for that backup.
 - The anchor must be queryable even if the ledger writer is compromised.
 - The anchor must not be the only copy of the backup or manifest.
 
@@ -242,31 +252,30 @@ Read-back must not use:
 - An unverified cache.
 - A success flag returned by the same write operation.
 
-## 12. Backup Validity State Machine
+## 12. Backup Validity, Revocation, and Crash Analysis
 
-Effective states:
+### 12.1 Validity-Determining Events
 
-- created
-- hashed
-- uploaded_verified
-- manifest_created
-- manifest_registered
-- valid_unanchored
-- valid_restorable
-- invalid
-- unknown
+Only these events change backup validity:
 
-Rules:
+- `backup_valid`: transitions the backup to a valid state, subject to anchor coverage.
+- `backup_invalid`: transitions the backup to an invalid state.
 
-- `valid_unanchored` means the ledger has a valid `backup_valid` event, but the anchor checkpoint has not been read back successfully. It is not restorable.
-- `valid_restorable` requires all conditions in Section 12.1.
-- `invalid` is terminal for that backup ID.
-- `unknown` means the ledger or anchor cannot be read or verified. It is not restorable.
-- A later `backup_invalid` event supersedes `backup_valid`.
-- If the anchor is behind the ledger, the backup is `valid_unanchored`, not restorable.
-- If the ledger is behind the anchor, the state is `unknown` until reconciled.
+All other events are readiness events. They do not make a backup restorable by themselves.
 
-### 12.1 Conditions for `valid_restorable`
+### 12.2 Validity States
+
+- `valid_unanchored`: the latest validity event is `backup_valid`, but the anchor checkpoint does not yet cover it. Not restorable.
+- `valid_restorable`: the latest validity event is `backup_valid`, the anchor checkpoint covers it, and no later invalid event exists. Restorable only if restore preflight also passes.
+- `invalid_unanchored`: the latest validity event is `backup_invalid`, but the anchor checkpoint does not yet cover it. Not restorable.
+- `invalid_restorable` is not a meaningful state. An invalid backup is never restored.
+- `unknown`: the ledger or anchor cannot be read or verified. Not restorable.
+
+No event named `backup_valid_anchored` is used. The anchor checkpoint is the effectuation record.
+
+### 12.3 Conditions for `backup_integrity_valid`
+
+`backup_integrity_valid` is an intrinsic property. It does not depend on restore preflight.
 
 All of the following must be true after independent read-back:
 
@@ -275,93 +284,283 @@ All of the following must be true after independent read-back:
 3. The manifest exists, is immutable, and its file hash and size match the verified file hash and size.
 4. The manifest canonical hash matches `manifest_registered`.
 5. The ledger chain is valid from genesis to the latest event.
-6. The latest ledger state event is `backup_valid`.
+6. The latest ledger event is `backup_valid`.
 7. The `backup_valid` event references the exact manifest hash and file hash.
-8. The Trust Anchor checkpoint covers the exact `backup_valid` event sequence and hash.
+8. The Trust Anchor checkpoint covers the latest ledger event sequence and hash.
 9. The anchor read-back succeeds and its record hash is valid.
 10. No later `backup_invalid` event exists.
-11. Restore preflight repeats all checks independently.
 
-## 13. Threat Analysis
+### 12.4 Restore Authorization
 
-### 13.1 Hash Chain Alone
+Restore is authorized only when all of these are true:
 
-A hash chain proves that events are internally consistent. It does not prove that the whole chain is the original chain. An attacker with write access to the ledger store can replace the entire history and recompute all hashes. The chain will still verify.
+1. `backup_integrity_valid` is true.
+2. `restore_preflight_passed` is true.
+3. The delivery gate is closed.
+4. Quiescence is proven.
+5. No unresolved candidate or incident blocks restore.
+6. The restore path and target mode are valid.
 
-Mitigation:
+`restore_preflight_passed` is an operational check performed at restore time. It is not a condition for creating `backup_integrity_valid`.
 
-- Keep an independent checkpoint outside the ledger writer's control.
-- Make the checkpoint small and easy to compare.
-- Detect sequence gaps and unexpected resets.
-- Treat a reset or missing history as failure, not as an empty valid state.
+### 12.5 Revocation Protocol
 
-### 13.2 Ledger Rewrite
+To revoke a backup, the system must use this sequence:
 
-If the ledger store is compromised, the attacker can rewrite events. If the anchor is independent and survives, the mismatch is detectable.
+1. Detect the revocation condition.
+2. Write a revocation intent to the Trust Anchor. The intent includes backup ID, target ledger event sequence, target ledger event hash, reason code, actor, intent ID, and timestamp. Read it back.
+3. Append `backup_invalid` to the ledger. The event references the revocation intent ID and hash. Read it back.
+4. Write a final Trust Anchor checkpoint covering the `backup_invalid` event. Read it back.
+5. Mark the backup invalid only after step 4 succeeds.
+
+Crash analysis:
+
+- Before step 2: no change. Retry from step 1.
+- After step 2, before step 3: the anchor has a pending revocation intent, but the ledger is still valid. The effective state is `revocation_pending`. The backup is not restorable. Retry step 3 with the same intent ID.
+- After step 3, before step 4: the ledger is invalid, but the final anchor checkpoint is missing. The effective state is `invalid_unanchored`. The backup is not restorable. Retry step 4.
+- After step 4: the backup is invalid and anchored.
+
+If a duplicate intent ID is found, compare its fields. If it matches, reuse it. If it differs, treat the state as unknown and block.
+
+### 12.6 Revocation Detection
+
+- If `backup_invalid` is later deleted from the ledger, the anchor still references it. The mismatch is detectable if the anchor survives.
+- If the anchor is rewritten to an older checkpoint, its sequence decreases or its hash changes. This is detectable.
+- If both ledger and anchor are compromised, detection fails. This residual risk must be documented.
+- If the revocation intent is present but the final checkpoint is missing, restore remains blocked.
+
+## 13. Missing, Unavailable, and Invalid States
+
+Three states are distinct:
+
+- `unknown`: verification cannot be completed because of a transient failure, timeout, network error, permission error, or unreadable store. The backup is not restorable.
+- `blocked`: a required object or permission is confirmed absent or unusable after a successful storage read. The backup is not restorable.
+- `invalid`: a verified mismatch, revocation, or tamper condition exists. The backup is not restorable.
+
+Gate behavior:
+
+- `unknown`: gate closed, no restore.
+- `blocked`: gate closed, no restore.
+- `invalid`: gate closed, no restore.
+
+Missing data is never treated as success. A missing manifest, ledger event, or anchor after a confirmed storage read makes the backup blocked or invalid, not valid.
+
+## 14. Canonicalization and Hash Specification
+
+### 14.1 Canonicalization Standard
+
+- Canonicalization identifier: `jcs-rfc8785-v1`
+- Standard: RFC 8785, JSON Canonicalization Scheme (JCS)
+- Encoding: UTF-8 without BOM
+- Hash algorithm identifier: `sha-256`
+- Hash algorithm: SHA-256
+- No trailing newline is included in the hashed bytes
+- No insignificant whitespace
+- Object keys are sorted as required by JCS
+- No duplicate keys
+- Numbers use the shortest representation required by JCS
+- Strings are escaped as required by JCS
+- `null` is encoded as `null`
+- Booleans are encoded as `true` or `false`
+- Arrays preserve semantic order. Arrays that represent sets must be sorted by their canonical JSON string.
+- Timestamps use RFC 3339 UTC with second precision and `Z`. Fractional seconds are not used.
+- Unicode text is normalized only if the field definition explicitly requires it. Otherwise, the exact UTF-8 value is used.
+- `NaN` and `Infinity` are forbidden.
+- Empty objects and arrays are allowed only if the schema permits them.
+
+### 14.2 Domain Separation
+
+Each hashed object includes a `domain` field with a versioned value:
+
+- Manifest: `backup-manifest-v1`
+- Ledger event: `backup-ledger-event-v1`
+- Trust Anchor record: `trust-anchor-record-v1`
+
+The `domain` field prevents two different object types from sharing the same hash input by accident. A future version must use a new domain value.
+
+### 14.3 Genesis
+
+The genesis value for the first ledger event is:
+
+`previous_event_hash = SHA-256(UTF-8 bytes of "phase-b1-backup-ledger-genesis-v1")`
+
+Genesis hash:
+
+`a8fb50577c20e0d645e96bb5c89e87e1af1ab372f96541658b4e239aaa8e1ff1`
+
+This string and hash are versioned. A future ledger version must define a new genesis string.
+
+### 14.4 Event Hash Input
+
+The event hash input is the canonical JSON object with these fields:
+
+- domain
+- canonicalization_version
+- hash_algorithm
+- event_id
+- backup_id
+- event_type
+- event_seq
+- previous_event_hash
+- created_at
+- actor
+- payload_hash
+
+The `event_hash` field itself is not included in its own input.
+
+### 14.5 Anchor Record Hash Input
+
+The anchor record hash input is the canonical JSON object with these fields:
+
+- domain
+- canonicalization_version
+- hash_algorithm
+- anchor_id
+- backup_id
+- ledger_event_seq
+- ledger_event_hash
+- ledger_root_or_latest_hash
+- checkpoint_created_at
+- actor
+
+The `anchor_record_hash` field itself is not included in its own input.
+
+### 14.6 Version Changes
+
+- A change to canonicalization or hash algorithm requires a new `canonicalization_version` or `hash_algorithm` identifier.
+- Old records are verified with the version recorded in them.
+- Old records are not rehashed under a new algorithm.
+- If a record has no version, it is treated as unknown and blocked.
+- A version change does not by itself invalidate old backups, but new backups must use the new version.
+
+### 14.7 Test Vector: Ledger Event
+
+Canonical input:
+
+`{"actor":"b1_backup_service","backup_id":"11111111-2222-4333-8444-555555555555","canonicalization_version":"jcs-rfc8785-v1","created_at":"2026-12-22T00:00:00Z","domain":"backup-ledger-event-v1","event_id":"22222222-3333-4444-8555-666666666666","event_seq":6,"event_type":"backup_valid","hash_algorithm":"sha-256","payload_hash":"33333333-4444-5555-9666-777777777777","previous_event_hash":"a8fb50577c20e0d645e96bb5c89e87e1af1ab372f96541658b4e239aaa8e1ff1"}`
+
+SHA-256 of the exact bytes above, without trailing newline:
+
+`04dd0cbb8cc8138734964e0bc819671247ec1c69d2e370dac6a0868314f6e0c5`
+
+Status: VERIFIED LOCALLY for the exact byte string above. An implementation must compare its RFC 8785 library output to this string before use.
+
+### 14.8 Test Vector: Trust Anchor Record
+
+Canonical input:
+
+`{"actor":"b1_anchor_service","anchor_id":"44444444-5555-6666-8777-888888888888","backup_id":"11111111-2222-4333-8444-555555555555","canonicalization_version":"jcs-rfc8785-v1","checkpoint_created_at":"2026-12-22T00:00:01Z","domain":"trust-anchor-record-v1","hash_algorithm":"sha-256","ledger_event_hash":"04dd0cbb8cc8138734964e0bc819671247ec1c69d2e370dac6a0868314f6e0c5","ledger_event_seq":6,"ledger_root_or_latest_hash":"04dd0cbb8cc8138734964e0bc819671247ec1c69d2e370dac6a0868314f6e0c5"}`
+
+SHA-256 of the exact bytes above, without trailing newline:
+
+`7ddb1bdabec0d1b2c3ea4c1799fe029fe573cc77f5f5eb658699b130adc461a8`
+
+Status: VERIFIED LOCALLY for the exact byte string above. An implementation must compare its RFC 8785 library output to this string before use.
+
+## 15. Append-Only and Witness Guarantees
+
+Three levels are distinct:
+
+1. Application-level append-only: no update or delete method is exposed.
+2. Storage-level constraint: versioning, retention, or append-only bucket if available and verified.
+3. Witness-level: the independent anchor detects rewrite or deletion.
+
+Checkpoint retention:
+
+- All checkpoints for a backup must be retained for the audit period.
+- At minimum, the latest valid checkpoint and the latest invalid checkpoint must be retained.
+- Deleting an old checkpoint weakens history rewrite detection. It does not by itself invalidate the current backup if the latest checkpoint remains.
+- Deleting the latest checkpoint makes the state unknown or blocked.
+
+Anchor sequence:
+
+- The anchor has its own monotonic sequence.
+- A sequence decrease, reset, or gap is a failure.
+- A checkpoint older than the last accepted checkpoint is rejected.
+- Anchor rewrite is detectable only if at least one prior checkpoint survives or an external witness exists.
+
+Prevention versus detection:
+
+- Without verified WORM or retention, the design can detect some tampering but cannot prevent deletion by an administrator.
+- If append-only storage cannot be proven, the limitation must be stated as a design boundary, not hidden.
 
 Residual risk:
 
-- If both stores are compromised, detection fails.
-- If the anchor is deleted, the system must fail closed and require owner-approved recovery.
+- An administrator with access to both ledger and anchor accounts can rewrite both.
+- Separate providers or accounts reduce but do not eliminate this risk.
+- Monitoring and independent audit are required.
 
-### 13.3 Replay
+## 16. Event Taxonomy and Validity Determination
 
-Replay can occur if an old event or checkpoint is presented again.
+Validity-determining events:
 
-Mitigations:
+- `backup_valid`
+- `backup_invalid`
 
-- Monotonic sequence numbers.
-- Event IDs that are unique per backup ID.
-- Checkpoint sequence comparison.
-- Reject a checkpoint that is older than the last accepted checkpoint.
-- Record actor and time, but do not trust time alone.
+Readiness events:
 
-### 13.4 Rollback
+- `backup_created`
+- `backup_hash_verified`
+- `backup_upload_verified`
+- `manifest_created`
+- `manifest_registered`
 
-A partial write or failed transaction can leave a ledger or anchor in an inconsistent state.
+Effectuation record:
 
-Mitigations:
+- Trust Anchor checkpoint
 
-- Use transactional append where the store supports it.
-- Use unique event IDs to make retries idempotent.
-- Re-read after every write.
-- If read-back fails, mark the state unknown and stop.
-- Do not continue a restore on an uncertain ledger state.
+Rules:
 
-### 13.5 Deletion
+- `backup_valid` must be the last ledger event before the anchor checkpoint.
+- If a readiness event is appended after `backup_valid`, the backup is no longer trusted in its current state. A new validity decision is required.
+- If `backup_invalid` is appended after `backup_valid`, the backup is invalid.
+- The anchor checkpoint covers the latest ledger event for that backup.
+- The validity state is derived from the latest validity event and the anchor checkpoint, not from a stored status field in the manifest.
 
-Deletion of a file, manifest, ledger event, or anchor must never be interpreted as success.
+## 17. Backup Identity and Generation
 
-Mitigations:
+`backup_id` rules:
 
-- Missing required data means not restorable.
-- A deleted anchor means `valid_unanchored` or `unknown`, not valid.
-- A deleted ledger means unknown and blocked.
-- Deletion of an old backup must be a separate, explicit, recorded operation and must not affect evidence for newer backups.
+- `backup_id` is generated only after a successful dump and file close.
+- Use a version 4 UUID from a cryptographically secure random source, or another explicitly versioned unique identifier.
+- A failed dump has no `backup_id`.
+- A retry that re-runs the dump creates a new `backup_id`.
+- A retry of upload, hash verification, manifest creation, or registration reuses the same `backup_id`.
+- `backup_id` is never reused.
+- The manifest, ledger, anchor, and object key all reference the same `backup_id`.
+- Object keys include `backup_id` and file hash to prevent overwrite.
+- A collision is detected by the ledger and treated as a failure.
 
-### 13.6 Credential Loss
+Timestamp alone is not sufficient for uniqueness.
 
-If ledger or anchor credentials are lost:
+## 18. Remote File Hash Verification
 
-- The affected store becomes unreadable or unwritable.
-- The system must fail closed.
-- Recovery requires owner-approved credential re-establishment.
-- The new credential must not be assumed to have the same history.
-- Prior anchor continuity may be broken; this must be recorded as an incident.
-- No automatic fallback to a weaker store is allowed.
+Upload success is not proof of integrity.
 
-## 14. Failure and Availability Analysis
+Rules:
+
+- Do not treat a provider ETag as SHA-256 unless the provider documents and the implementation verifies that meaning.
+- Read-back methods, in order of strength:
+  1. Full object GET and SHA-256 over the returned bytes.
+  2. Ranged GET over all chunks and SHA-256 over the reassembled bytes.
+  3. Provider checksum, only if the API documents it and it is independently verified. This is corroborating evidence only.
+- Verify object key, size, and version ID.
+- If read-back is impossible, the status is `UNVERIFIED` or `BLOCKED`. The backup is not valid.
+
+GitHub and B2 read-back behavior is UNVERIFIED in this phase.
+
+## 19. Failure and Availability Analysis
 
 | Failure | Required behavior |
 |---|---|
-| Ledger unavailable | Backup state unknown; gate closed; no restore |
-| Anchor unavailable | `valid_unanchored` or unknown; not restorable |
+| Ledger unavailable | Unknown; gate closed; no restore |
+| Anchor unavailable | Unknown or valid_unanchored; not restorable |
 | Ledger write succeeds but read-back fails | Unknown; retry same event ID or block |
 | Anchor write succeeds but read-back fails | Not restorable; retry same checkpoint |
 | Ledger and anchor disagree | Unknown; block and investigate |
 | Anchor older than ledger | Not restorable |
 | Ledger older than anchor | Unknown; possible rollback or tampering; block |
-| Manifest missing | Invalid |
+| Manifest missing | Blocked or invalid; not restorable |
 | Manifest hash mismatch | Invalid |
 | Backup file hash mismatch | Invalid |
 | Duplicate event ID | Detect and treat as replay or idempotent retry |
@@ -372,7 +571,7 @@ If ledger or anchor credentials are lost:
 
 No failure path may open the delivery gate.
 
-## 15. GitHub as Candidate Trust Anchor
+## 20. GitHub as Candidate Trust Anchor
 
 GitHub is a candidate, not an approved anchor.
 
@@ -404,7 +603,7 @@ Required verification before use:
 
 Status: UNVERIFIED. No GitHub write or read-back test was performed in this phase.
 
-## 16. B2 as Candidate Trust Anchor
+## 21. B2 as Candidate Trust Anchor
 
 B2 is a candidate, not an approved anchor.
 
@@ -436,7 +635,7 @@ Required verification before use:
 
 Status: UNVERIFIED. No B2 write or read-back test was performed in this phase.
 
-## 17. Free-Tier Cost and Limits
+## 22. Free-Tier Cost and Limits
 
 Rules:
 
@@ -450,7 +649,7 @@ Rules:
 
 No cost estimate is presented as verified. Actual capacity and pricing must be checked by the owner before use.
 
-## 18. Read-Only Feasibility Checks
+## 23. Read-Only Feasibility Checks
 
 These checks are proposed only. They were not executed in this phase.
 
@@ -469,35 +668,39 @@ These checks are proposed only. They were not executed in this phase.
 
 No external API call was made for these checks.
 
-## 19. Acceptance Criteria
+## 24. Acceptance Criteria
 
-V9 is acceptable as a read-only design when all of these are true:
+V9.1 is acceptable as a read-only design when all of these are true:
 
-1. Ledger and anchor are defined as separate trust domains.
-2. Hash chain limitations are explicitly documented.
-3. `valid_restorable` requires file, manifest, ledger, and anchor read-back.
-4. Missing data is defined as not restorable.
-5. Replay, rollback, deletion, and credential loss are addressed.
-6. GitHub and B2 are candidates with UNVERIFIED status.
-7. Free-tier constraints are explicit.
-8. No paid service or upgrade is proposed.
-9. Read-only checks are listed but not executed.
-10. Verified and unverified claims are separated.
-11. V8.4 remains unchanged.
-12. No implementation or Production change is authorized.
+1. Validity and revocation are defined without circularity.
+2. `backup_integrity_valid` and `restore_preflight_passed` are distinct.
+3. Canonicalization uses a named standard and versioned identifier.
+4. Event and anchor hash inputs are exact.
+5. Missing, unavailable, and invalid states are distinct and all block restore.
+6. Backup ID generation and retry rules are defined.
+7. Remote hash verification requires read-back.
+8. Append-only and witness limitations are explicit.
+9. GitHub and B2 are candidates with UNVERIFIED status.
+10. Free-tier constraints are explicit.
+11. Read-only checks are listed but not executed.
+12. Verified and unverified claims are separated.
+13. V8.4 remains unchanged.
+14. No implementation or Production change is authorized.
 
-## 20. Status Matrix
+## 25. Status Matrix
 
 | Item | Status |
 |---|---|
-| Trust model definition | DESIGN READY |
+| Trust model and threat analysis | DESIGN READY |
 | Backup Ledger architecture | DESIGN READY |
 | Hash chain model | DESIGN READY, with stated limitation |
 | Trust Anchor architecture | DESIGN READY |
 | Independence requirements | DESIGN READY |
 | Read-back protocol | DESIGN READY |
 | Backup validity state machine | DESIGN READY |
-| Threat analysis | DESIGN READY |
+| Revocation protocol | DESIGN READY |
+| Canonicalization specification | DESIGN READY |
+| Append-only and witness guarantees | DESIGN READY |
 | GitHub as Trust Anchor | UNVERIFIED |
 | B2 as Trust Anchor | UNVERIFIED |
 | Free-tier fit | UNVERIFIED |
@@ -506,7 +709,7 @@ V9 is acceptable as a read-only design when all of these are true:
 | Anchor implementation | NOT STARTED |
 | V8.4 compatibility | PRESERVED |
 
-## 21. Preserved Decisions
+## 26. Preserved Decisions
 
 Preserved without change:
 
@@ -525,7 +728,7 @@ Preserved without change:
 - V8.4 backup event order and clean-target rules.
 - Local PostgreSQL 18 validation results.
 
-## 22. Owner Decisions
+## 27. Owner Decisions
 
 New decisions only (OD-46+). OD-1 through OD-45 remain unchanged.
 
@@ -537,10 +740,16 @@ New decisions only (OD-46+). OD-1 through OD-45 remain unchanged.
 | OD-49 | Hash chain limitation | Hash chains detect inconsistency but not full history replacement. An independent checkpoint is required. | DESIGN DECIDED |
 | OD-50 | Credential loss recovery | Loss of ledger or anchor credentials blocks the affected path. Recovery requires owner approval and may break prior anchor continuity. | OWNER APPROVAL REQUIRED |
 | OD-51 | Free-tier only | No paid service, plan upgrade, or new paid dependency is allowed for ledger or anchor. | DESIGN DECIDED |
+| OD-52 | Canonicalization version | Use `jcs-rfc8785-v1` and `sha-256`. A future change requires a new versioned identifier. | OWNER APPROVAL REQUIRED |
+| OD-53 | Revocation protocol | Revocation requires an anchor intent, a ledger invalid event, and a final anchor checkpoint. | OWNER APPROVAL REQUIRED |
+| OD-54 | Missing versus invalid | Missing, unavailable, and invalid states are distinct. All block restore. | DESIGN DECIDED |
+| OD-55 | Backup identity | `backup_id` is generated after a successful dump and is never reused. | DESIGN DECIDED |
+| OD-56 | Remote hash verification | Remote hash requires read-back. Provider ETag is not trusted as SHA-256 unless proven. | DESIGN DECIDED |
+| OD-57 | Checkpoint retention | Retain all checkpoints for the audit period. Deleting the latest checkpoint makes the state unknown or blocked. | OWNER APPROVAL REQUIRED |
 
-## 23. Final Status
+## 28. Final Status
 
-Overall: DESIGN REVISION COMPLETE (bounded V9 read-only feasibility).
+Overall: DESIGN REVISION COMPLETE (bounded V9.1 correctness review).
 
 Status by area:
 
@@ -550,6 +759,9 @@ Status by area:
 | Backup Ledger architecture | DESIGN READY |
 | Trust Anchor architecture | DESIGN READY |
 | Independence requirements | DESIGN READY |
+| Revocation protocol | DESIGN READY |
+| Canonicalization specification | DESIGN READY |
+| Missing, unavailable, and invalid states | DESIGN READY |
 | GitHub as Trust Anchor | UNVERIFIED |
 | B2 as Trust Anchor | UNVERIFIED |
 | Free-tier fit | UNVERIFIED |
