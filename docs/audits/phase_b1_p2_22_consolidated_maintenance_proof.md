@@ -2,7 +2,7 @@
 
 ## 1. Executive Summary
 
-This phase executed Path A (`pg_dump` / `pg_restore`) tests on a confirmed non-production Aiven instance. Path B (Aiven Managed) was not executed (forbidden). TM-01, TM-02, TM-03, TM-05, TM-06, TM-10 (partial), and TM-11 could not be completed due to missing prerequisites (no application workers, no write cessation/drain, no safe publication destination, no accessible PITR). TM-04, TM-07, TM-08, TM-09, and TM-12 produced PASS results on synthetic data. IC-1 is PASS WITH CONDITIONS (synthetic Outbox). IC-2, IC-3, and IC-4 remain UNVERIFIED.
+This phase executed Path A (`pg_dump` / `pg_restore`) tests on a confirmed non-production Aiven instance. Path B (Aiven Managed) was not executed (forbidden). TM-01, TM-02, TM-03, TM-05, TM-06, TM-09, TM-10 (partial), and TM-11 could not be fully verified. TM-04, TM-07, TM-08, and TM-12 produced PASS results on synthetic data. TM-09 downgraded to UNVERIFIED after evidence review (P2.22.1): verbose execution proof of the first successful DDL was not captured. IC-1 is PASS WITH CONDITIONS (synthetic Outbox). IC-2, IC-3, and IC-4 remain UNVERIFIED.
 
 **Candidate C: BLOCKED (unchanged). Option C: RECOMMENDED WITH CONDITIONS (unchanged).**
 
@@ -114,7 +114,7 @@ Environment identity verified before every operation: `SELECT current_database()
   - Constraints present: 7 constraints on outbox (PK, unique event_id, check status, not-nulls).
 - **Limitation:** Synthetic data only. Validation on production-size dataset with all object types remains UNVERIFIED.
 
-### TM-09 — Mid-Restore Transactional Rollback (P-11): PASS
+### TM-09 — Mid-Restore Transactional Rollback (P-11): UNVERIFIED
 
 - **Prerequisites:** Test database with initial state; custom-format archive. Met.
 - **Operations:** Target `p222_rollback_db` contained `zzz_existing_tbl` (1 row). Source archive contained `aaa_new_tbl` (new) and `zzz_existing_tbl` (conflict). `pg_restore --single-transaction --no-owner --no-acl` executed.
@@ -124,7 +124,10 @@ Environment identity verified before every operation: `SELECT current_database()
   - Post-rollback inventory: only `zzz_existing_tbl` (public schema). `aaa_new_tbl` count = 0.
   - Row count in `zzz_existing_tbl`: 1 (unchanged).
   - Start: 2026-12-22T15:14:07Z, end: 2026-12-22T15:14:12Z.
-- **Conclusion:** Transaction rolled back all partially-created objects. Mid-restore rollback proven on Path A.
+- **Missing evidence (P2.22.1 review):**
+  - No verbose `pg_restore` output (`-v`) was captured. The actual execution order and confirmation that `aaa_new_tbl` CREATE succeeded before the failure on `zzz_existing_tbl` are not evidenced. TOC order from `pg_restore -l` alone is insufficient proof of execution order.
+  - No intermediate state snapshot showing `aaa_new_tbl` existed before rollback.
+- **Conclusion:** UNVERIFIED. The post-rollback state shows `aaa_new_tbl` absent and `zzz_existing_tbl` unchanged, but this does not prove the first DDL succeeded and was rolled back. It is equally consistent with the first DDL never executing. Existing evidence is insufficient for PASS.
 
 ### TM-10 — Backup Restoration (P-12): PARTIAL (not full PASS)
 
@@ -166,7 +169,7 @@ Environment identity verified before every operation: `SELECT current_database()
 ## 7. Architecture Result and Next Step
 
 - **Candidate C:** BLOCKED (unchanged). Fencing, drain, validator gaps, rollback-reversible DROP, and Aiven ownership remain unproven.
-- **Option C:** RECOMMENDED WITH CONDITIONS (unchanged). Path A feasibility strengthened (restore, rollback, validation proven on synthetic data), but write cessation, drain, RPO, publication safety, and Path B remain unproven.
+- **Option C:** RECOMMENDED WITH CONDITIONS (unchanged). Path A feasibility strengthened (restore, validation proven on synthetic data), but write cessation, drain, RPO, publication safety, mid-restore rollback evidence, and Path B remain unproven.
 - **V9.3, V8.4, Outbox, Phase A:** untouched.
 - **defaultdb:** unchanged (14 tables).
 
