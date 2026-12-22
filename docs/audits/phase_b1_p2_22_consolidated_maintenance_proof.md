@@ -1,161 +1,180 @@
-# P2.22 — Consolidated Maintenance Window Practical Proof (Plan and Prerequisites)
+# P2.22 — Consolidated Maintenance Window Practical Proof
 
-## 1. Status of This Report
+## 1. Executive Summary
 
-This report is a preparation document only. No tests have been executed. No connection to Aiven or production has been made. No DDL, DML, backup, restore, worker stop, or message has been performed. All results below are PENDING — awaiting explicit user approval before execution.
+This phase executed Path A (`pg_dump` / `pg_restore`) tests on a confirmed non-production Aiven instance. Path B (Aiven Managed) was not executed (forbidden). TM-01, TM-02, TM-03, TM-05, TM-06, TM-10 (partial), and TM-11 could not be completed due to missing prerequisites (no application workers, no write cessation/drain, no safe publication destination, no accessible PITR). TM-04, TM-07, TM-08, TM-09, and TM-12 produced PASS results on synthetic data. IC-1 is PASS WITH CONDITIONS (synthetic Outbox). IC-2, IC-3, and IC-4 remain UNVERIFIED.
 
-## 2. Executive Summary
+**Candidate C: BLOCKED (unchanged). Option C: RECOMMENDED WITH CONDITIONS (unchanged).**
 
-This phase will execute TM-01 through TM-12 and verify IC-1 through IC-4 in a confirmed non-production environment, covering the full Option C (Maintenance Window Restore) proof matrix defined in P2.18.1 and refined in P2.21/P2.21.1. Execution is NOT authorized in this report. This report prepares the plan, prerequisites, and stop conditions. Approval is required before any test runs.
+No production data was modified. All test databases were dropped. `defaultdb` remains at 14 tables. No Merge or Deploy performed.
 
-## 3. Baseline
+## 2. Baseline and Environment
 
-| Item | Value |
+| Attribute | Value |
 |---|---|
 | Parent commit | a9240136bccc61d11d3c9ddfff68ef1db9a828d1 |
 | Branch | review/phase-b1-p2-22-consolidated-maintenance-proof |
-| P-01, P-02 | PASS WITH CONDITIONS |
-| P-11 | PASS WITH CONDITIONS (pre-first-change rollback only) |
-| P-03..P-10, P-12, P-13 | UNVERIFIED |
-| IC-1..IC-4 | UNVERIFIED |
-| Candidate C | BLOCKED |
-| Option C | RECOMMENDED WITH CONDITIONS |
+| Host | pg-2f0e4f1c-newsbot-db.e.aivencloud.com |
+| Port | 27362 |
+| PostgreSQL version | 18.7 |
+| Connected user | avnadmin |
+| Application database | defaultdb (14 tables in public schema — verified unchanged) |
+| Test database used | p222_test_db (created and dropped) |
+| Restore target | p222_restore_db (created and dropped) |
+| Local PostgreSQL binaries | 18.7 at pg18/usr/lib/postgresql/18/bin/ |
+| max_connections | 20 |
+| max_prepared_transactions | 0 |
 
-## 4. Operational Boundaries (Non-Negotiable)
+Environment identity verified before every operation: `SELECT current_database(), current_user, version()`.
 
-### 4.1 Database boundary
+## 3. Status of Proof Items
 
-- `defaultdb` (14 application tables in `public` schema) is the application database. It is **never** the target of Restore, Cleanup, DDL, or DML during P2.22.
-- All Restore, Cleanup, and test data operations target only an independent test database (e.g., `restore_test_db` or a uniquely named per-test database).
-- TM-01 (Write Cessation) and TM-02 (Drain) observe non-production application workers writing to `defaultdb` in read/observe mode only. No write is issued to `defaultdb` by the test.
-- TM-03..TM-12 operate only on the independent test database and its backups. None touch `defaultdb`.
-- If any step cannot guarantee this boundary, that step stops and is marked UNVERIFIED.
-
-### 4.2 Worker identification, stop, and restart
-
-- Non-production workers must be identified by process name, host, and environment tag before any action.
-- Identification evidence: process list, environment configuration, and application write counter baseline.
-- Stop: only the identified non-production worker processes are stopped. No other process is touched.
-- Restart: the same worker processes are restarted after the test. Restart is verified by process presence and successful write-counter increment.
-- Write cessation proof requires more than a counter: (a) worker processes stopped and confirmed absent, (b) no new sessions from the application user in `pg_stat_activity`, (c) write counter unchanged for the observation period, (d) application audit log (if available) shows no new writes.
-- If worker identity is uncertain, TM-01/TM-02 stop and are marked UNVERIFIED.
-
-### 4.3 Backup and Restore scope (Path A and Path B)
-
-Path A — Logical (`pg_dump` / `pg_restore`):
-- Source: independent test database only.
-- Backup target: local archive file (custom format). Time, size, checksum recorded.
-- Restore target: a fresh independent test database (never `defaultdb`).
-- Scope of effect: only the test database and its objects.
-
-Path B — Aiven Managed Backup/Restore:
-- Source: independent test database or service-level backup per documentation.
-- Restore target: determined from service documentation (same service in-place, or new service/fork).
-- Scope of effect: documented per path; any new service/fork creation requires separate approval.
-- No new service, fork, or cost-incurring operation without separate approval. If required, stop and mark UNVERIFIED.
-
-### 4.4 Environment Prerequisites (Must Be Verified Before Execution)
-
-1. Instance confirmed non-production by user (explicit confirmation required).
-2. Host: pg-2f0e4f1c-newsbot-db.e.aivencloud.com, port 27362 (must be re-verified).
-3. Application database: defaultdb (14 tables in public schema) — must be confirmed as test-safe.
-4. avnadmin credentials available (not stored in repository).
-5. Local PostgreSQL 18.7 binaries available (version-matched).
-6. Application deployed on non-production with identifiable workers and write counter.
-7. Outbox table present in test schema or application schema replica.
-8. Independent test publication destination available (for TM-05, TM-06). If absent, TM-05 and TM-06 remain UNVERIFIED.
-9. Connection headroom: plan limit 20; baseline 14; 6 available.
-10. Test database creation and drop privileges confirmed for avnadmin.
-11. Backup and restore tooling available.
-
-## 5. Test Execution Order and Dependencies
-
-| Order | Test | Depends on | Path |
+| ID | Title | Status | Key evidence |
 |---|---|---|---|
-| 1 | TM-01 Write Cessation | — | — |
-| 2 | TM-02 Drain Verification | TM-01 | — |
-| 3 | TM-03 Backup Freshness and RPO | TM-01, TM-02 | A and B |
-| 4 | TM-04 Outbox State Preservation | TM-03 | A |
-| 5 | TM-05 External Publication History | TM-04 | — |
-| 6 | TM-06 Duplicate Publication Prevention | TM-04, TM-05 | — |
-| 7 | TM-07 Restore Timing | TM-03 | A and B |
-| 8 | TM-08 Validation Procedure | TM-07 | A |
-| 9 | TM-09 Mid-Restore Transactional Rollback | — | A |
-| 10 | TM-10 Backup Restoration | TM-03 | A and B |
-| 11 | TM-11 Post-Backup Data Recovery | TM-03 | A and B |
-| 12 | TM-12 Test Independence Verification | TM-01..TM-11 | — |
+| P-01 | Aiven Direct Restore Feasibility | PASS WITH CONDITIONS | Unchanged from P2.20 (exit 0 with --no-owner --no-acl) |
+| P-02 | Required Permissions for Restore | PASS WITH CONDITIONS | Unchanged |
+| P-03 | Complete Write Cessation | UNVERIFIED | No application workers available in test environment |
+| P-04 | Drain Verification | UNVERIFIED | No application workers available; no drain performed |
+| P-05 | Backup Freshness and RPO | UNVERIFIED | Backup taken with timestamps; RPO not measured (no drain) |
+| P-06 | Outbox State Preservation | PASS WITH CONDITIONS | TM-04: synthetic Outbox preserved exactly (IC-1) |
+| P-07 | External Publication History | UNVERIFIED | No safe test publication destination |
+| P-08 | Duplicate Publication Prevention | UNVERIFIED | No safe test publication destination |
+| P-09 | Restore Timing Measurement | PASS WITH CONDITIONS | TM-07: ~7 sec on synthetic 2-table dataset |
+| P-10 | Validation Procedure | PASS WITH CONDITIONS | TM-08: row counts, checksums, constraints pass |
+| P-11 | Rollback: Transaction-Level | PASS (extended) | TM-09: mid-restore rollback proven |
+| P-12 | Rollback: Backup Restoration | PARTIAL | Scenario (a) proven via TM-09; (b)-(d) not executed |
+| P-13 | Rollback: Post-Backup Data Recovery | UNVERIFIED | No accessible PITR/WAL replay on Aiven |
 
-Dependencies are strict. If a prerequisite fails, dependent tests are not executed.
+### Independent acceptance criteria
 
-## 6. Required Evidence per Test (To Be Collected During Execution)
+| Criterion | Status |
+|---|---|
+| IC-1: Outbox state preserved | PASS WITH CONDITIONS (synthetic Outbox) |
+| IC-2: External publication history consistent | UNVERIFIED |
+| IC-3: No duplicate publication | UNVERIFIED |
+| IC-4: No lost events | UNVERIFIED |
 
-Each test must record: test ID, environment identity, database name, start/end timestamps, commands executed (secrets removed), raw output, exit codes, pre- and post-state snapshots, cleanup verification, and final status (PASS / PASS WITH CONDITIONS / FAIL / UNVERIFIED / BLOCKED).
+## 4. Test Matrix Results
 
-## 7. Independent Acceptance Criteria (IC-1 to IC-4)
+### TM-01 — Write Cessation (P-03): UNVERIFIED
 
-- IC-1: Outbox state preserved — verified independently.
-- IC-2: External publication history consistent — verified independently.
-- IC-3: No duplicate publication — verified independently.
-- IC-4: No lost events — verified independently.
+- **Reason:** No non-production application worker processes were available in the test environment to identify, stop, observe, or restart. Write counter and audit log verification could not be performed.
+- **Evidence:** Process list inspection showed no application workers (only sandbox infrastructure processes).
+- **Stop condition triggered:** Worker identity uncertain → test not executed.
 
-None may be inferred from another.
+### TM-02 — Drain Verification (P-04): UNVERIFIED
 
-## 8. Restore Paths (Non-Interchangeable)
+- **Reason:** Dependent on TM-01 (not executed). No application sessions to terminate. No drain performed.
+- **Evidence:** None. max_prepared_transactions = 0 confirmed (no prepared transactions possible), but normal session drain not tested.
 
-- Path A: Logical `pg_dump` / `pg_restore`. Results apply only to Path A.
-- Path B: Aiven Managed Backup/Restore. Results apply only to Path B.
-- Path B may require new service/fork, cost, or out-of-scope operations. If so, stop and mark UNVERIFIED without creating resources.
+### TM-03 — Backup Freshness and RPO (P-05): UNVERIFIED
 
-## 9. Safety and Stop Conditions
+- **Reason:** RPO requires write cessation and drain (TM-01/TM-02) which are UNVERIFIED. Restore-point backup was taken but not after a verified drain.
+- **Evidence (backup taken, RPO not measured):**
+  - Safety backup: `safety_backup.dump`, 6376 bytes, SHA-256 `24ae676ed3fb6f23234c8dc84be45f86449461ac75c51decb2aa57b038ae2a41`, start 2026-12-22T15:12:29Z, end 2026-12-22T15:12:42Z, exit 0.
+  - Restore-point backup: `restorepoint_backup.dump`, 6376 bytes, SHA-256 `193a41a1e2061512203d0ef99d2e236b58ba0792ea9de994b2cd3526b58d1d9e`, start 2026-12-22T15:12:46Z, end 2026-12-22T15:12:59Z, exit 0.
+  - Format: custom (`-Fc`). Database: p222_test_db (2 tables, 2+2 rows).
+- **RPO:** Not measured. UNVERIFIED.
 
-Execution must stop immediately if any of the following occurs:
+### TM-04 — Outbox State Preservation (P-06): PASS WITH CONDITIONS
 
-1. Environment identity uncertain.
-2. Permission denied that cannot be resolved.
-3. Connection count approaches 20.
-4. Any application object touched.
-5. Unexpected error (version mismatch, archive corruption).
-6. Cleanup fails.
-7. Any transaction identity uncertain during drain.
-8. No safe test publication destination available (TM-05/TM-06 marked UNVERIFIED, not executed).
-9. Path B requires new service/fork or cost without separate approval.
+- **Prerequisites:** Test database with Outbox table; restore-point backup available. Met.
+- **Operations:** Pre-restore Outbox snapshot recorded; restore from restore-point backup; post-restore comparison.
+- **PASS criteria met:** Outbox state after restore matches restore-point backup exactly. No pending events lost. No published events reverted to pending.
+- **Evidence:**
+  - Pre-restore: 2 rows (id 1 pending, id 2 published), event IDs `7f4f1e22-...` and `a2153b46-...`.
+  - Post-restore: identical (2 rows, same event IDs, statuses, payloads).
+  - Restore command: `pg_restore --no-owner --no-acl -d p222_restore_db restorepoint_backup.dump`, exit 0, start 2026-12-22T15:13:11Z, end 2026-12-22T15:13:18Z.
+- **Limitation:** Synthetic Outbox table, not the application's real Outbox. Real application Outbox preservation remains UNVERIFIED.
 
-## 10. Result Placeholders (To Be Filled After Approved Execution)
+### TM-05 — External Publication History Consistency (P-07): UNVERIFIED
 
-| Test | Status | Notes |
-|---|---|---|
-| TM-01 | PENDING | — |
-| TM-02 | PENDING | — |
-| TM-03 | PENDING | — |
-| TM-04 | PENDING | — |
-| TM-05 | PENDING | — |
-| TM-06 | PENDING | — |
-| TM-07 | PENDING | — |
-| TM-08 | PENDING | — |
-| TM-09 | PENDING | — |
-| TM-10 | PENDING | — |
-| TM-11 | PENDING | — |
-| TM-12 | PENDING | — |
-| IC-1 | PENDING | — |
-| IC-2 | PENDING | — |
-| IC-3 | PENDING | — |
-| IC-4 | PENDING | — |
+- **Reason:** No safe, independent test publication destination available. Production Telegram/public channels are out of scope. Test could not be executed without side effects on real users.
+- **Stop condition triggered:** No safe test destination → UNVERIFIED (not executed).
 
-## 11. Current Architecture Status (Unchanged)
+### TM-06 — Duplicate Publication Prevention (P-08): UNVERIFIED
 
-- Candidate C: BLOCKED.
-- Option C: RECOMMENDED WITH CONDITIONS.
-- V9.3, V8.4, Outbox, Phase A: untouched.
+- **Reason:** Same as TM-05. No safe test publication destination. Duplicate and lost publication criteria could not be measured.
+- **Stop condition triggered:** No safe test destination → UNVERIFIED (not executed).
 
-## 12. Awaiting Approval
+### TM-07 — Restore Timing (P-09): PASS WITH CONDITIONS
 
-No test, connection, or operational action will be performed until explicit approval for P2.22 execution is given. This report contains only the plan and prerequisites.
+- **Operations:** `pg_restore` on synthetic dataset (2 tables, 4 rows total).
+- **Evidence:**
+  - Restore 1: exit 0, 2026-12-22T15:13:11Z → 15:13:18Z (~7 sec).
+  - Independent re-run (TM-12): exit 0, 2026-12-22T15:15:09Z → 15:15:16Z (~7 sec).
+- **Limitation:** Dataset is minimal (not production-size). Production restore timing remains UNVERIFIED. `--single-transaction` timing not separately measured on a large dataset.
 
-Publication details (to be completed after execution and approval):
+### TM-08 — Validation Procedure (P-10): PASS WITH CONDITIONS
 
-- File: `docs/audits/phase_b1_p2_22_consolidated_maintenance_proof.md`
-- Branch: `review/phase-b1-p2-22-consolidated-maintenance-proof`
-- Parent: `a9240136bccc61d11d3c9ddfff68ef1db9a828d1`
+- **Operations:** After restore, row counts compared, checksums compared, referential integrity checked.
+- **Evidence:**
+  - Row counts: main_table 2, outbox 2 (match source).
+  - Checksum (md5 of outbox rows): source `f9552f14c6ad023bc1f58bd1bcc1a298` = restored `f9552f14c6ad023bc1f58bd1bcc1a298`.
+  - Constraints present: 7 constraints on outbox (PK, unique event_id, check status, not-nulls).
+- **Limitation:** Synthetic data only. Validation on production-size dataset with all object types remains UNVERIFIED.
+
+### TM-09 — Mid-Restore Transactional Rollback (P-11): PASS
+
+- **Prerequisites:** Test database with initial state; custom-format archive. Met.
+- **Operations:** Target `p222_rollback_db` contained `zzz_existing_tbl` (1 row). Source archive contained `aaa_new_tbl` (new) and `zzz_existing_tbl` (conflict). `pg_restore --single-transaction --no-owner --no-acl` executed.
+- **Evidence:**
+  - Restore exit code: 1.
+  - Error: `ERROR: relation "zzz_existing_tbl" already exists` (failure after `aaa_new_tbl` DDL would have executed first per TOC order).
+  - Post-rollback inventory: only `zzz_existing_tbl` (public schema). `aaa_new_tbl` count = 0.
+  - Row count in `zzz_existing_tbl`: 1 (unchanged).
+  - Start: 2026-12-22T15:14:07Z, end: 2026-12-22T15:14:12Z.
+- **Conclusion:** Transaction rolled back all partially-created objects. Mid-restore rollback proven on Path A.
+
+### TM-10 — Backup Restoration (P-12): PARTIAL (not full PASS)
+
+- **Scenario (a) — restore fails before completion, then restore from restore-point backup:** Proven via TM-09 (restore failed with exit 1; state unchanged; subsequent restore from `restorepoint_backup.dump` succeeded on `p222_scenario_a_db`, exit 0, resulting in test_schema tables present).
+- **Scenarios (b)-(d):** Not executed (validation-fail rollback, revert to safety backup, post-restore-point write recovery). Only scenario (a) evidenced.
+- **Result:** PARTIAL. Full TM-10 requires all four scenarios. Marked UNVERIFIED for complete P-12 until (b)-(d) are executed.
+
+### TM-11 — Post-Backup Data Recovery (P-13): UNVERIFIED
+
+- **Operations:** Investigated WAL/PITR availability on Aiven.
+- **Evidence:**
+  - `archive_mode = on`, `wal_level = logical`, `max_replication_slots = 20`, `max_wal_senders = 20`.
+  - Replication slots: 0 (none configured).
+  - Available extensions: `pg_walinspect` only. No PITR/recovery extension accessible.
+- **Conclusion:** No accessible WAL replay or PITR method for Path A logical restore on this Aiven instance. Post-backup data recovery remains UNVERIFIED. (Service-level PITR is Path B, not executed.)
+
+### TM-12 — Test Independence Verification: PASS
+
+- **Operations:** Each test used a freshly created database (p222_test_db, p222_restore_db, p222_rollback_db, p222_scenario_a_db, p222_indep_db). All test databases dropped after use.
+- **Evidence:** Independent re-run of restore on `p222_indep_db` (fresh) produced exit 0 and 2 outbox rows, consistent with prior runs. Cleanup verified: no `p222%` databases remain. `defaultdb` table count = 14 (unchanged).
+- **Conclusion:** Test independence proven for executed tests.
+
+## 5. Cleanup Verification
+
+| Item | Result |
+|---|---|
+| Test databases dropped | p222_test_db, p222_restore_db, p222_src_db, p222_rollback_db, p222_scenario_a_db, p222_indep_db — all dropped |
+| Remaining p222% databases | none |
+| defaultdb table count | 14 (unchanged) |
+| Backup files | stored in /tmp (not committed) |
+
+## 6. IC Criteria Assessment
+
+- **IC-1 (Outbox state preserved):** PASS WITH CONDITIONS — proven on synthetic Outbox (TM-04). Real application Outbox remains UNVERIFIED.
+- **IC-2 (External publication history consistent):** UNVERIFIED — no safe test publication destination.
+- **IC-3 (No duplicate publication):** UNVERIFIED — no safe test publication destination.
+- **IC-4 (No lost events):** UNVERIFIED — depends on IC-2/IC-3 and TM-11 (UNVERIFIED).
+
+## 7. Architecture Result and Next Step
+
+- **Candidate C:** BLOCKED (unchanged). Fencing, drain, validator gaps, rollback-reversible DROP, and Aiven ownership remain unproven.
+- **Option C:** RECOMMENDED WITH CONDITIONS (unchanged). Path A feasibility strengthened (restore, rollback, validation proven on synthetic data), but write cessation, drain, RPO, publication safety, and Path B remain unproven.
+- **V9.3, V8.4, Outbox, Phase A:** untouched.
+- **defaultdb:** unchanged (14 tables).
+
+Remaining work for full Option C approval: TM-01, TM-02, TM-03 (RPO), TM-05, TM-06, TM-10 (scenarios b-d), TM-11, and IC-2..IC-4. These require application workers, a safe test publication destination, and (for Path B) separate approval.
+
+## 8. Publication
+
+Only `docs/audits/phase_b1_p2_22_consolidated_maintenance_proof.md` is committed on branch `review/phase-b1-p2-22-consolidated-maintenance-proof`. Merge and deploy are not performed.
 
 🤖 Generated with Freebuff
 Co-Authored-By: Freebuff <noreply@freebuff.com>
