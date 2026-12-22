@@ -85,10 +85,10 @@ Stop all workers (controlled drain), restore into the target database, validate,
 | Criterion | Status | Notes |
 |---|---|---|
 | Data Loss Prevention | PASS WITH CONDITIONS | If all writes stopped before restore and drain verified; no concurrent writes during restore window |
-| Duplicate Publication Prevention | PASS | No concurrent writes if all workers stopped; no fencing needed |
+| Duplicate Publication Prevention | PASS WITH CONDITIONS | Stopping workers alone does not guarantee no duplicate publication. Outbox state and external publication history must be preserved and verified. If evidence is insufficient, mark UNVERIFIED. |
 | Rollback | PASS WITH CONDITIONS | Restore from backup if validation fails; but downtime extends; backup must be current |
 | Crash Recovery | PASS WITH CONDITIONS | If crash during restore, rollback restore transaction; long window increases exposure |
-| Aiven Compatibility | PASS WITH CONDITIONS | Aiven supports pg_restore into live DB; backup/restore documented; in-place service restore not available (fork only) but pg_restore operates on live DB |
+| Aiven Compatibility | PASS WITH CONDITIONS | Aiven Managed Restore/Fork (service-level) is distinct from direct pg_restore execution into an existing database. Managed Restore/Fork is documented by Aiven. Direct pg_restore into an existing database requires permissions and capabilities that are UNVERIFIED on this instance. Do not assume definitive support without sufficient evidence. |
 | Application Changes | LOW | No fencing code; no ownership transfer chain; just stop/start workers |
 | Operational Complexity | LOW-MODERATE | Drain + restore + validate + reopen; standard PostgreSQL procedures |
 | Expected Downtime | HIGH | Maintenance window; duration depends on restore size and validation time |
@@ -109,12 +109,40 @@ Stop all workers (controlled drain), restore into the target database, validate,
 - Long restore: if restore takes hours, the maintenance window must accommodate.
 - Rollback: if restore fails, revert to previous state (backup) — extends downtime.
 
+### Backup Freshness and RPO
+
+The backup used for restore must be distinguished from any precautionary pre-operation backup. The required sequence is:
+
+1. Stop all writes (application-level write cessation).
+2. Drain (terminate sessions, verify empty pg_stat_activity + no prepared transactions).
+3. Take the restore-point backup (this is the restore source; it captures state after drain).
+4. Restore from that backup into the target.
+5. Validate restored data.
+6. Reopen service.
+
+Data written after the restore-point backup is preserved only if it was captured in that backup. Any write that occurs after the backup point but before service reopen is lost unless it is separately captured or replayed. The Recovery Point Objective (RPO) is therefore determined by the gap between the last backup and the restore point. **RPO is UNVERIFIED** — no measurement of backup frequency or restore-point timing exists in the available evidence.
+
+### Duplicate Publication Safety
+
+Stopping workers alone does not guarantee no duplicate publication. The following must be verified:
+- Outbox state (pending events, published events, retry state) must be preserved in the restored backup.
+- External publication history (what has already been published to downstream consumers) must be consistent with the restored Outbox state.
+- If the restore reverts the Outbox to an earlier state, events published after the backup point may be re-published (duplicate publication).
+
+If evidence on Outbox state preservation and external publication history consistency is insufficient, duplicate publication safety is **UNVERIFIED**.
+
+### Aiven / pg_restore Clarification
+
+Aiven Managed Restore/Fork (service-level) is a distinct capability from direct `pg_restore` execution into an existing database:
+- **Managed Restore/Fork**: Aiven creates a new service from a backup. This is documented by Aiven. The new service has a new connection string.
+- **Direct pg_restore into existing DB**: Requires `CREATE` privilege on the target database/schema, sufficient connection slots, and compatible ownership. These permissions and limitations are **UNVERIFIED** on this instance. Do not assume definitive support.
+
 ## 6. Comparative Decision Matrix
 
 | Criterion | Option A (Candidate C) | Option B (Separate Service) | Option C (Maintenance Window) |
 |---|---|---|---|
 | Data Loss Prevention | PASS WITH CONDITIONS | PASS WITH CONDITIONS | PASS WITH CONDITIONS |
-| Duplicate Publication Prevention | PASS WITH CONDITIONS | PASS WITH CONDITIONS | PASS |
+| Duplicate Publication Prevention | PASS WITH CONDITIONS | PASS WITH CONDITIONS | PASS WITH CONDITIONS |
 | Rollback | PASS WITH CONDITIONS | PASS WITH CONDITIONS | PASS WITH CONDITIONS |
 | Crash Recovery | PASS | PASS WITH CONDITIONS | PASS WITH CONDITIONS |
 | Aiven Compatibility | PASS WITH CONDITIONS | PASS WITH CONDITIONS | PASS WITH CONDITIONS |
@@ -135,13 +163,13 @@ Stop all workers (controlled drain), restore into the target database, validate,
 
 2. **Aiven connection limits (all options):** Small plans (20 connections) constrain drain coordination and restore operations.
 
-3. **max_prepared_transactions = 0 (all options):** Prepared transactions disabled by default. If any option requires 2PC, a service restart is needed.
+3. **max_prepared_transactions = 0:** Only relevant for options that actually require two-phase commit (2PC). Option A (Candidate C) may require 2PC for fenced transactions. Options B and C do not inherently require 2PC. If 2PC is needed, a service restart is required to change this setting. UNVERIFIED whether any option in this assessment requires 2PC.
 
 4. **Backup currency (Option C):** The maintenance window restore depends on a current backup. If the backup is stale, data loss occurs for writes between backup and restore.
 
 5. **Cutover coordination (Option B):** Ensuring all application instances switch to the new service simultaneously is unproven and complex.
 
-6. **SQL transformation (all options):** If restore requires schema/table rename, the SQL transformation challenges from P2.10/P2.11 apply (text-based references break).
+6. **SQL transformation:** Only relevant for restore paths that require schema or table rename. Option A (Candidate C) requires schema rename. Option B may require rename if restoring into a differently-named schema. Option C may require rename only if the restore target schema differs from the source. The SQL transformation challenges from P2.10/P2.11 apply (text-based references break) only where rename is required.
 
 ## 8. Recommended Architecture
 
@@ -151,15 +179,16 @@ Option C is the most practical alternative because:
 1. It has the lowest implementation effort (no fencing code, no ownership transfer chain, no cutover coordination).
 2. It avoids all unproven Aiven capabilities (SET ROLE, ALTER OWNER TO, REASSIGN OWNED).
 3. It relies on standard PostgreSQL restore procedures (pg_restore, transactional DDL).
-4. It eliminates the duplicate publication risk entirely (no concurrent writes).
+4. It reduces the duplicate publication risk by stopping all writes during the restore window, but does not eliminate it: Outbox state and external publication history must be preserved and verified (see §5 Duplicate Publication Safety).
 5. The main condition (verified drain) is simpler than Candidate C's multi-component drain because no fencing or generation management is needed.
 
 **Conditions for implementation:**
 1. Drain procedure must be verified end-to-end on a non-production instance (stop workers → terminate sessions → verify empty pg_stat_activity + no prepared xacts).
-2. Backup freshness must be guaranteed (backup taken immediately before maintenance window, or WAL-based PITR used).
+2. Backup freshness must be guaranteed: the restore-point backup is taken after drain and before restore. RPO is UNVERIFIED. A precautionary pre-operation backup (if taken) is distinct from the restore-point backup and must not be confused with it. Post-backup data preservation depends on completing restore before new writes occur.
 3. Rollback procedure must be documented and tested (restore from previous backup if validation fails).
 4. Maintenance window duration must be estimated from actual restore timing on a representative dataset.
 5. SQL transformation (if rename required) must follow P2.10/P2.11 recommendations (dump + sed with verification, or in-place rename with text fixup).
+6. Duplicate publication safety must be verified: Outbox state and external publication history must be consistent with the restored backup. If insufficient evidence, mark UNVERIFIED and do not proceed.
 
 **Option B** is a viable alternative if downtime must be minimized and the cutover coordination challenge is acceptable. It should be evaluated separately if Option C's downtime is unacceptable.
 
