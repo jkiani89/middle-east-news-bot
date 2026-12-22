@@ -181,5 +181,3 @@ Only `docs/audits/phase_b1_p2_16_candidate_c_final_architecture_decision.md` is 
 
 🤖 Generated with Freebuff
 Co-Authored-By: Freebuff <noreply@freebuff.com>
-EOF
-echo "written"
