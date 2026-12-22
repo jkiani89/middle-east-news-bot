@@ -1,9 +1,9 @@
-# Phase B-1 — Trust Anchor and Backup Ledger Design V9.2 (Final Corrections after Independent Review)
+# Phase B-1 — Trust Anchor and Backup Ledger Design V9.3 (Corrections after Independent Review)
 
 Status: Read-only design and feasibility assessment — NOT implementation authorization; NOT final approval
 Repository: jkiani89/middle-east-news-bot
-Review branch: review/phase-b1-trust-anchor-v9.2
-Review baseline commit: 9050a5b965564d1974e05dea95b49b35977a13a7
+Review branch: review/phase-b1-trust-anchor-v9.3
+Review baseline commit: 4be9c024f8cfda5c5032111c582ad89dd359a952
 Parent of review baseline: 335e18958bda3dd5624ae2d394d368a7f2f5ffff
 Related documents:
 - docs/audits/phase_b1_outbox_schema_design_v8_4.md
@@ -17,7 +17,7 @@ Evidence classes used: VERIFIED IN CODE, VERIFIED IN DOCUMENTATION, VERIFIED LOC
 
 ## 1. Purpose and Result
 
-V9.2 applies the six corrections requested after independent review of V9.1. It keeps the V9.1 architecture, but removes ambiguity in revocation, restore/revocation serialization, anchor sequencing, anti-rollback, canonicalization, and backup ID collision handling.
+V9.3 applies the six corrections requested after independent review of V9.2. It keeps the V9.1 architecture, but removes ambiguity in revocation, restore/revocation serialization, anchor sequencing, anti-rollback, canonicalization, and backup ID collision handling.
 
 Core results:
 
@@ -34,11 +34,12 @@ Core results:
 
 | Item | Value |
 |---|---|
-| Review branch | review/phase-b1-trust-anchor-v9.2 |
-| Review baseline commit | 9050a5b965564d1974e05dea95b49b35977a13a7 |
-| Parent of review baseline | 335e18958bda3dd5624ae2d394d368a7f2f5ffff |
+| Review branch | review/phase-b1-trust-anchor-v9.3 |
+| Review baseline commit | 4be9c024f8cfda5c5032111c582ad89dd359a952 |
+| Parent of review baseline | 9050a5b965564d1974e05dea95b49b35977a13a7 |
 | V9.1 file SHA-256 | de6f3191302e26e4a08fe6ee45f8eb6382c8db2457f3116686798ecabd0f209f |
 | V9.1 line count | 771 |
+| V9.2 file SHA-256 | 2281ea0fb4f31c2ccb5aae20cbdcb482046c6cb240e1df5852e3e8ffe24af481 |
 | V8.4 SHA-256 | bee54dad7c508de575068aad567b34fb8288f1ae1b17bd635c6ab45409d9cdad |
 | Local validation report SHA-256 | c26b1a23b45ee4d4933f7e3d555ded0cd71ffe4ba49832fc5f6d108726751b79 |
 | phase_a_evidence.patch SHA-256 | f33464e6c9184377d82f9442f63640e4cffd08f585cd15f9709ad63031ca1c3c |
@@ -247,6 +248,8 @@ This string and hash are versioned. A future anchor version must define a new ge
 
 ### 9.3 Anchor Test Vector: Revocation Intent
 
+These two records are hash-chain test vectors only. They do not represent a complete backup lifecycle. A complete operational revocation example would also include the initial valid checkpoint created before `backup_valid` was revoked.
+
 Canonical input:
 
 `{"actor":"b1_revocation_service","anchor_id":"55555555-6666-7777-8888-999999999999","anchor_record_type":"revocation_intent","anchor_seq":1,"backup_id":"11111111-2222-4333-8444-555555555555","canonicalization_version":"jcs-rfc8785-v1","created_at":"2026-12-22T00:00:02Z","domain":"trust-anchor-record-v1","hash_algorithm":"sha-256","ledger_event_hash":"04dd0cbb8cc8138734964e0bc819671247ec1c69d2e370dac6a0868314f6e0c5","ledger_event_seq":6,"ledger_root_or_latest_hash":"04dd0cbb8cc8138734964e0bc819671247ec1c69d2e370dac6a0868314f6e0c5","previous_anchor_hash":"2c2f94657be4ef3475057a47536e1d8a91e8eae434d8558e27bd6a4fa74ebe75","reason_code":"backup_hash_mismatch","revocation_intent_id":"66666666-7777-8888-9999-aaaaaaaaaaaa"}`
@@ -406,9 +409,11 @@ Step-level behavior:
 | Step | Operation | Data written | Read-back | Success state | Failure state | Retry | Duplicate |
 |---|---|---|---|---|---|---|---|
 | 1 | Detect condition | None | None | Continue | Stop | Restart detection | Not applicable |
-| 2 | Write revocation intent | Anchor intent record | Anchor durable read | `revocation_pending` | `unknown` | Retry same intent ID | Match fields or fail closed |
-| 3 | Append invalid event | Ledger event | Ledger durable read | `revocation_recorded` | `unknown` | Retry same event ID | Match fields or fail closed |
-| 4 | Write final checkpoint | Anchor checkpoint | Anchor durable read | `revocation_effective`, then `invalid` | `unknown` | Retry same checkpoint ID | Match fields or fail closed |
+| 2 | Generate operation and intent IDs | None | None | Continue | Stop | Reuse generated IDs | Match or fail closed |
+| 3 | Write revocation intent | Anchor intent record | Anchor durable read | `revocation_pending` | `unknown` | Retry same intent ID | Match fields or fail closed |
+| 4 | Append invalid event | Ledger event | Ledger durable read | `revocation_recorded` | `unknown` | Retry same event ID | Match fields or fail closed |
+| 5 | Write final checkpoint | Anchor checkpoint | Anchor durable read | `revocation_effective`, then `invalid` | `unknown` | Retry same checkpoint ID | Match fields or fail closed |
+| 6 | Derive invalid state | None | Ledger and anchor re-read | `invalid` | `unknown` | Re-run derivation | Not applicable |
 
 Crash matrix:
 
@@ -458,10 +463,19 @@ Restore and revocation for the same `backup_id` must not both receive conflictin
 Proposed coordination record, stored in an independent store:
 
 - backup_id
-- gate_state: `open` or `blocked`
+- gate_state: `open`, `held`, or `blocked`
 - holder_id
 - lease_expiry
 - record_version
+- fencing_token
+
+State definitions:
+
+- `open`: no restore or revocation operation holds the gate.
+- `held`: a restore operation holds a lease that has not expired.
+- `blocked`: revocation holds the gate. No restore lease can be acquired.
+
+A `held` record is valid only while `lease_expiry` is in the future. An expired `held` record does not authorize restore.
 
 Restore protocol:
 
@@ -490,6 +504,15 @@ Expired lease:
 
 - An expired lease is not a valid restore authorization.
 - Restore must re-acquire the gate.
+- A restore operation that started with an expired lease must abort before applying data.
+
+Fencing token:
+
+- Every successful gate acquisition returns a `fencing_token`.
+- The token is bound to `holder_id`, `record_version`, and `lease_expiry`.
+- Restore must present the fencing token at the final gate check and at the point of application.
+- If the gate version changed or the lease expired, the old token is invalid.
+- Without a fencing token, or an equivalent primitive that prevents an old lease holder from acting, race-safe serialization is BLOCKED.
 
 Final decision point:
 
@@ -676,7 +699,9 @@ SHA-256 of the exact bytes above, without trailing newline:
 
 Status: VERIFIED LOCALLY for the exact byte string above.
 
-### 14.9 Test Vector: Trust Anchor Record
+### 14.9 Legacy Test Vector: V9.1 Trust Anchor Record (Not V9.2 Schema)
+
+This vector uses the older V9.1 anchor schema. It is retained for hash verification only. It is not a valid test vector for the V9.2 anchor schema defined in §9 and §14.6.
 
 Canonical input:
 
@@ -860,6 +885,13 @@ Timestamp alone is not sufficient for uniqueness.
 - If the object exists but the ledger does not, the state is `blocked` and no overwrite is allowed.
 - If a UUID collision occurs, the operation stops and fails closed.
 
+### 17.5 Atomic Uniqueness Primitive
+
+- The ledger must enforce `backup_id` uniqueness with an atomic primitive, such as a unique constraint, unique index, or compare-and-swap.
+- Conditional object writes prevent overwrite, but they do not reserve a ledger ID.
+- If no atomic primitive is verified, `backup_id` uniqueness is BLOCKED.
+- A concurrent duplicate insert must fail closed and must not create a second logical backup.
+
 ## 18. Remote File Hash Verification
 
 Upload success is not proof of integrity.
@@ -1015,6 +1047,8 @@ V9.2 is acceptable as a read-only design when all of these are true:
 12. Verified and unverified claims are separated.
 13. V8.4 remains unchanged.
 14. No implementation or Production change is authorized.
+15. Restore gate defines fencing or remains BLOCKED.
+16. Backup ID uniqueness defines an atomic primitive or remains BLOCKED.
 
 ## 25. Status Matrix
 
@@ -1024,7 +1058,8 @@ V9.2 is acceptable as a read-only design when all of these are true:
 | Backup Ledger architecture | DESIGN READY |
 | Hash chain model | DESIGN READY, with stated limitation |
 | Trust Anchor architecture | DESIGN READY |
-| Anchor sequence and hash chain | DESIGN READY |
+| Anchor schema and hash chain definition | DESIGN READY |
+| Anchor sequence atomic allocation | BLOCKED (requires verified atomic primitive) |
 | Independence requirements | DESIGN READY |
 | Read-back protocol | DESIGN READY |
 | Backup validity state machine | DESIGN READY |
@@ -1087,10 +1122,12 @@ New decisions only (OD-46+). OD-1 through OD-45 remain unchanged.
 | OD-61 | Anti-rollback witness | Strong rollback detection requires an independent witness. Without one, anti-rollback is detection-limited. | OWNER APPROVAL REQUIRED |
 | OD-62 | Canonical numeric limits | Sequence fields use safe integers only. Larger values require decimal strings or a new schema version. | DESIGN DECIDED |
 | OD-63 | Atomic overwrite prevention | Conditional object writes are required. If unavailable, the path is UNVERIFIED or BLOCKED. | OWNER APPROVAL REQUIRED |
+| OD-64 | Restore gate fencing | A fencing token or equivalent primitive is required to prevent an expired lease holder from applying restore. | OWNER APPROVAL REQUIRED |
+| OD-65 | Ledger atomic uniqueness | `backup_id` uniqueness requires an atomic ledger primitive. Without one, the path is BLOCKED. | OWNER APPROVAL REQUIRED |
 
 ## 28. Final Status
 
-Overall: DESIGN REVISION COMPLETE (bounded V9.2 final corrections).
+Overall: DESIGN REVISION COMPLETE (bounded V9.3 corrections after independent review).
 
 Status by area:
 
@@ -1099,7 +1136,8 @@ Status by area:
 | Trust model and threat analysis | DESIGN READY |
 | Backup Ledger architecture | DESIGN READY |
 | Trust Anchor architecture | DESIGN READY |
-| Anchor sequence and hash chain | DESIGN READY |
+| Anchor schema and hash chain definition | DESIGN READY |
+| Anchor sequence atomic allocation | BLOCKED (requires verified atomic primitive) |
 | Independence requirements | DESIGN READY |
 | Read-back protocol | DESIGN READY |
 | Backup validity state machine | DESIGN READY |
