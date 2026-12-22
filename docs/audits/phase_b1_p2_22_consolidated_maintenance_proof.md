@@ -21,7 +21,40 @@ This phase will execute TM-01 through TM-12 and verify IC-1 through IC-4 in a co
 | Candidate C | BLOCKED |
 | Option C | RECOMMENDED WITH CONDITIONS |
 
-## 4. Environment Prerequisites (Must Be Verified Before Execution)
+## 4. Operational Boundaries (Non-Negotiable)
+
+### 4.1 Database boundary
+
+- `defaultdb` (14 application tables in `public` schema) is the application database. It is **never** the target of Restore, Cleanup, DDL, or DML during P2.22.
+- All Restore, Cleanup, and test data operations target only an independent test database (e.g., `restore_test_db` or a uniquely named per-test database).
+- TM-01 (Write Cessation) and TM-02 (Drain) observe non-production application workers writing to `defaultdb` in read/observe mode only. No write is issued to `defaultdb` by the test.
+- TM-03..TM-12 operate only on the independent test database and its backups. None touch `defaultdb`.
+- If any step cannot guarantee this boundary, that step stops and is marked UNVERIFIED.
+
+### 4.2 Worker identification, stop, and restart
+
+- Non-production workers must be identified by process name, host, and environment tag before any action.
+- Identification evidence: process list, environment configuration, and application write counter baseline.
+- Stop: only the identified non-production worker processes are stopped. No other process is touched.
+- Restart: the same worker processes are restarted after the test. Restart is verified by process presence and successful write-counter increment.
+- Write cessation proof requires more than a counter: (a) worker processes stopped and confirmed absent, (b) no new sessions from the application user in `pg_stat_activity`, (c) write counter unchanged for the observation period, (d) application audit log (if available) shows no new writes.
+- If worker identity is uncertain, TM-01/TM-02 stop and are marked UNVERIFIED.
+
+### 4.3 Backup and Restore scope (Path A and Path B)
+
+Path A — Logical (`pg_dump` / `pg_restore`):
+- Source: independent test database only.
+- Backup target: local archive file (custom format). Time, size, checksum recorded.
+- Restore target: a fresh independent test database (never `defaultdb`).
+- Scope of effect: only the test database and its objects.
+
+Path B — Aiven Managed Backup/Restore:
+- Source: independent test database or service-level backup per documentation.
+- Restore target: determined from service documentation (same service in-place, or new service/fork).
+- Scope of effect: documented per path; any new service/fork creation requires separate approval.
+- No new service, fork, or cost-incurring operation without separate approval. If required, stop and mark UNVERIFIED.
+
+### 4.4 Environment Prerequisites (Must Be Verified Before Execution)
 
 1. Instance confirmed non-production by user (explicit confirmation required).
 2. Host: pg-2f0e4f1c-newsbot-db.e.aivencloud.com, port 27362 (must be re-verified).
