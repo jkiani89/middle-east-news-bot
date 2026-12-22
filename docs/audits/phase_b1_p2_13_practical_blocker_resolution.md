@@ -182,7 +182,7 @@ COMMIT;
 
 | Scenario | Behavior | Recovery |
 |---|---|---|
-| Coordinator disconnect during generation bump | Generation may be partially incremented; rename may or may not have committed | Re-query generation table and schema state; do not assume |
+| Coordinator disconnect during generation bump | If generation update and schema rename are in the same transaction and same database, both commit or both roll back; the commit result may be unknown to the coordinator. Recovery must re-read generation and schema state from the database. This guarantee holds only within that single transaction boundary. | Re-query generation table and schema state; do not assume |
 | Uncertain commit result (timeout, partition) | Client cannot determine if commit succeeded | Re-query database state before proceeding; do not retry blindly |
 | Old worker with cached prepared statement | If prepared statement writes directly (bypassing fenced path), fencing is bypassed | Revoke direct write privileges; ensure all writes go through fenced interface |
 | Role with direct table write access | Bypasses fencing entirely | Revoke INSERT/UPDATE/DELETE from application roles; grant only EXECUTE on fenced functions |
@@ -234,7 +234,8 @@ Candidate C involves three roles with distinct responsibilities:
 
 2. **`ALTER ... OWNER TO new_owner` (per-object)**: Changes ownership of a specific object. Requires:
    - The executing role must be the current owner (or inherit ownership privileges) and must be able to `SET ROLE` to the new owning role.
-   - The new owning role must have `CREATE` privilege on the target schema. [PostgreSQL 18 ALTER TABLE, DDL privileges]
+   - For `ALTER TABLE ... OWNER TO`: the new owning role must have `CREATE` privilege on the schema containing the table. [PostgreSQL 18 ALTER TABLE, DDL privileges]
+   - For `ALTER SCHEMA ... OWNER TO`: the new owning role must have `CREATE` privilege on the database. [PostgreSQL 18 ALTER SCHEMA, DDL privileges]
    - On Aiven: Not documented as an `avnadmin` capability.
 
 **SET ROLE requirement:**
