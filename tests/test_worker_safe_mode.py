@@ -30,6 +30,18 @@ def test_safe_mode_rejected_in_production():
         Settings(_env_file=None, app_env="production", worker_safe_mode=True, database_url="postgresql+asyncpg://u:p@h:5432/db")
 
 
+def test_safe_mode_rejected_in_production_with_whitespace():
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, app_env="  Production  ", worker_safe_mode=True, database_url="postgresql+asyncpg://u:p@h:5432/db")
+
+
+def test_safe_mode_rejected_in_production_case_insensitive():
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, app_env="PRODUCTION", worker_safe_mode=True, database_url="postgresql+asyncpg://u:p@h:5432/db")
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, app_env="Production", worker_safe_mode=True, database_url="postgresql+asyncpg://u:p@h:5432/db")
+
+
 def test_safe_mode_allowed_in_non_production():
     s = Settings(_env_file=None, app_env="development", worker_safe_mode=True, database_url="postgresql+asyncpg://u:p@h:5432/db")
     assert s.worker_safe_mode is True
@@ -106,9 +118,11 @@ async def test_publish_daily_card_photo_suppressed_in_safe_mode(monkeypatch):
 
     bot = MagicMock()
     bot.send_message = AsyncMock()
+    bot.send_photo = AsyncMock()
     result = await publish_daily_card_photo(b"img", "cap", bot=bot, dry_run=False)
     assert result == []
     bot.send_message.assert_not_called()
+    bot.send_photo.assert_not_called()
 
 
 @pytest.mark.asyncio

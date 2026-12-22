@@ -225,7 +225,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _reject_safe_mode_in_production(self) -> "Settings":
         """Fail closed: safe-test mode must never run in production."""
-        if self.worker_safe_mode and str(self.app_env).lower() == "production":
+        if self.worker_safe_mode and str(self.app_env).strip().lower() == "production":
             raise ValueError("worker_safe_mode cannot be enabled when APP_ENV is production")
         return self
 
