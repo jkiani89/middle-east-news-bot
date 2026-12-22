@@ -1,0 +1,35 @@
+Output format is unaligned.
+Field separator is "|".
+CONSTRAINT|app_schema|customers_created_at_not_null on customers|b1_owner|
+CONSTRAINT|app_schema|customers_customer_id_not_null on customers|b1_owner|
+CONSTRAINT|app_schema|customers_name_not_null on customers|b1_owner|
+CONSTRAINT|app_schema|customers_pkey on customers|b1_owner|
+CONSTRAINT|app_schema|extra_audit_id_not_null on extra_audit|b1_owner|
+CONSTRAINT|app_schema|extra_audit_pkey on extra_audit|b1_owner|
+CONSTRAINT|app_schema|orders_order_id_not_null on orders|b1_owner|
+CONSTRAINT|app_schema|orders_pkey on orders|b1_owner|
+EXTENSION|plpgsql|plpgsql 1.0|fbd725248e6facd8ede35ef395|
+RELATION|app_schema|customers [r]|b1_owner|
+RELATION|app_schema|customers_pkey [i]|b1_owner|
+RELATION|app_schema|extra_audit [r]|b1_owner|
+RELATION|app_schema|extra_audit_id_seq [S]|b1_owner|
+RELATION|app_schema|extra_audit_pkey [i]|b1_owner|
+RELATION|app_schema|legacy_view [v]|b1_owner|
+RELATION|app_schema|orders [r]|b1_owner|
+RELATION|app_schema|orders_pkey [i]|b1_owner|
+SCHEMA|app_schema|app_schema|b1_owner|
+SCHEMA|public|public|pg_database_owner|{pg_database_owner=UC/pg_database_owner,=U/pg_database_owner}
+TYPE|app_schema|customers|b1_owner|
+TYPE|app_schema|extra_audit|b1_owner|
+TYPE|app_schema|legacy_view|b1_owner|
+TYPE|app_schema|orders|b1_owner|
+COUNTS
+schemas|2
+relations|8
+functions|0
+types|4
+constraints|8
+triggers|0
+extensions|1
+customers|1
+orders|1

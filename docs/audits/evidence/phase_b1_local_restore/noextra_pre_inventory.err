@@ -1,0 +1,12 @@
+psql:b1test/inventory.sql:39: ERROR:  relation "app_schema.customers" does not exist
+LINE 1: SELECT 'customers', count(*) FROM app_schema.customers;
+                                          ^
+psql:b1test/inventory.sql:40: ERROR:  relation "app_schema.orders" does not exist
+LINE 1: SELECT 'orders', count(*) FROM app_schema.orders;
+                                       ^
+psql:b1test/inventory.sql:41: ERROR:  relation "reporting_schema.daily_summary" does not exist
+LINE 1: SELECT 'daily_summary', count(*) FROM reporting_schema.daily...
+                                              ^
+psql:b1test/inventory.sql:42: ERROR:  relation "app_schema.order_seq" does not exist
+LINE 1: SELECT 'order_seq_last_value', last_value FROM app_schema.or...
+                                                       ^
