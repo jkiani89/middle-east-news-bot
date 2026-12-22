@@ -98,7 +98,7 @@ PostgreSQL `PREPARE` parses, analyzes, and rewrites the SQL at creation time. Po
 
 The docs do not spell out the exact post-rename result for a prepared statement. Because it is re-analyzed from query text, a statement using the old table/schema name would ordinarily be expected to fail unless that name resolves to another object. The docs do not explicitly state that prepared-statement relation references are stored by OID rather than name. [PostgreSQL 18 PREPARE, parser stage]
 
-Finding: Prepared statements may survive a rename at the session level but will fail on re-execution if the old name no longer resolves. They do not silently redirect to the renamed object.
+Finding: Prepared statements are re-analyzed and re-planned after relevant DDL changes. A prepared statement that explicitly references the old schema name may fail on re-execution if that name no longer resolves. A prepared statement using an unqualified name resolved via `search_path` depends on which objects are accessible under the current `search_path` after the rename. The exact outcome depends on qualified vs. unqualified references and `search_path` state; it cannot be stated categorically without a specific test.
 
 ### 4.2 Cached query plans
 
@@ -129,7 +129,7 @@ Session advisory locks have the same session lifetime. Returning a connection to
 
 | Item | Status |
 |---|---|
-| Prepared statements after rename | FAIL on re-execution (old name unresolved) |
+| Prepared statements after rename | May fail on re-execution (depends on qualified vs. unqualified references and search_path) |
 | Cached plans after rename | Invalidated; re-plan required |
 | Session-level advisory locks after rename | Persist (not tied to table identity) |
 | Transaction-level advisory locks after rename | Released at transaction end |
@@ -146,7 +146,7 @@ A generation counter increments on each activation. A fencing token is issued wi
 
 Two enforcement levels:
 - Application-enforced: the application checks the token before writing. Requires all writers to cooperate. A non-cooperating writer (old worker, stale process) can bypass.
-- Database-enforced: the database rejects writes with stale tokens (e.g., via a generation column check in a trigger or constraint). More robust but requires schema support.
+- Database-enforced: the database rejects writes with stale tokens. A trigger or constraint example alone does not establish race-free fencing; stale-token validation and the protected write must be serialized against generation changes within the same transactional protection boundary (e.g., locking the generation reference row before comparing the token). The exact atomic mechanism is not yet designed or proven.
 
 Finding: Application-enforced fencing alone is insufficient for safety. Database-enforced fencing is needed to prevent non-cooperating writers from writing to the old generation. Both levels should be used together.
 
@@ -201,12 +201,12 @@ Conclusion: Fencing must be enforced at both application and database levels. Ap
 | D4 | Rollback during rename | Rename issued within transaction, then rollback | Transaction rolls back | Rename undone; schema/table name restored | No (rollback restores prior state) | Yes (automatic) | Transactional DDL (PostgreSQL supports rollback of ALTER) |
 | D5 | Crash before/after commit | Crash during activation transaction | Server crash | If crash before commit: transaction rolls back on recovery. If crash after commit: committed. | No (crash before commit = rollback; crash after commit = committed) | Yes (PostgreSQL WAL recovery) | Transactional activation; WAL durability |
 | D6 | Incomplete activation / uncertain commit | Activation commit result unknown (timeout, partition) | Client cannot determine if commit succeeded | Ambiguous state: generation may or may not be active | Possibly (if write was sent but result unknown) | Requires re-query of DB state before proceeding | Re-query DB state; do not assume; idempotent activation |
-| D7 | DROP old generation before transfer confirmed | Old generation dropped prematurely | Data in old generation not yet transferred to new | Permanent data loss | Yes (irreversible) | No (DROP is permanent) | Confirm transfer before DROP; retention period; no auto-DROP |
+| D7 | DROP old generation before transfer confirmed | Old generation dropped prematurely | Data in old generation not yet transferred to new | Data loss after commit; not recoverable by transaction rollback | Yes (committed DROP is not rollback-reversible) | Conditional (backup/WAL Point-in-Time Recovery may restore pre-DROP state; requires separate restore effort, not in-place or immediate) | Confirm transfer before DROP; retention period; no auto-DROP; tested backup/WAL restore path |
 
 ### 6.2 Key findings
 
 - PostgreSQL DDL is transactional. `ALTER ... RENAME` can be rolled back. This protects against partial activation (D4, D5).
-- The biggest risk is D7: dropping the old generation before confirming all writes have transferred. This is irreversible.
+- The biggest risk is D7: dropping the old generation before confirming all writes have transferred. A committed DROP is not reversible by transaction rollback, but backup/WAL Point-in-Time Recovery may restore pre-DROP state (with separate restore effort, not an in-place or immediate recovery).
 - D6 (uncertain commit) requires re-querying database state, not assuming success or failure.
 - D2 (incomplete drain) can cause in-flight writes to fail or block. Drain must be verified, not assumed.
 
@@ -224,16 +224,16 @@ The design involves three roles:
 ### 7.2 Ownership questions
 
 1. Who owns the staging schema? Likely `staging_owner` or `restore_login`. Must be explicitly defined.
-2. Who owns restored objects? Depends on who creates them. `pg_restore` creates objects owned by the user running it (typically `restore_login`), unless `--no-owner` is used with explicit ownership assignment.
+2. Who owns restored objects? By default, `pg_restore` attempts to restore original ownership using `ALTER OWNER` or `SET SESSION AUTHORIZATION`. With `--no-owner`, ownership-restore commands are omitted and the user running `pg_restore` (typically `restore_login`) becomes the owner of created objects. This directly affects the `restore_login → staging_owner → outbox_owner` chain: without `--no-owner`, restored objects retain their original owners; with `--no-owner`, `restore_login` owns them and must transfer ownership to `staging_owner`/`outbox_owner`.
 3. How does activation transfer ownership to `outbox_owner`? Via `REASSIGN OWNED` or `ALTER ... OWNER TO` for each object.
 4. Does activation login need superuser? `ALTER ... OWNER TO` requires being the current owner or a superuser. `REASSIGN OWNED` requires privileges for corresponding ownership changes.
 
 ### 7.3 REASSIGN OWNED vs ALTER ... OWNER TO
 
-- `REASSIGN OWNED BY old_role TO new_role`: reassigns ownership of all objects owned by `old_role` to `new_role`. Requires being a superuser or having the privileges to perform the ownership changes.
+- `REASSIGN OWNED BY old_role TO new_role`: reassigns ownership of **all** objects owned by `old_role` in the current database, plus shared objects such as databases and tablespaces. It is not scoped to a single schema (e.g., staging). Requires being a superuser or having the privileges to perform the corresponding ownership changes. [PostgreSQL 18 REASSIGN OWNED]
 - `ALTER ... OWNER TO new_owner`: changes ownership of a specific object. Requires being the current owner or a superuser, and being able to `SET ROLE` to `new_owner`.
 
-Difference: `REASSIGN OWNED` is bulk (all objects of a role). `ALTER OWNER TO` is per-object. Both require sufficient privileges. Neither is documented as available to `avnadmin` on Aiven for arbitrary role pairs.
+Difference: `REASSIGN OWNED` is bulk (all objects of a role across the database and shared objects). `ALTER OWNER TO` is per-object. Both require sufficient privileges. For `ALTER TABLE ... OWNER TO`, the new owner must be able to `SET ROLE` to itself (membership) and must have `CREATE` privilege on the target schema. [PostgreSQL 18 ALTER TABLE] Neither is documented as available to `avnadmin` on Aiven for arbitrary role pairs.
 
 ### 7.4 Aiven constraints (from P2.12.3)
 
@@ -293,7 +293,7 @@ No. `pg_stat_activity` can identify active and idle-in-transaction sessions but 
 
 ### AC2: What is old session behavior after Rename?
 
-Prepared statements fail on re-execution (old name unresolved). Cached plans are invalidated. Session-level advisory locks persist (not tied to table identity). Prepared transactions (2PC) hold locks and must be resolved before rename. Connection pools must account for session-local state. Status: **PASS WITH CONDITIONS** (behavior is documented and predictable, but requires explicit management).
+Prepared statements are re-analyzed after relevant DDL; those with explicitly qualified old schema names may fail on re-execution, while unqualified references resolved via `search_path` depend on accessible objects after rename. Cached plans are invalidated. Session-level advisory locks persist (not tied to table identity). Prepared transactions (2PC) hold locks and must be resolved before rename. Connection pools must account for session-local state. Status: **PASS WITH CONDITIONS** (behavior is documented but exact prepared-statement outcome depends on reference style and requires specific testing).
 
 ### AC3: How is write to old generation and dual-write prevented?
 
@@ -301,7 +301,7 @@ Requires database-enforced fencing (reject stale tokens at DB level), not just a
 
 ### AC4: Where are the main data loss points?
 
-Primary risks: (1) incomplete drain causing in-flight write failure (D2), (2) premature DROP of old generation before transfer confirmed (D7, irreversible), (3) uncertain commit result requiring re-query (D6). Transactional DDL protects against crash/rollback. Status: **PASS WITH CONDITIONS** (risks identified and mitigations defined).
+Primary risks: (1) incomplete drain causing in-flight write failure (D2), (2) premature DROP of old generation before transfer confirmed (D7, not rollback-reversible; may be PITR-recoverable with separate restore effort), (3) uncertain commit result requiring re-query (D6). Transactional DDL protects against crash/rollback. Status: **PASS WITH CONDITIONS** (risks identified and mitigations defined).
 
 ### AC5: How is staging ownership transferred to outbox_owner?
 
@@ -328,7 +328,7 @@ Candidate C remains BLOCKED.
 P2.12.4 identifies the following real blockers:
 1. **Drain cannot be guaranteed by database introspection alone.** Application-level write cessation and verified session termination are required. No Aiven-specific draining mechanism exists.
 2. **Database-enforced fencing is required.** Application-only fencing is insufficient for safety-critical activation.
-3. **Premature DROP is irreversible.** The old generation must not be dropped until transfer is confirmed.
+3. **Premature DROP is not rollback-reversible.** A committed DROP cannot be undone by transaction rollback; backup/WAL Point-in-Time Recovery may restore pre-DROP state with separate restore effort. The old generation must not be dropped until transfer is confirmed.
 4. **Ownership transfer on Aiven is unverified.** Role separation and `REASSIGN OWNED`/`ALTER OWNER TO` require privileges that `avnadmin` may not have.
 
 Non-blocking findings:
@@ -352,7 +352,50 @@ Next recommended focus: verify role management and ownership transfer on a non-p
 
 No disposable environment was created in this phase. No clusters, databases, or files outside the repository were created. Pre-existing untracked files (`b1test/`, `pg18/`, `pg18-install/`, `phase_a_evidence.patch`) were not touched.
 
-## 13. Publication
+## 13. Sources
+
+Principal official references (URLs and titles):
+
+PostgreSQL 18:
+- pg_stat_activity view: https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW ("PostgreSQL 18 — pg_stat_activity")
+- Server signaling functions (pg_cancel_backend, pg_terminate_backend): https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL ("PostgreSQL 18 — Server Signaling Functions")
+- Server shutdown: https://www.postgresql.org/docs/18/server-shutdown.html ("PostgreSQL 18 — Server Shutdown")
+- ALTER DATABASE: https://www.postgresql.org/docs/18/sql-alterdatabase.html ("PostgreSQL 18 — ALTER DATABASE")
+- ALTER TABLE: https://www.postgresql.org/docs/18/sql-altertable.html ("PostgreSQL 18 — ALTER TABLE")
+- Client connection defaults (statement_timeout, idle_in_transaction_session_timeout, lock_timeout): https://www.postgresql.org/docs/18/runtime-config-client.html#RUNTIME-CONFIG-CLIENT-STATEMENT ("PostgreSQL 18 — Client Connection Defaults")
+- PREPARE: https://www.postgresql.org/docs/18/sql-prepare.html ("PostgreSQL 18 — PREPARE")
+- PREPARE TRANSACTION: https://www.postgresql.org/docs/18/sql-prepare-transaction.html ("PostgreSQL 18 — PREPARE TRANSACTION")
+- Two-phase transactions: https://www.postgresql.org/docs/18/two-phase.html ("PostgreSQL 18 — Two-Phase Transactions")
+- Explicit locking / advisory locks: https://www.postgresql.org/docs/18/explicit-locking.html ("PostgreSQL 18 — Explicit Locking")
+- REASSIGN OWNED: https://www.postgresql.org/docs/18/sql-reassign-owned.html ("PostgreSQL 18 — REASSIGN OWNED")
+- pg_restore: https://www.postgresql.org/docs/18/app-pgrestore.html ("PostgreSQL 18 — pg_restore")
+- Parser stage: https://www.postgresql.org/docs/18/parser-stage.html ("PostgreSQL 18 — Parser Stage")
+- Protocol overview: https://www.postgresql.org/docs/18/protocol-overview.html ("PostgreSQL 18 — Protocol Overview")
+- Transactions: https://www.postgresql.org/docs/18/tutorial-transactions.html ("PostgreSQL 18 — Transactions")
+
+Aiven:
+- DBA-type tasks / privileges: https://aiven.io/docs/products/postgresql/concepts/dba-tasks-pg ("Aiven — DBA-type tasks and privileges")
+- Manage service users: https://aiven.io/docs/products/postgresql/howto/manage-service-users ("Aiven — Manage service users")
+- Claim public schema ownership: https://aiven.io/docs/products/postgresql/howto/claim-public-schema-ownership ("Aiven — Claim public schema ownership")
+- Connection limits by plan: https://aiven.io/docs/products/postgresql/reference/pg-connection-limits ("Aiven — Connection limits by plan")
+- Connection pooling: https://aiven.io/docs/products/postgresql/concepts/pg-connection-pooling ("Aiven — Connection pooling")
+- Manage connection pooling: https://aiven.io/docs/products/postgresql/howto/manage-pool ("Aiven — Manage connection pooling")
+- Idle connections / keep-alive: https://aiven.io/docs/products/postgresql/reference/idle-connections ("Aiven — Idle connections")
+- Advanced parameters (max_prepared_transactions, idle_in_transaction_session_timeout, deadlock_timeout, max_locks_per_transaction): https://aiven.io/docs/products/postgresql/reference/advanced-params ("Aiven — Advanced parameters")
+- Out-of-shared-memory troubleshooting: https://aiven.io/docs/products/postgresql/troubleshooting/troubleshooting-fatal-out-of-shared-mem ("Aiven — Out of shared memory")
+- Terminate long-running queries: https://aiven.io/docs/products/postgresql/howto/pg-long-running-queries ("Aiven — Terminate long-running queries")
+- Restore from backup: https://aiven.io/docs/products/postgresql/howto/restore-backup ("Aiven — Restore from backup")
+- Service rename: https://aiven.io/docs/products/postgresql/howto/rename-service ("Aiven — Rename service")
+- Version lifecycle: https://aiven.io/docs/products/postgresql/reference/version-lifecycle ("Aiven — Version lifecycle")
+- Supported extensions: https://aiven.io/docs/products/postgresql/reference/list-of-extensions ("Aiven — Supported extensions")
+- Per-version extension list: https://aiven.io/docs/products/postgresql/reference/list-of-extensions-for-each-version ("Aiven — Extensions per version")
+- Backups: https://aiven.io/docs/products/postgresql/concepts/pg-backups ("Aiven — Backups")
+- Migration with pg_dump/pg_restore: https://aiven.io/docs/products/postgresql/howto/migrate-pg-dump-restore ("Aiven — Migrate with pg_dump/pg_restore")
+- Manual backups: https://aiven.io/docs/products/postgresql/howto/create-manual-backups ("Aiven — Manual backups")
+
+Note: PostgreSQL-documented behavior is cited from official PostgreSQL 18 documentation. Aiven-specific behavior is cited from official Aiven documentation. Items marked UNVERIFIED are not documented by either source and were not tested.
+
+## 14. Publication
 
 Only `docs/audits/phase_b1_p2_12_4_activation_safety.md` is committed on branch `review/phase-b1-p2-12-4-activation-safety`. Merge and deploy are not performed.
 
