@@ -19,6 +19,7 @@ async def test_alert_triggers_on_failed_status():
         duration_seconds=100,
         recent_alert_exists=False,
         send_func=send,
+        event_id="alert-event-1",
         ledger=FakePublicationLedger(),
     )
     assert sent == ["failed"]
@@ -35,6 +36,7 @@ async def test_alert_triggers_on_queue_backlog_and_slow_run():
         duration_seconds=1600,
         recent_alert_exists=False,
         send_func=send,
+        event_id="alert-event-2",
         ledger=FakePublicationLedger(),
     )
     assert "queue_backlog" in sent
@@ -51,6 +53,7 @@ async def test_cooldown_suppresses_duplicate_alert():
         duration_seconds=100,
         recent_alert_exists=True,
         send_func=send,
+        event_id="alert-event-3",
         ledger=FakePublicationLedger(),
     )
     assert sent == []
@@ -66,6 +69,7 @@ async def test_telegram_failure_does_not_raise():
         duration_seconds=100,
         recent_alert_exists=False,
         send_func=send,
+        event_id="alert-event-4",
         ledger=FakePublicationLedger(),
     )
     assert sent == []
@@ -83,10 +87,29 @@ async def test_telegram_timeout_is_bounded():
         duration_seconds=100,
         recent_alert_exists=False,
         send_func=slow_send,
+        event_id="alert-event-5",
         ledger=FakePublicationLedger(),
     )
     # With a 5s ceiling the slow send is cancelled and recorded as failed.
     assert sent == []
+
+
+def test_missing_stable_event_identity_skips_alert():
+    send = AsyncMock(return_value=SimpleNamespace(message_id=101))
+
+    async def _run():
+        return await alerts.maybe_send_admin_alert(
+            status="failed",
+            collected_count=10,
+            duration_seconds=100,
+            recent_alert_exists=False,
+            send_func=send,
+            ledger=FakePublicationLedger(),
+        )
+
+    sent = asyncio.run(_run())
+    assert sent == []
+    send.assert_not_awaited()
 
 
 def test_classify_alerts_none_when_healthy():

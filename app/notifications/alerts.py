@@ -27,7 +27,6 @@ from app.publication_integration import (
     execute_ledgered_telegram_send,
     existing_published_entry,
     make_ledger_key,
-    stable_fragment,
     validate_attempt,
 )
 
@@ -273,14 +272,11 @@ async def maybe_send_admin_alert(
         elif latest is not None and getattr(latest, "id", None) is not None:
             resolved_event_id = f"hourly_job:{latest.id}"
         else:
-            duration_key = (
-                f"{float(duration_seconds):.3f}"
-                if duration_seconds is not None
-                else "none"
+            logger.warning(
+                "Admin alert skipped: no stable event identity is available "
+                "(event_id missing and no hourly job record)."
             )
-            resolved_event_id = (
-                f"state:{stable_fragment(status)}:{collected_count}:{duration_key}"
-            )
+            return sent
 
         ledger = ledger if ledger is not None else PublicationLedgerAdapter()
         target = str(settings.telegram_admin_chat_id or "")
