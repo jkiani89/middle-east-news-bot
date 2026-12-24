@@ -206,7 +206,9 @@ class PublicationOperation(Base):
     automatic publication. Stale ``in_flight`` rows stay blocking and are never
     converted automatically. Only an explicit owner resolution may move a pending
     ``unknown``/stale ``in_flight`` row: verified non-publication becomes ``failed``;
-    acknowledged ambiguity and accepted duplicate risk stay ``unknown``.
+    acknowledged ambiguity and accepted duplicate risk stay ``unknown``. A verified
+    publication resolution closes an unresolved ``unknown`` row as ``published``
+    with the external result reference and owner evidence recorded.
     """
 
     __tablename__ = "publication_operations"
@@ -218,7 +220,7 @@ class PublicationOperation(Base):
         CheckConstraint(
             "resolution_classification IS NULL OR resolution_classification IN "
             "('acknowledged_ambiguity', 'verified_non_publication', "
-            "'duplicate_risk_accepted')",
+            "'duplicate_risk_accepted', 'verified_publication')",
             name="ck_publication_operations_resolution_classification",
         ),
         CheckConstraint(
@@ -228,7 +230,9 @@ class PublicationOperation(Base):
             "(resolution_classification = 'verified_non_publication' "
             "AND status = 'failed') OR "
             "(resolution_classification IN ('acknowledged_ambiguity', "
-            "'duplicate_risk_accepted') AND status = 'unknown')"
+            "'duplicate_risk_accepted') AND status = 'unknown') OR "
+            "(resolution_classification = 'verified_publication' "
+            "AND status = 'published' AND result_ref IS NOT NULL)"
             "))",
             name="ck_publication_operations_resolution_consistency",
         ),

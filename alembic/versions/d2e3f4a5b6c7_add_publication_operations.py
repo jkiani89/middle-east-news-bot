@@ -46,7 +46,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "resolution_classification IS NULL OR resolution_classification IN "
             "('acknowledged_ambiguity', 'verified_non_publication', "
-            "'duplicate_risk_accepted')",
+            "'duplicate_risk_accepted', 'verified_publication')",
             name="ck_publication_operations_resolution_classification",
         ),
         sa.CheckConstraint(
@@ -56,7 +56,9 @@ def upgrade() -> None:
             "(resolution_classification = 'verified_non_publication' "
             "AND status = 'failed') OR "
             "(resolution_classification IN ('acknowledged_ambiguity', "
-            "'duplicate_risk_accepted') AND status = 'unknown')"
+            "'duplicate_risk_accepted') AND status = 'unknown') OR "
+            "(resolution_classification = 'verified_publication' "
+            "AND status = 'published' AND result_ref IS NOT NULL)"
             "))",
             name="ck_publication_operations_resolution_consistency",
         ),

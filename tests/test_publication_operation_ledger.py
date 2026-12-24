@@ -29,6 +29,7 @@ from app.publication_operations import (
     RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
     RESOLUTION_DUPLICATE_RISK_ACCEPTED,
     RESOLUTION_VERIFIED_NON_PUBLICATION,
+    RESOLUTION_VERIFIED_PUBLICATION,
     STATUS_FAILED,
     STATUS_IN_FLIGHT,
     STATUS_PUBLISHED,
@@ -42,6 +43,7 @@ from app.publication_operations import (
     ScopeBlockedError,
     begin_operation,
     block_scope_if_pending,
+    confirm_verified_publication,
     finish_operation,
     get_operation,
     resolve_operation,
@@ -661,6 +663,249 @@ async def test_verified_non_publication_records_evidence_and_allows_new_attempt(
     new_attempt = await _begin(ledger_db, "owner-verified", suffix="new-attempt")
     assert new_attempt.status == STATUS_IN_FLIGHT
     assert new_attempt.operation_id != operation.operation_id
+
+
+async def test_verified_publication_closes_unknown_with_evidence_and_releases_scope(
+    ledger_db,
+):
+    operation = await _begin(ledger_db, "verified-publication")
+    await finish_operation(
+        operation.operation_id,
+        outcome=STATUS_UNKNOWN,
+        error_code="network_timeout",
+        event_id="evt-vp",
+        session_factory=ledger_db,
+    )
+
+    resolved = await confirm_verified_publication(
+        operation.operation_id,
+        result_ref="message:4242",
+        resolved_by="owner-login",
+        evidence="Telegram message 4242 is visible in the target channel",
+        session_factory=ledger_db,
+    )
+
+    assert resolved.status == STATUS_PUBLISHED
+    assert resolved.result_ref == "message:4242"
+    assert resolved.error_code is None
+    assert resolved.failure_stage is None
+    assert resolved.event_id == "evt-vp"
+    assert resolved.resolution_classification == RESOLUTION_VERIFIED_PUBLICATION
+    assert resolved.resolved_by == "owner-login"
+    assert resolved.resolved_at is not None
+    assert resolved.resolution_evidence == (
+        "Telegram message 4242 is visible in the target channel"
+    )
+    assert (
+        await block_scope_if_pending(operation.scope_key, session_factory=ledger_db)
+        is None
+    )
+
+    # History stays, and the same operation identity cannot be reused.
+    old = await get_operation(operation.operation_id, session_factory=ledger_db)
+    assert old is not None and old.status == STATUS_PUBLISHED
+    with pytest.raises(OperationConflictError):
+        await _begin(ledger_db, "verified-publication")
+
+
+async def test_verified_publication_requires_unknown_and_valid_evidence(ledger_db):
+    in_flight = await _begin(ledger_db, "vp-invalid", scope="scope:vp-invalid")
+    with pytest.raises(OperationResolutionError, match="only 'unknown'"):
+        await confirm_verified_publication(
+            in_flight.operation_id,
+            result_ref="message:1",
+            resolved_by="owner-login",
+            evidence="not applicable to an in-flight claim",
+            session_factory=ledger_db,
+        )
+    current = await get_operation(in_flight.operation_id, session_factory=ledger_db)
+    assert current is not None and current.status == STATUS_IN_FLIGHT
+
+    unknown = await _begin(
+        ledger_db, "vp-invalid", suffix="unknown", scope="scope:vp-invalid-2"
+    )
+    await finish_operation(
+        unknown.operation_id,
+        outcome=STATUS_UNKNOWN,
+        event_id="evt-vp-invalid",
+        session_factory=ledger_db,
+    )
+    with pytest.raises(ValueError, match="result_ref"):
+        await confirm_verified_publication(
+            unknown.operation_id,
+            result_ref="   ",
+            resolved_by="owner-login",
+            evidence="visible in channel",
+            session_factory=ledger_db,
+        )
+    with pytest.raises(ValueError, match="resolved_by"):
+        await confirm_verified_publication(
+            unknown.operation_id,
+            result_ref="message:2",
+            resolved_by=" ",
+            evidence="visible in channel",
+            session_factory=ledger_db,
+        )
+    with pytest.raises(ValueError, match="evidence"):
+        await confirm_verified_publication(
+            unknown.operation_id,
+            result_ref="message:2",
+            resolved_by="owner-login",
+            evidence="",
+            session_factory=ledger_db,
+        )
+    still_unknown = await get_operation(
+        unknown.operation_id, session_factory=ledger_db
+    )
+    assert still_unknown is not None and still_unknown.status == STATUS_UNKNOWN
+
+    resolved = await resolve_operation(
+        unknown.operation_id,
+        classification=RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
+        resolved_by="owner-login",
+        evidence="accepted as unresolved ambiguity",
+        session_factory=ledger_db,
+    )
+    assert resolved.status == STATUS_UNKNOWN
+    with pytest.raises(OperationResolutionError, match="already has an owner resolution"):
+        await confirm_verified_publication(
+            unknown.operation_id,
+            result_ref="message:2",
+            resolved_by="owner-login",
+            evidence="late evidence cannot overwrite an owner resolution",
+            session_factory=ledger_db,
+        )
+    with pytest.raises(OperationNotFoundError):
+        await confirm_verified_publication(
+            "missing-operation",
+            result_ref="message:2",
+            resolved_by="owner-login",
+            evidence="missing",
+            session_factory=ledger_db,
+        )
+
+
+async def test_verified_publication_commit_failure_keeps_unknown_blocked(ledger_db):
+    operation = await _begin(ledger_db, "vp-commit-fail")
+    await finish_operation(
+        operation.operation_id,
+        outcome=STATUS_UNKNOWN,
+        error_code="network_timeout",
+        event_id="evt-vp-commit-fail",
+        session_factory=ledger_db,
+    )
+    failing = _WrapperFactory(ledger_db, _CommitFailingSession)
+    with pytest.raises(OperationResolutionError):
+        await confirm_verified_publication(
+            operation.operation_id,
+            result_ref="message:3",
+            resolved_by="owner-login",
+            evidence="visible in channel",
+            session_factory=failing,
+        )
+
+    current = await get_operation(operation.operation_id, session_factory=ledger_db)
+    assert current is not None
+    assert current.status == STATUS_UNKNOWN
+    assert current.result_ref is None
+    assert current.resolution_classification is None
+    assert current.resolved_by is None
+    blocker = await block_scope_if_pending(operation.scope_key, session_factory=ledger_db)
+    assert blocker is not None
+    assert blocker.operation_id == operation.operation_id
+
+
+async def test_multipart_report_partial_unknown_does_not_resend_published_part(
+    ledger_db,
+):
+    """Model publish_report's per-part identities at the Ledger boundary.
+
+    The actual publish_report integration belongs to Phase 2A and is out of scope.
+    This test fixes the contract: each part has a stable operation identity and the
+    whole report shares one scope. A published part cannot be sent again, and an
+    unknown later part blocks the retry until verified publication evidence closes
+    it. Only then may the admin summary use the shared scope.
+    """
+    scope = "scope:telegram-report:2026-12-24"
+    part1_id = f"{scope}:channel:part:1"
+    part2_id = f"{scope}:channel:part:2"
+    admin_id = f"{scope}:admin:summary"
+    common = {
+        "kind": "telegram_report",
+        "path": "telegram:channel",
+        "target": "-100123",
+        "session_factory": ledger_db,
+    }
+
+    await begin_operation(part1_id, scope, **common)
+    await finish_operation(
+        part1_id,
+        outcome=STATUS_PUBLISHED,
+        result_ref="message:101",
+        session_factory=ledger_db,
+    )
+
+    await begin_operation(part2_id, scope, **common)
+    await finish_operation(
+        part2_id,
+        outcome=STATUS_UNKNOWN,
+        error_code="network_timeout",
+        event_id="evt-part2",
+        session_factory=ledger_db,
+    )
+
+    # A retry cannot reuse part 1's identity, so it must not resend part 1.
+    with pytest.raises(OperationConflictError):
+        await begin_operation(part1_id, scope, **common)
+    # It also cannot start a new part 2 attempt or the admin summary while part 2
+    # remains unknown in the shared report scope.
+    with pytest.raises(ScopeBlockedError) as exc_info:
+        await begin_operation(f"{part2_id}:retry", scope, **common)
+    assert exc_info.value.blocking_operation_id == part2_id
+    assert exc_info.value.blocking_status == STATUS_UNKNOWN
+    with pytest.raises(ScopeBlockedError):
+        await begin_operation(
+            admin_id,
+            scope,
+            kind="telegram_report",
+            path="telegram:admin",
+            target="123",
+            session_factory=ledger_db,
+        )
+
+    resolved = await confirm_verified_publication(
+        part2_id,
+        result_ref="message:102",
+        resolved_by="owner-login",
+        evidence="Telegram message 102 is visible in the target channel",
+        session_factory=ledger_db,
+    )
+    assert resolved.status == STATUS_PUBLISHED
+
+    admin = await begin_operation(
+        admin_id,
+        scope,
+        kind="telegram_report",
+        path="telegram:admin",
+        target="123",
+        session_factory=ledger_db,
+    )
+    assert admin.status == STATUS_IN_FLIGHT
+    async with ledger_db() as session:
+        rows = list(
+            await session.scalars(
+                select(PublicationOperation).where(
+                    PublicationOperation.scope_key == scope
+                )
+            )
+        )
+    by_id = {row.operation_id: row for row in rows}
+    assert set(by_id) == {part1_id, part2_id, admin_id}
+    assert by_id[part1_id].status == STATUS_PUBLISHED
+    assert by_id[part1_id].result_ref == "message:101"
+    assert by_id[part2_id].status == STATUS_PUBLISHED
+    assert by_id[part2_id].result_ref == "message:102"
+    assert by_id[admin_id].status == STATUS_IN_FLIGHT
 
 
 async def test_duplicate_risk_acceptance_is_distinct_and_keeps_scope_blocked(ledger_db):

@@ -5,6 +5,9 @@ operation. A row must be committed as ``in_flight`` before a caller may perform 
 side effect. A committed pending row blocks its whole ``scope_key`` for every other
 worker. There is no automatic cleanup or stale transition: ``in_flight`` and
 ``unknown`` stay blocking until an explicit owner resolution records the decision.
+An unresolved ``unknown`` row may also be closed as ``published`` only by
+``confirm_verified_publication`` with an external result reference and owner
+evidence.
 """
 
 from __future__ import annotations
@@ -31,13 +34,17 @@ BLOCKING_STATUSES = (STATUS_IN_FLIGHT, STATUS_UNKNOWN)
 RESOLUTION_ACKNOWLEDGED_AMBIGUITY = "acknowledged_ambiguity"
 RESOLUTION_VERIFIED_NON_PUBLICATION = "verified_non_publication"
 RESOLUTION_DUPLICATE_RISK_ACCEPTED = "duplicate_risk_accepted"
-RESOLUTION_CLASSIFICATIONS = frozenset(
+RESOLUTION_VERIFIED_PUBLICATION = "verified_publication"
+NON_PUBLICATION_RESOLUTION_CLASSIFICATIONS = frozenset(
     {
         RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
         RESOLUTION_VERIFIED_NON_PUBLICATION,
         RESOLUTION_DUPLICATE_RISK_ACCEPTED,
     }
 )
+RESOLUTION_CLASSIFICATIONS = NON_PUBLICATION_RESOLUTION_CLASSIFICATIONS | {
+    RESOLUTION_VERIFIED_PUBLICATION
+}
 
 CONFIRMED_NON_PUBLICATION_FAILURE_STAGES = frozenset(
     {"confirmed_non_publication", "confirmed_api_rejection"}
@@ -385,18 +392,26 @@ async def resolve_operation(
     session_factory: Any = None,
     now: datetime | None = None,
 ) -> PublicationOperation:
-    """Apply an explicit owner resolution to an ``unknown`` or stale ``in_flight`` row.
+    """Apply an explicit non-publication owner resolution to a blocking row.
 
     * ``verified_non_publication`` -> ``failed``; releases the scope for a separately
       authorized new attempt with a new operation_id.
     * ``acknowledged_ambiguity`` and ``duplicate_risk_accepted`` -> status stays
       ``unknown``; the scope remains blocked from automatic republishing.
+
+    ``verified_publication`` is not accepted here; use
+    ``confirm_verified_publication`` so a result reference is always recorded.
     """
     _require_non_empty("operation_id", operation_id)
-    if classification not in RESOLUTION_CLASSIFICATIONS:
+    if classification == RESOLUTION_VERIFIED_PUBLICATION:
+        raise ValueError(
+            "classification 'verified_publication' must use "
+            "confirm_verified_publication"
+        )
+    if classification not in NON_PUBLICATION_RESOLUTION_CLASSIFICATIONS:
         raise ValueError(
             "classification must be one of "
-            + ", ".join(sorted(RESOLUTION_CLASSIFICATIONS))
+            + ", ".join(sorted(NON_PUBLICATION_RESOLUTION_CLASSIFICATIONS))
         )
     _require_non_empty("resolved_by", resolved_by)
     _require_non_empty("evidence", evidence)
@@ -483,4 +498,93 @@ async def resolve_operation(
     except Exception as exc:  # noqa: BLE001
         raise OperationResolutionError(
             f"could not open ledger transaction for {operation_id!r}: {exc}"
+        ) from exc
+
+
+async def confirm_verified_publication(
+    operation_id: str,
+    *,
+    result_ref: str,
+    resolved_by: str,
+    evidence: str,
+    session_factory: Any = None,
+    now: datetime | None = None,
+) -> PublicationOperation:
+    """Close an unresolved ``unknown`` operation as ``published`` with evidence.
+
+    Only an ``unknown`` row without a previous owner resolution is eligible. The
+    external result reference, owner identity and evidence are required. The scope
+    advisory lock and row lock serialize the transition with every other operation
+    on the same scope. If the write or commit fails, the row stays ``unknown`` and
+    the scope remains blocked.
+    """
+    _require_non_empty("operation_id", operation_id)
+    _require_non_empty("result_ref", result_ref)
+    _require_non_empty("resolved_by", resolved_by)
+    _require_non_empty("evidence", evidence)
+
+    factory = _factory(session_factory)
+    moment = now or datetime.now(UTC)
+    try:
+        async with factory() as session:
+            try:
+                initial = await session.get(PublicationOperation, operation_id)
+                if initial is None:
+                    raise OperationNotFoundError(
+                        f"publication operation {operation_id!r} was not found"
+                    )
+
+                await _lock_scope(session, initial.scope_key)
+                operation = await session.scalar(
+                    select(PublicationOperation)
+                    .where(PublicationOperation.operation_id == operation_id)
+                    .with_for_update()
+                )
+                if operation is None:
+                    raise OperationNotFoundError(
+                        f"publication operation {operation_id!r} was not found"
+                    )
+                if operation.status != STATUS_UNKNOWN:
+                    raise OperationResolutionError(
+                        f"operation {operation_id!r} is {operation.status!r}; "
+                        "only 'unknown' rows can be closed as verified publication"
+                    )
+                if operation.resolution_classification is not None:
+                    raise OperationResolutionError(
+                        f"operation {operation_id!r} already has an owner resolution"
+                    )
+
+                operation.status = STATUS_PUBLISHED
+                operation.result_ref = result_ref
+                operation.error_code = None
+                operation.failure_stage = None
+                operation.resolved_by = resolved_by
+                operation.resolved_at = moment
+                operation.resolution_evidence = evidence
+                operation.resolution_classification = RESOLUTION_VERIFIED_PUBLICATION
+                operation.updated_at = moment
+
+                await session.commit()
+                return operation
+            except OperationLedgerError:
+                try:
+                    await session.rollback()
+                except Exception:  # noqa: BLE001 - preserve the primary error
+                    pass
+                raise
+            except Exception as exc:  # noqa: BLE001 - keep the unknown marker
+                try:
+                    await session.rollback()
+                except Exception:  # noqa: BLE001 - preserve the primary error
+                    pass
+                raise OperationResolutionError(
+                    f"could not confirm verified publication for "
+                    f"{operation_id!r}; the unknown row remains blocking: {exc}"
+                ) from exc
+    except OperationLedgerError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - connection failure before the write
+        raise OperationResolutionError(
+            f"could not open ledger transaction for {operation_id!r}: {exc}; "
+            "the unknown row remains blocking"
         ) from exc
