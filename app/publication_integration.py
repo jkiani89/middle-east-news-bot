@@ -1,0 +1,281 @@
+"""Telegram public-path integration with the Publication Operation Ledger.
+
+This module contains the shared identity, guard and outcome-classification helpers
+for the Phase 2A Telegram core. It does not implement a Gate, an outbox or owner
+resolution. Every external send is preceded by a committed ``in_flight`` marker and
+followed by an explicit ``published``, ``failed`` or ``unknown`` transition.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Awaitable, Callable
+from datetime import date, datetime
+from typing import Any
+
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
+)
+
+from app.publication_operations import (
+    AMBIGUOUS_OUTCOME_FAILURE_STAGE,
+    STATUS_FAILED,
+    STATUS_PUBLISHED,
+    STATUS_UNKNOWN,
+    OperationConflictError,
+    OperationLedgerError,
+    ScopeBlockedError,
+    begin_operation,
+    block_scope_if_pending,
+    finish_operation,
+    get_operation,
+)
+
+CONFIRMED_API_REJECTION_STAGE = "confirmed_api_rejection"
+_MAX_KEY_LENGTH = 255
+
+
+class PublicationLedgerAdapter:
+    """Thin adapter around the existing Ledger functions with an injectable factory."""
+
+    def __init__(self, session_factory: Any = None) -> None:
+        self._session_factory = session_factory
+
+    async def block_scope_if_pending(self, scope_key: str) -> Any:
+        return await block_scope_if_pending(
+            scope_key, session_factory=self._session_factory
+        )
+
+    async def begin_operation(
+        self,
+        operation_id: str,
+        scope_key: str,
+        *,
+        kind: str,
+        path: str,
+        target: str,
+    ) -> Any:
+        return await begin_operation(
+            operation_id,
+            scope_key,
+            kind=kind,
+            path=path,
+            target=target,
+            session_factory=self._session_factory,
+        )
+
+    async def finish_operation(
+        self,
+        operation_id: str,
+        *,
+        outcome: str,
+        result_ref: str | None = None,
+        error_code: str | None = None,
+        event_id: str | None = None,
+        failure_stage: str | None = None,
+    ) -> Any:
+        return await finish_operation(
+            operation_id,
+            outcome=outcome,
+            result_ref=result_ref,
+            error_code=error_code,
+            event_id=event_id,
+            failure_stage=failure_stage,
+            session_factory=self._session_factory,
+        )
+
+    async def get_operation(self, operation_id: str) -> Any:
+        return await get_operation(
+            operation_id, session_factory=self._session_factory
+        )
+
+
+async def ensure_scope_clear(ledger: Any, scope_key: str) -> None:
+    blocker = await ledger.block_scope_if_pending(scope_key)
+    if blocker is not None:
+        raise ScopeBlockedError(scope_key, blocker)
+
+
+def validate_attempt(attempt: int) -> int:
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+        raise ValueError("attempt must be a positive integer")
+    return attempt
+
+
+def make_ledger_key(*parts: Any) -> str:
+    """Join stable identity fragments and keep the result within column limits."""
+    raw = ":".join(str(part) for part in parts)
+    if len(raw) <= _MAX_KEY_LENGTH:
+        return raw
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+    return f"{raw[:220]}:{digest}"
+
+
+def stable_fragment(value: Any, *, max_length: int = 80) -> str:
+    raw = str(value)
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("_")
+    if safe and safe == raw and len(safe) <= max_length:
+        return safe
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    prefix = safe[: max_length - 13].rstrip("_") if safe else ""
+    return f"{prefix}-{digest}" if prefix else digest
+
+
+def target_fragment(target: Any) -> str:
+    return stable_fragment(target, max_length=48)
+
+
+def content_digest(text: str) -> str:
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16]
+
+
+def report_date_fragment(value: Any) -> str:
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date):
+        return value.isoformat()
+    return stable_fragment(value, max_length=40)
+
+
+def telegram_result_ref(chat_id: str | int, message_id: int) -> str:
+    return json.dumps(
+        {"chat_id": str(chat_id), "message_id": int(message_id)},
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+
+
+def parse_telegram_result_ref(result_ref: str | None, operation_id: str) -> tuple[str, int]:
+    try:
+        data = json.loads(result_ref or "")
+        return str(data["chat_id"]), int(data["message_id"])
+    except Exception as exc:  # noqa: BLE001 - an unreadable proof must fail closed
+        raise OperationLedgerError(
+            f"published operation {operation_id!r} has an invalid result_ref"
+        ) from exc
+
+
+def classify_telegram_failure(exc: Exception) -> tuple[str, str, str]:
+    """Map a Telegram exception to a Ledger outcome.
+
+    Timeouts, connection failures, FloodWait and server errors leave delivery
+    ambiguous. Explicit Telegram API rejections of the request are the only
+    failures allowed to become ``failed``.
+    """
+    error_code = type(exc).__name__[:100]
+    if isinstance(
+        exc,
+        (
+            TimeoutError,
+            TelegramRetryAfter,
+            TelegramNetworkError,
+            TelegramServerError,
+        ),
+    ):
+        return STATUS_UNKNOWN, error_code, AMBIGUOUS_OUTCOME_FAILURE_STAGE
+    if isinstance(exc, TelegramAPIError):
+        return STATUS_FAILED, error_code, CONFIRMED_API_REJECTION_STAGE
+    return STATUS_UNKNOWN, error_code, AMBIGUOUS_OUTCOME_FAILURE_STAGE
+
+
+def telegram_event_id(operation_id: str, error_code: str) -> str:
+    digest = hashlib.sha256(f"{operation_id}:{error_code}".encode()).hexdigest()[:32]
+    return f"telegram:{error_code[:40]}:{digest}"[:128]
+
+
+async def existing_published_entry(
+    ledger: Any,
+    operation_id: str,
+    *,
+    entry_type: str,
+) -> dict[str, Any] | None:
+    """Return a sent-entry reconstructed from Ledger, or ``None`` when unseen.
+
+    A non-published existing row is never sent again. The caller receives the
+    same conflict error that ``begin_operation`` would raise for identity reuse.
+    """
+    existing = await ledger.get_operation(operation_id)
+    if existing is None:
+        return None
+    if existing.status != STATUS_PUBLISHED:
+        raise OperationConflictError(
+            f"operation_id {operation_id!r} already exists with status "
+            f"{existing.status!r}; reuse is rejected"
+        )
+    chat_id, message_id = parse_telegram_result_ref(
+        existing.result_ref, operation_id
+    )
+    return {"chat_id": chat_id, "message_id": message_id, "type": entry_type}
+
+
+async def execute_ledgered_telegram_send(
+    *,
+    ledger: Any,
+    operation_id: str,
+    scope_key: str,
+    kind: str,
+    path: str,
+    target: str,
+    send: Callable[[], Awaitable[Any]],
+) -> Any:
+    """Commit the marker, call Telegram once, then record the outcome.
+
+    ``begin_operation`` failure means the send callback is never called. Send
+    failure is recorded as ``unknown`` or a confirmed ``failed`` outcome. A
+    completion write failure propagates while the committed ``in_flight`` marker
+    remains blocking; the send callback is never called a second time here.
+    """
+    await ledger.begin_operation(
+        operation_id,
+        scope_key,
+        kind=kind,
+        path=path,
+        target=target,
+    )
+
+    try:
+        message = await send()
+    except Exception as exc:
+        outcome, error_code, failure_stage = classify_telegram_failure(exc)
+        if outcome == STATUS_FAILED:
+            await ledger.finish_operation(
+                operation_id,
+                outcome=STATUS_FAILED,
+                error_code=error_code,
+                failure_stage=failure_stage,
+            )
+        else:
+            await ledger.finish_operation(
+                operation_id,
+                outcome=STATUS_UNKNOWN,
+                error_code=error_code,
+                event_id=telegram_event_id(operation_id, error_code),
+                failure_stage=failure_stage,
+            )
+        raise
+
+    if message is None:
+        error_code = "TelegramSendSuppressed"
+        await ledger.finish_operation(
+            operation_id,
+            outcome=STATUS_UNKNOWN,
+            error_code=error_code,
+            event_id=telegram_event_id(operation_id, error_code),
+            failure_stage=AMBIGUOUS_OUTCOME_FAILURE_STAGE,
+        )
+        raise OperationLedgerError(
+            f"Telegram send for operation {operation_id!r} returned no message; "
+            "the operation is recorded as unknown"
+        )
+
+    await ledger.finish_operation(
+        operation_id,
+        outcome=STATUS_PUBLISHED,
+        result_ref=telegram_result_ref(target, message.message_id),
+    )
+    return message

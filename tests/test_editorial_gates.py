@@ -20,6 +20,7 @@ from app.editorial.regions import (
 from app.processors import pipeline
 from app.processors.pipeline import resolve_verification_status
 from app.telegram.publisher import ImmediateAnalysis, publish_immediate_analysis
+from tests.publication_ledger_fake import FakePublicationLedger
 
 
 def _payload(**overrides: Any) -> dict[str, Any]:
@@ -303,7 +304,13 @@ async def test_admin_only_delivery_targets_admin_chat(monkeypatch):
         importance=4,
     )
 
-    sent = await publish_immediate_analysis(analysis, bot=bot, dry_run=False, admin_only=True)
+    sent = await publish_immediate_analysis(
+        analysis,
+        bot=bot,
+        dry_run=False,
+        admin_only=True,
+        ledger=FakePublicationLedger(),
+    )
 
     assert bot.calls[0]["chat_id"] == "123456"
     assert "پیش‌نمایش ادمین" in bot.calls[0]["text"]

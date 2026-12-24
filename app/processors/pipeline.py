@@ -2032,6 +2032,8 @@ async def process_collected_articles(
                     immediate_analysis = ImmediateAnalysis.from_analysis_result(
                         result, source_name, article.original_url
                     )
+                    immediate_analysis.article_id = article.id
+                    immediate_analysis.event_id = match_res.event_id
                     immediate_analysis.verification_status = verification_status
                     if content_quality:
                         immediate_analysis.content_quality = content_quality.get("status", "full_text")
