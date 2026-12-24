@@ -16,6 +16,15 @@ from app.reports.daily_report import (
     slot_start,
 )
 from app.scheduler.jobs import recover_missed_briefings, run_scheduled_briefings
+from tests.publication_ledger_fake import FakePublicationLedger
+
+
+@pytest.fixture(autouse=True)
+def _fake_scheduler_ledger(monkeypatch):
+    monkeypatch.setattr(
+        "app.scheduler.jobs.PublicationLedgerAdapter",
+        lambda: FakePublicationLedger(),
+    )
 
 
 def _tz() -> ZoneInfo:

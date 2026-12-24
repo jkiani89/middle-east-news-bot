@@ -25,6 +25,7 @@ from app.reports.daily_card import (
 )
 from app.telegram.publisher import publish_daily_card_photo
 from scripts import run_once
+from tests.publication_ledger_fake import FakePublicationLedger
 
 
 def test_season_for_jalali_month_maps_all_four_seasons() -> None:
@@ -143,6 +144,7 @@ async def test_publish_daily_card_photo_defaults_to_admin_chat_only(monkeypatch:
         b"jpeg-bytes",
         caption="📅 پنج‌شنبه ۱۲ آذر ۱۴۰۵",
         bot=fake_bot,
+        ledger=FakePublicationLedger(),
     )
     assert sent == [{"chat_id": "123456789", "message_id": 777, "type": "admin"}]
     assert fake_bot.send_photo.await_count == 1
@@ -174,14 +176,18 @@ async def test_should_run_daily_card_window_and_idempotency(monkeypatch: pytest.
         patch.object(run_once, "local_now", return_value=at_07_15),
         patch.object(run_once, "SessionLocal", return_value=_FakeSessionCtx(None)),
     ):
-        ok, _ = await run_once.should_run_daily_card(force=False)
+        ok, _ = await run_once.should_run_daily_card(
+            force=False, ledger=FakePublicationLedger()
+        )
         assert ok is True
 
     with (
         patch.object(run_once, "local_now", return_value=at_07_15),
         patch.object(run_once, "SessionLocal", return_value=_FakeSessionCtx(42)),
     ):
-        ok, reason = await run_once.should_run_daily_card(force=False)
+        ok, reason = await run_once.should_run_daily_card(
+            force=False, ledger=FakePublicationLedger()
+        )
         assert ok is False
         assert "already sent" in reason
 
@@ -189,7 +195,11 @@ async def test_should_run_daily_card_window_and_idempotency(monkeypatch: pytest.
         patch.object(run_once, "local_now", return_value=at_12_00),
         patch.object(run_once, "SessionLocal", return_value=_FakeSessionCtx(None)),
     ):
-        ok, _ = await run_once.should_run_daily_card(force=False)
+        ok, _ = await run_once.should_run_daily_card(
+            force=False, ledger=FakePublicationLedger()
+        )
         assert ok is False
-        ok_forced, _ = await run_once.should_run_daily_card(force=True)
+        ok_forced, _ = await run_once.should_run_daily_card(
+            force=True, ledger=FakePublicationLedger()
+        )
         assert ok_forced is True

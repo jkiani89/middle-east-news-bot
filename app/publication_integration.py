@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 from typing import Any
 
+import httpx
 from aiogram.exceptions import (
     TelegramAPIError,
     TelegramNetworkError,
@@ -180,7 +181,86 @@ def classify_telegram_failure(exc: Exception) -> tuple[str, str, str]:
         return STATUS_UNKNOWN, error_code, AMBIGUOUS_OUTCOME_FAILURE_STAGE
     if isinstance(exc, TelegramAPIError):
         return STATUS_FAILED, error_code, CONFIRMED_API_REJECTION_STAGE
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        status_code = exc.response.status_code
+        if 400 <= status_code < 500:
+            return STATUS_FAILED, error_code, CONFIRMED_API_REJECTION_STAGE
     return STATUS_UNKNOWN, error_code, AMBIGUOUS_OUTCOME_FAILURE_STAGE
+
+
+def flag_alert_logical_key(
+    entries: list[dict[str, Any]], total: int, max_items: int
+) -> str:
+    """Stable event identity for one flag alert (article identities, not text)."""
+    _ = max_items
+    article_ids = sorted(
+        {
+            str(entry.get("article_id"))
+            for entry in entries
+            if entry.get("article_id") is not None
+        }
+    )
+    if article_ids:
+        payload: Any = {"article_ids": article_ids, "total": int(total)}
+    else:
+        payload = {"entries": entries, "total": int(total)}
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return f"ids:{content_digest(encoded)}"
+
+
+def flag_alert_scope_key(
+    entries: list[dict[str, Any]], total: int, max_items: int, target: Any
+) -> str:
+    return make_ledger_key(
+        "telegram:flag_alert",
+        stable_fragment(flag_alert_logical_key(entries, total, max_items)),
+        target_fragment(target),
+    )
+
+
+def daily_card_logical_key(
+    *, operation_key: str | None, filename: str, caption: str
+) -> str:
+    """Stable daily-card identity: explicit date key, else date in filename."""
+    if operation_key:
+        return str(operation_key)
+    match = re.search(r"(\d{4}-\d{2}-\d{2})", filename or "")
+    if match:
+        return f"date:{match.group(1)}"
+    return f"file:{stable_fragment(filename or 'daily_card')}"
+
+
+def daily_card_scope_key(logical_key: str) -> str:
+    return make_ledger_key("telegram:daily_card", stable_fragment(logical_key))
+
+
+def slot_operation_key(report_date: Any, slot_hour: int) -> str:
+    return f"slot:{report_date_fragment(report_date)}:{int(slot_hour)}"
+
+
+def report_scope_key(operation_key: str, primary_target: Any) -> str:
+    return make_ledger_key(
+        "telegram:report",
+        stable_fragment(operation_key),
+        target_fragment(primary_target),
+    )
+
+
+def admin_scope_key(operation_key: str, admin_target: Any) -> str:
+    return make_ledger_key(
+        "telegram:admin",
+        stable_fragment(operation_key),
+        target_fragment(admin_target),
+    )
+
+
+def admin_alert_scope_key(alert_type: str, event_id: str, target: Any) -> str:
+    return make_ledger_key(
+        "telegram:admin_alert",
+        stable_fragment(alert_type),
+        stable_fragment(event_id),
+        target_fragment(target),
+    )
 
 
 def telegram_event_id(operation_id: str, error_code: str) -> str:

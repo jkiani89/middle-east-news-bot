@@ -24,6 +24,15 @@ from app.reports.daily_report import (
     slot_report_date,
 )
 from app.scheduler.jobs import publish_slot_briefing
+from tests.publication_ledger_fake import FakePublicationLedger
+
+
+@pytest.fixture(autouse=True)
+def _fake_scheduler_ledger(monkeypatch):
+    monkeypatch.setattr(
+        "app.scheduler.jobs.PublicationLedgerAdapter",
+        lambda: FakePublicationLedger(),
+    )
 
 
 def _item(event_id: int, topic_key: str | None, topic_fa: str, importance: int = 4) -> dict:

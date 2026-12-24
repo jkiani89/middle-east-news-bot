@@ -19,8 +19,9 @@ import os
 import sys
 import threading
 import traceback
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -42,6 +43,15 @@ from app.database.connection import SessionLocal, engine  # noqa: E402
 from app.database.models import DailyReport, JobLog  # noqa: E402
 from app.notifications.alerts import maybe_send_admin_alert  # noqa: E402
 from app.processors.pipeline import collect_and_process  # noqa: E402
+from app.publication_integration import (  # noqa: E402
+    PublicationLedgerAdapter,
+    admin_scope_key,
+    daily_card_scope_key,
+    ensure_scope_clear,
+    report_date_fragment,
+    report_scope_key,
+    slot_operation_key,
+)
 from app.reports.daily_report import (  # noqa: E402
     current_due_slot,
     current_slot_hour,
@@ -78,10 +88,25 @@ def local_now(tz: ZoneInfo | None = None) -> datetime:
     return datetime.now(tz or ZoneInfo(settings.timezone))
 
 
+def _report_guard_scopes(target_date: date, slot_hour: int | None) -> list[str]:
+    if slot_hour is not None:
+        operation_key = slot_operation_key(target_date, slot_hour)
+    else:
+        operation_key = f"daily:{report_date_fragment(target_date)}"
+    primary_target = (
+        settings.telegram_channel_id or settings.telegram_admin_chat_id or "none"
+    )
+    scopes = [report_scope_key(operation_key, primary_target)]
+    if settings.telegram_admin_chat_id:
+        scopes.append(admin_scope_key(operation_key, settings.telegram_admin_chat_id))
+    return scopes
+
+
 async def should_run_daily_report(
     force: bool = False,
     target_hour: int | None = None,
     slot_hour: int | None = None,
+    ledger: Any = None,
 ) -> tuple[bool, str]:
     """Determine whether daily report should be generated and published.
 
@@ -138,6 +163,13 @@ async def should_run_daily_report(
         ):
             msg_count = len(db_report.telegram_message_ids)
             return False, f"Daily report for {target_date} already published ({msg_count} messages)."
+
+    ledger_adapter = ledger if ledger is not None else PublicationLedgerAdapter()
+    try:
+        for scope_key in _report_guard_scopes(target_date, slot_hour):
+            await ensure_scope_clear(ledger_adapter, scope_key)
+    except Exception as exc:  # noqa: BLE001 - Ledger is fail-closed for publication
+        return False, f"Blocked by Publication Ledger (unavailable or pending): {exc}"
 
     if force:
         return True, "Forced via argument or environment variable."
@@ -237,7 +269,9 @@ async def _asyncio_task_watchdog() -> None:
         raise
 
 
-async def should_run_daily_card(force: bool = False) -> tuple[bool, str]:
+async def should_run_daily_card(
+    force: bool = False, ledger: Any = None
+) -> tuple[bool, str]:
     """Determine whether the 07:00 seasonal daily card should be sent now."""
     if not settings.daily_card_enabled and not force:
         return False, "Daily card is disabled via settings.daily_card_enabled."
@@ -262,6 +296,15 @@ async def should_run_daily_card(force: bool = False) -> tuple[bool, str]:
         if existing is not None:
             return False, f"Daily card for {now_tz.date()} already sent."
 
+    ledger_adapter = ledger if ledger is not None else PublicationLedgerAdapter()
+    try:
+        await ensure_scope_clear(
+            ledger_adapter,
+            daily_card_scope_key(f"daily_card:{now_tz.date().isoformat()}"),
+        )
+    except Exception as exc:  # noqa: BLE001 - Ledger is fail-closed for publication
+        return False, f"Daily card blocked by Publication Ledger (unavailable or pending): {exc}"
+
     if force:
         return True, "Forced via argument or environment variable."
     return True, f"Inside daily card window ({start_hour:02d}:00-{end_hour:02d}:00 {settings.timezone})."
@@ -273,6 +316,7 @@ async def run_batch_pipeline(
     slot_hour: int | None = None,
     scheduled_briefings: bool = False,
     force_daily_card: bool = False,
+    ledger: Any = None,
 ) -> int:
     """Execute the end-to-end batch processing pipeline.
 
@@ -311,7 +355,12 @@ async def run_batch_pipeline(
         if scheduled_briefings:
             logger.info("Publishing the due briefing and recovering missed slots...")
             try:
-                job_logs = await run_scheduled_briefings(dry_run=dry_run_daily_report)
+                briefing_kwargs: dict[str, Any] = {
+                    "dry_run": dry_run_daily_report
+                }
+                if ledger is not None:
+                    briefing_kwargs["ledger"] = ledger
+                job_logs = await run_scheduled_briefings(**briefing_kwargs)
                 for job_log in job_logs:
                     logger.info(
                         "Briefing job finished with status '%s' (%d messages).",
@@ -323,18 +372,26 @@ async def run_batch_pipeline(
                 raise
         else:
             should_publish, reason = await should_run_daily_report(
-                force=force_daily_report, target_hour=slot_hour, slot_hour=slot_hour
+                force=force_daily_report,
+                target_hour=slot_hour,
+                slot_hour=slot_hour,
+                ledger=ledger,
             )
             logger.info("Daily report decision: run=%s (%s)", should_publish, reason)
 
             if should_publish:
                 logger.info("Generating and publishing the report...")
                 try:
+                    report_kwargs: dict[str, Any] = {
+                        "dry_run": dry_run_daily_report
+                    }
+                    if ledger is not None:
+                        report_kwargs["ledger"] = ledger
                     if slot_hour is None:
-                        job_log = await daily_report(dry_run=dry_run_daily_report)
+                        job_log = await daily_report(**report_kwargs)
                     else:
                         job_log = await daily_report(
-                            dry_run=dry_run_daily_report, slot_hour=slot_hour
+                            **report_kwargs, slot_hour=slot_hour
                         )
                     logger.info(
                         "Daily report finished with status '%s' (%d items sent).",
@@ -346,11 +403,16 @@ async def run_batch_pipeline(
                     raise
 
         # 3b. Check and send the 07:00 seasonal daily card (admin chat by default)
-        should_card, card_reason = await should_run_daily_card(force=force_daily_card)
+        should_card, card_reason = await should_run_daily_card(
+            force=force_daily_card, ledger=ledger
+        )
         logger.info("Daily card decision: run=%s (%s)", should_card, card_reason)
         if should_card:
             try:
-                card_log = await daily_card_job(dry_run=dry_run_daily_report)
+                card_kwargs: dict[str, Any] = {"dry_run": dry_run_daily_report}
+                if ledger is not None:
+                    card_kwargs["ledger"] = ledger
+                card_log = await daily_card_job(**card_kwargs)
                 logger.info(
                     "Daily card finished with status '%s' (%d messages).",
                     card_log.status,
@@ -379,7 +441,10 @@ async def run_batch_pipeline(
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
         try:
-            await maybe_send_admin_alert()
+            if ledger is not None:
+                await maybe_send_admin_alert(ledger=ledger)
+            else:
+                await maybe_send_admin_alert()
         except Exception:  # noqa: BLE001
             logger.exception("Admin alert check failed; continuing.")
         # Nothing may outlive this coroutine: asyncio.run() closes the loop right

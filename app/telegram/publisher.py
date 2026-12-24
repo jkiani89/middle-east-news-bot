@@ -32,9 +32,12 @@ from app.database.models import DailyReport
 from app.publication_integration import (
     PublicationLedgerAdapter,
     content_digest,
+    daily_card_logical_key,
+    daily_card_scope_key,
     ensure_scope_clear,
     execute_ledgered_telegram_send,
     existing_published_entry,
+    flag_alert_scope_key,
     make_ledger_key,
     report_date_fragment,
     stable_fragment,
@@ -531,6 +534,9 @@ async def publish_daily_card_photo(
     target: str | None = None,
     bot: Bot | None = None,
     dry_run: bool = False,
+    operation_key: str | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> list[dict[str, Any]]:
     """Send the 07:00 seasonal daily card image to admin chat and/or channel."""
     if is_worker_safe_mode():
@@ -559,6 +565,14 @@ async def publish_daily_card_photo(
             for idx, (dest_type, chat_id) in enumerate(destinations, 1)
         ]
 
+    validate_attempt(attempt)
+    ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+    logical_key = daily_card_logical_key(
+        operation_key=operation_key, filename=filename, caption=caption
+    )
+    scope_key = daily_card_scope_key(logical_key)
+    await ensure_scope_clear(ledger, scope_key)
+
     own_bot = False
     if bot is None:
         bot = Bot(
@@ -570,8 +584,34 @@ async def publish_daily_card_photo(
     sent: list[dict[str, Any]] = []
     try:
         for dest_type, chat_id in destinations:
-            photo = BufferedInputFile(image_bytes, filename=filename)
-            msg = await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption)
+            operation_id = make_ledger_key(
+                scope_key,
+                dest_type,
+                target_fragment(chat_id),
+                "photo",
+            )
+            existing = await existing_published_entry(
+                ledger, operation_id, entry_type=dest_type
+            )
+            if existing is not None:
+                sent.append(existing)
+                continue
+
+            async def _send_photo(chat_id: str = chat_id) -> Any:
+                photo = BufferedInputFile(image_bytes, filename=filename)
+                return await bot.send_photo(
+                    chat_id=chat_id, photo=photo, caption=caption
+                )
+
+            msg = await execute_ledgered_telegram_send(
+                ledger=ledger,
+                operation_id=operation_id,
+                scope_key=scope_key,
+                kind="telegram_daily_card",
+                path="telegram:send_photo",
+                target=str(chat_id),
+                send=_send_photo,
+            )
             # Name the destination that Telegram actually accepted: a card that "sent
             # successfully" but did not reach the admin is otherwise indistinguishable
             # from a delivery to another chat (group/channel) in the workflow log.
@@ -1084,6 +1124,8 @@ async def publish_flag_alert(
     bot: Bot | None = None,
     dry_run: bool | None = None,
     chat_id: str | int | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> list[dict[str, Any]]:
     """Send at most one admin message per run about articles parked for review.
 
@@ -1114,24 +1156,50 @@ async def publish_flag_alert(
         logger.warning("Flag alert skipped: TELEGRAM_ADMIN_CHAT_ID is not configured.")
         return []
 
-    own_bot = False
-    if bot is None:
-        bot = Bot(
-            settings.telegram_bot_token,
-            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-        )
-        own_bot = True
+    validate_attempt(attempt)
+    ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+    scope_key = flag_alert_scope_key(
+        entries, total_count, settings.flag_alert_max_per_run, target
+    )
 
+    own_bot = False
     sent: list[dict[str, Any]] = []
     try:
-        for chunk in split_text(text, limit=3900):
-            msg = await send_telegram_message_resilient(
-                bot=bot,
-                chat_id=target,
-                text=chunk,
-                link_preview_options=LinkPreviewOptions(is_disabled=True),
+        await ensure_scope_clear(ledger, scope_key)
+        if bot is None:
+            bot = Bot(
+                settings.telegram_bot_token,
+                default=DefaultBotProperties(parse_mode=ParseMode.HTML),
             )
-            sent.append({"chat_id": target, "message_id": msg.message_id, "type": "flag_alert"})
+            own_bot = True
+
+        for part_index, chunk in enumerate(split_text(text, limit=3900), 1):
+            operation_id = make_ledger_key(
+                scope_key, "chunk", f"part:{part_index}"
+            )
+            existing = await existing_published_entry(
+                ledger, operation_id, entry_type="flag_alert"
+            )
+            if existing is not None:
+                sent.append(existing)
+                continue
+            msg = await execute_ledgered_telegram_send(
+                ledger=ledger,
+                operation_id=operation_id,
+                scope_key=scope_key,
+                kind="telegram_flag_alert",
+                path="telegram:send_message",
+                target=target,
+                send=lambda chunk=chunk: send_telegram_message_resilient(
+                    bot=bot,
+                    chat_id=target,
+                    text=chunk,
+                    link_preview_options=LinkPreviewOptions(is_disabled=True),
+                ),
+            )
+            sent.append(
+                {"chat_id": target, "message_id": msg.message_id, "type": "flag_alert"}
+            )
         return sent
     except Exception:  # noqa: BLE001 - a failed alert must never break a batch
         logger.exception("Flag alert delivery failed; the batch continues.")
