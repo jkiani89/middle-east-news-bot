@@ -302,7 +302,9 @@ async def publish_report(
         logger.info("%s", "=" * 80)
         return simulated_sent
 
-    attempt = validate_attempt(attempt)
+    # ``attempt`` is validated but is not part of operation identity: a published
+    # part must never receive a new operation_id just because a caller changes it.
+    validate_attempt(attempt)
     ledger = ledger if ledger is not None else PublicationLedgerAdapter()
     if operation_key:
         logical_key = stable_fragment(operation_key)
@@ -334,7 +336,6 @@ async def publish_report(
                     scope_key,
                     "channel",
                     f"part:{part_index}",
-                    f"attempt:{attempt}",
                 )
                 existing = await existing_published_entry(
                     ledger, operation_id, entry_type="channel"
@@ -367,9 +368,7 @@ async def publish_report(
 
         # Step 2: Send operational summary to admin chat
         if target_admin and send_admin_summary:
-            admin_operation_id = make_ledger_key(
-                scope_key, "admin_summary", f"attempt:{attempt}"
-            )
+            admin_operation_id = make_ledger_key(scope_key, "admin_summary")
             existing_admin = await existing_published_entry(
                 ledger, admin_operation_id, entry_type="admin"
             )
@@ -467,7 +466,7 @@ async def publish_admin_report(
             for index in range(1, len(chunks) + 1)
         ]
 
-    attempt = validate_attempt(attempt)
+    validate_attempt(attempt)
     ledger = ledger if ledger is not None else PublicationLedgerAdapter()
     logical_key = (
         stable_fragment(operation_key)
@@ -494,7 +493,6 @@ async def publish_admin_report(
                 scope_key,
                 "chunk",
                 f"part:{part_index}",
-                f"attempt:{attempt}",
             )
             existing = await existing_published_entry(
                 ledger, operation_id, entry_type="admin"
@@ -891,7 +889,9 @@ async def publish_immediate_analysis(
         logger.info("%s", "=" * 80)
         return simulated
 
-    attempt = validate_attempt(attempt)
+    # ``attempt`` is validated but is not part of operation identity; published
+    # parts keep the same operation_id for every attempt value.
+    validate_attempt(attempt)
     ledger = ledger if ledger is not None else PublicationLedgerAdapter()
     if operation_key:
         logical_key = stable_fragment(operation_key)
@@ -920,7 +920,6 @@ async def publish_immediate_analysis(
                 delivery_type,
                 target_fragment(target_channel),
                 f"chunk:{idx}",
-                f"attempt:{attempt}",
             )
             existing = await existing_published_entry(
                 ledger, operation_id, entry_type=delivery_type

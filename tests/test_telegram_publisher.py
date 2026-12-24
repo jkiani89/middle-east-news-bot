@@ -394,6 +394,7 @@ async def test_publish_after_unknown_does_not_resend_published_chunk():
             bot=second_bot,
             channel_id="@channel",
             admin_chat_id="12345",
+            attempt=2,
             ledger=ledger,
         )
     second_bot.send_message.assert_not_called()
@@ -439,6 +440,7 @@ async def test_publish_all_operations_published_skips_all_sends():
         bot=second_bot,
         channel_id="@channel",
         admin_chat_id="12345",
+        attempt=2,
         ledger=ledger,
     )
 

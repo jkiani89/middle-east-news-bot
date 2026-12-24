@@ -35,6 +35,7 @@ from app.publication_operations import (
 )
 from app.telegram.publisher import (
     ImmediateAnalysis,
+    format_immediate_analysis,
     publish_admin_report,
     publish_immediate_analysis,
     publish_report,
@@ -168,6 +169,13 @@ def _analysis(article_id: int = 77) -> ImmediateAnalysis:
     )
 
 
+def _long_analysis(article_id: int = 88) -> ImmediateAnalysis:
+    analysis = _analysis(article_id)
+    analysis.summary_fa = "ک" * 5000
+    assert len(split_text(format_immediate_analysis(analysis), limit=3900)) == 2
+    return analysis
+
+
 @pytest.mark.asyncio
 async def test_publish_report_success_records_published_for_every_part(ledger_db):
     adapter = PublicationLedgerAdapter(session_factory=ledger_db)
@@ -296,6 +304,7 @@ async def test_timeout_after_fake_bot_receives_request_stays_unknown_and_blocks_
             channel_id="@channel",
             persist=False,
             send_admin_summary=False,
+            attempt=2,
             ledger=adapter,
         )
     assert exc_info.value.blocking_operation_id == rows[0].operation_id
@@ -329,6 +338,7 @@ async def test_in_flight_operation_blocks_retry_before_send(ledger_db):
             bot=retry_bot,
             admin_chat_id="12345",
             operation_key="inflight-block",
+            attempt=2,
             ledger=adapter,
         )
     assert exc_info.value.blocking_operation_id == rows[0].operation_id
@@ -464,6 +474,7 @@ async def test_multipart_partial_unknown_does_not_resend_published_part(ledger_d
             channel_id="@channel",
             persist=False,
             send_admin_summary=False,
+            attempt=2,
             ledger=adapter,
         )
     assert exc_info.value.blocking_operation_id == unknown[0].operation_id
@@ -477,6 +488,115 @@ async def test_multipart_partial_unknown_does_not_resend_published_part(ledger_d
     assert part1_after is not None
     assert part1_after.status == STATUS_PUBLISHED
     assert '"message_id": 801' in part1_after.result_ref
+
+
+@pytest.mark.asyncio
+async def test_publish_report_attempt_change_does_not_resend_published_part(ledger_db):
+    adapter = PublicationLedgerAdapter(session_factory=ledger_db)
+    rejection = TelegramBadRequest(
+        method=MagicMock(), message="Bad Request: part rejected"
+    )
+    first_bot = FakeBot([801, rejection])
+
+    with pytest.raises(TelegramBadRequest):
+        await publish_report(
+            report_date="2026-12-24",
+            content_quality="real",
+            report_text=_long_report(2),
+            bot=first_bot,
+            channel_id="@channel",
+            persist=False,
+            send_admin_summary=False,
+            attempt=1,
+            ledger=adapter,
+        )
+
+    assert len(first_bot.calls) == 2
+    rows = await _rows(ledger_db)
+    assert len(rows) == 2
+    published = [row for row in rows if row.status == STATUS_PUBLISHED]
+    failed = [row for row in rows if row.status == STATUS_FAILED]
+    assert len(published) == 1 and len(failed) == 1
+    assert '"message_id": 801' in published[0].result_ref
+    assert ":attempt:" not in published[0].operation_id
+
+    retry_bot = FakeBot([999])
+    with pytest.raises(OperationConflictError):
+        await publish_report(
+            report_date="2026-12-24",
+            content_quality="real",
+            report_text=_long_report(2),
+            bot=retry_bot,
+            channel_id="@channel",
+            persist=False,
+            send_admin_summary=False,
+            attempt=2,
+            ledger=adapter,
+        )
+
+    assert retry_bot.calls == []
+    rows_after = await _rows(ledger_db)
+    assert len(rows_after) == 2
+    published_after = [
+        row for row in rows_after if row.status == STATUS_PUBLISHED
+    ]
+    assert len(published_after) == 1
+    assert published_after[0].operation_id == published[0].operation_id
+    assert '"message_id": 801' in published_after[0].result_ref
+
+
+@pytest.mark.asyncio
+async def test_publish_immediate_attempt_change_does_not_resend_published_part(
+    ledger_db,
+):
+    adapter = PublicationLedgerAdapter(session_factory=ledger_db)
+    analysis = _long_analysis(article_id=88)
+    rejection = TelegramBadRequest(
+        method=MagicMock(), message="Bad Request: part rejected"
+    )
+    first_bot = FakeBot([811, rejection])
+
+    with pytest.raises(TelegramBadRequest):
+        await publish_immediate_analysis(
+            analysis,
+            bot=first_bot,
+            dry_run=False,
+            channel_id="@channel",
+            delay_seconds=0.0,
+            attempt=1,
+            ledger=adapter,
+        )
+
+    assert len(first_bot.calls) == 2
+    rows = await _rows(ledger_db)
+    assert len(rows) == 2
+    published = [row for row in rows if row.status == STATUS_PUBLISHED]
+    failed = [row for row in rows if row.status == STATUS_FAILED]
+    assert len(published) == 1 and len(failed) == 1
+    assert '"message_id": 811' in published[0].result_ref
+    assert ":attempt:" not in published[0].operation_id
+
+    retry_bot = FakeBot([999])
+    with pytest.raises(OperationConflictError):
+        await publish_immediate_analysis(
+            analysis,
+            bot=retry_bot,
+            dry_run=False,
+            channel_id="@channel",
+            delay_seconds=0.0,
+            attempt=2,
+            ledger=adapter,
+        )
+
+    assert retry_bot.calls == []
+    rows_after = await _rows(ledger_db)
+    assert len(rows_after) == 2
+    published_after = [
+        row for row in rows_after if row.status == STATUS_PUBLISHED
+    ]
+    assert len(published_after) == 1
+    assert published_after[0].operation_id == published[0].operation_id
+    assert '"message_id": 811' in published_after[0].result_ref
 
 
 @pytest.mark.asyncio
