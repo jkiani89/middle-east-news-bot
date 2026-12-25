@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -128,9 +127,7 @@ async def test_publish_daily_card_photo_suppressed_in_safe_mode(monkeypatch):
 @pytest.mark.asyncio
 async def test_publish_immediate_analysis_suppressed_in_safe_mode(monkeypatch):
     monkeypatch.setattr(settings, "worker_safe_mode", True)
-    from app.telegram.publisher import publish_immediate_analysis
-
-    from app.telegram.publisher import ImmediateAnalysis
+    from app.telegram.publisher import ImmediateAnalysis, publish_immediate_analysis
 
     analysis = ImmediateAnalysis(
         event_title="e",
