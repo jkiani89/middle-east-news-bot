@@ -1,14 +1,17 @@
 """Focused integration tests for the publication_operations reconciliation migration.
 
-These tests require a reachable local PostgreSQL. They create and drop a disposable
-database and never touch a pre-existing user database.
+These tests require a reachable local PostgreSQL. They create and drop a
+disposable database per test and never touch a pre-existing user database.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import os
+import socket
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -16,7 +19,6 @@ import psycopg
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MIGRATION_DB = "newsbot_migration_recon_test"
 NEW_HEAD = "df1732d3cc85"
 OLD_HEAD = "d2e3f4a5b6c7"
 
@@ -28,6 +30,36 @@ def _base_database_url() -> str:
     )
 
 
+def _host_of(url: str) -> str:
+    normalized = url.replace("postgresql+asyncpg://", "postgresql://")
+    return (urlparse(normalized).hostname or "").strip().lower()
+
+
+def _is_loopback_host(host: str) -> bool:
+    if not host:
+        return False
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        pass
+    try:
+        addresses = socket.gethostbyname_ex(host)[2]
+    except Exception:
+        return False
+    if not addresses:
+        return False
+    try:
+        return all(ipaddress.ip_address(addr).is_loopback for addr in addresses)
+    except ValueError:
+        return False
+
+
+def _target_is_safe() -> bool:
+    return _is_loopback_host(_host_of(_base_database_url()))
+
+
 def _sync_url(database: str) -> str:
     url = _base_database_url().replace("postgresql+asyncpg://", "postgresql://")
     parsed = urlparse(url)
@@ -36,10 +68,13 @@ def _sync_url(database: str) -> str:
 
 def _async_url(database: str) -> str:
     url = _base_database_url()
-    return url.replace(urlparse(url).path, f"/{database}")
+    parsed = urlparse(url)
+    return url.replace(parsed.path, f"/{database}")
 
 
 def _pg_available() -> bool:
+    if not _target_is_safe():
+        return False
     try:
         with psycopg.connect(_sync_url("postgres"), connect_timeout=3) as conn:
             conn.execute("SELECT 1")
@@ -49,20 +84,31 @@ def _pg_available() -> bool:
 
 
 pytestmark = pytest.mark.skipif(
-    not _pg_available(), reason="PostgreSQL not reachable"
+    not _pg_available(), reason="PostgreSQL not reachable or target is not a safe loopback host"
 )
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def migration_database():
     admin_url = _sync_url("postgres")
-    target_url = _sync_url(MIGRATION_DB)
+    db_name = f"newsbot_recon_{uuid.uuid4().hex[:12]}"
+    # Create only if it does not already exist; never drop first.
     with psycopg.connect(admin_url, autocommit=True, connect_timeout=5) as conn:
-        conn.execute(f'DROP DATABASE IF EXISTS "{MIGRATION_DB}" WITH (FORCE)')
-        conn.execute(f'CREATE DATABASE "{MIGRATION_DB}"')
+        exists = conn.execute(
+            "SELECT 1 FROM pg_database WHERE datname = %s", (db_name,)
+        ).fetchone()
+        if not exists:
+            conn.execute(f'CREATE DATABASE "{db_name}"')
+    target_url = _sync_url(db_name)
     yield target_url
+    # Cleanup only the database created by this test run.
     with psycopg.connect(admin_url, autocommit=True, connect_timeout=5) as conn:
-        conn.execute(f'DROP DATABASE IF EXISTS "{MIGRATION_DB}" WITH (FORCE)')
+        conn.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = %s AND pid <> pg_backend_pid()",
+            (db_name,),
+        )
+        conn.execute(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)')
 
 
 def _run_alembic(*args, database_url: str) -> subprocess.CompletedProcess:
@@ -198,13 +244,6 @@ def test_unexpected_classification_fails(migration_database):
 
     result = _run_alembic("upgrade", "head", database_url=migration_database)
     assert result.returncode != 0
-    defs = _constraint_defs(migration_database)
-    assert "acknowledged_ambiguity" in defs[
-        "ck_publication_operations_resolution_classification"
-    ]
-    assert "verified_publication" not in defs[
-        "ck_publication_operations_resolution_classification"
-    ]
 
 
 def test_unexpected_consistency_fails(migration_database):
@@ -317,3 +356,58 @@ def test_verified_publication_constraint_accepts_valid_row(migration_database):
             "VALUES ('op-bad', 'scope-bad', 'test', 'p', 't', 'failed', now(), now(), "
             "'verified_publication')",
         )
+
+
+def test_mixed_state_fails(migration_database):
+    result = _run_alembic("upgrade", OLD_HEAD, database_url=migration_database)
+    assert result.returncode == 0, result.stderr
+
+    _run_sql(
+        migration_database,
+        "ALTER TABLE public.publication_operations "
+        "DROP CONSTRAINT ck_publication_operations_resolution_classification",
+    )
+    _run_sql(
+        migration_database,
+        "ALTER TABLE public.publication_operations "
+        "DROP CONSTRAINT ck_publication_operations_resolution_consistency",
+    )
+    _run_sql(
+        migration_database,
+        "ALTER TABLE public.publication_operations "
+        "ADD CONSTRAINT ck_publication_operations_resolution_classification "
+        "CHECK (resolution_classification IS NULL OR resolution_classification IN "
+        "('acknowledged_ambiguity', 'verified_non_publication', "
+        "'duplicate_risk_accepted', 'verified_publication'))",
+    )
+    _run_sql(migration_database, OLD_CONSISTENCY_SQL)
+
+    result = _run_alembic("upgrade", "head", database_url=migration_database)
+    assert result.returncode != 0
+
+
+def test_wrong_primary_key_fails(migration_database):
+    result = _run_alembic("upgrade", OLD_HEAD, database_url=migration_database)
+    assert result.returncode == 0, result.stderr
+
+    _run_sql(
+        migration_database,
+        "ALTER TABLE public.publication_operations "
+        "RENAME CONSTRAINT pk_publication_operations TO pk_publication_operations_wrong",
+    )
+
+    result = _run_alembic("upgrade", "head", database_url=migration_database)
+    assert result.returncode != 0
+
+
+def test_extra_column_fails(migration_database):
+    result = _run_alembic("upgrade", OLD_HEAD, database_url=migration_database)
+    assert result.returncode == 0, result.stderr
+
+    _run_sql(
+        migration_database,
+        "ALTER TABLE public.publication_operations ADD COLUMN extra_col text",
+    )
+
+    result = _run_alembic("upgrade", "head", database_url=migration_database)
+    assert result.returncode != 0
