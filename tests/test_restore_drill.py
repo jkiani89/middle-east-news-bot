@@ -29,6 +29,7 @@ TABLES = "\n".join(
         "daily_reports",
         "bulletin_slots",
         "telegraph_reports",
+        "publication_operations",
         "job_logs",
         "gemini_suspended_keys",
         "gemini_key_stats",
