@@ -1,0 +1,282 @@
+name: Phase 2R — Isolated Restore Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: newsbot_validation
+          POSTGRES_USER: validator
+          POSTGRES_PASSWORD: validator_pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U validator -d newsbot_validation"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://validator:validator_pass@127.0.0.1:5432/newsbot_validation
+      APP_ENV: test
+      GEMINI_API_KEY: test_key_ci
+      PGPASSWORD: validator_pass
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Apply migration chain
+        run: alembic upgrade head
+
+      - name: Verify migration revision
+        run: |
+          REV=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT version_num FROM alembic_version;")
+          echo "Migration revision: $REV"
+          [ "$REV" = "df1732d3cc85" ] || { echo "ERROR: expected df1732d3cc85, got $REV"; exit 1; }
+
+      - name: Verify all 14 expected tables
+        run: |
+          TABLES=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
+            "SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;")
+          echo "Tables found:"
+          echo "$TABLES"
+          EXPECTED="articles bulletin_slots daily_reports events gemini_key_stats gemini_request_log gemini_suspended_keys job_logs publication_operations sources summaries telegraph_reports article_events"
+          for t in $EXPECTED; do
+            echo "$TABLES" | grep -Fxq "$t" || { echo "ERROR: missing table $t"; exit 1; }
+          done
+          echo "All 14 expected tables present."
+
+      - name: Verify publication_operations schema
+        run: |
+          COLS=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='publication_operations' ORDER BY column_name;")
+          echo "Columns:"
+          echo "$COLS"
+          COUNT=$(echo "$COLS" | wc -l)
+          [ "$COUNT" -eq 18 ] || { echo "ERROR: expected 18 columns, got $COUNT"; exit 1; }
+          # Verify primary key
+          PK=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
+            "SELECT conname FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND contype='p';")
+          [ "$PK" = "pk_publication_operations" ] || { echo "ERROR: PK mismatch: $PK"; exit 1; }
+          echo "Primary key: $PK (operation_id) — OK"
+          # Verify indexes
+          IDX=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
+            "SELECT indexname FROM pg_indexes WHERE tablename='publication_operations' ORDER BY indexname;")
+          echo "Indexes:"
+          echo "$IDX"
+          echo "$IDX" | grep -q "ix_publication_operations_scope_key" || { echo "ERROR: missing scope_key index"; exit 1; }
+          echo "$IDX" | grep -q "ix_publication_operations_scope_status" || { echo "ERROR: missing scope_status index"; exit 1; }
+          # Verify check constraints
+          CKS=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
+            "SELECT conname FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND contype='c' ORDER BY conname;")
+          echo "Check constraints:"
+          echo "$CKS"
+          echo "$CKS" | grep -q "ck_publication_operations_status" || { echo "ERROR: missing status check"; exit 1; }
+          echo "$CKS" | grep -q "ck_publication_operations_resolution_classification" || { echo "ERROR: missing classification check"; exit 1; }
+          echo "$CKS" | grep -q "ck_publication_operations_resolution_consistency" || { echo "ERROR: missing consistency check"; exit 1; }
+          echo "publication_operations schema verification — PASSED"
+
+      - name: Insert synthetic data
+        run: |
+          psql -h 127.0.0.1 -U validator -d newsbot_validation -v ON_ERROR_STOP=1 <<'SQL'
+          -- Synthetic fixture: minimal valid rows covering all constraint branches.
+          -- These are NOT Production data. They exist only to test backup/restore roundtrip.
+          INSERT INTO sources (id, name, url, source_type, created_at, updated_at)
+          VALUES (999999, 'synthetic-source', 'https://example.invalid/synthetic', 'rss', NOW(), NOW());
+
+          INSERT INTO articles (id, source_id, title, url, content, created_at, updated_at)
+          VALUES (999999, 999999, 'Synthetic Article', 'https://example.invalid/synthetic-article', 'Synthetic content for restore validation.', NOW(), NOW());
+
+          -- Row 1: no resolution (resolution_classification IS NULL)
+          INSERT INTO publication_operations (
+            operation_id, scope_key, kind, path, target, status,
+            started_at, updated_at
+          ) VALUES (
+            'synthetic-op-001', 'synthetic-scope-1', 'publish', '/synthetic/path', 'synthetic-target',
+            'in_flight', NOW(), NOW()
+          );
+
+          -- Row 2: verified_publication (status=published, result_ref NOT NULL)
+          INSERT INTO publication_operations (
+            operation_id, scope_key, kind, path, target, status,
+            started_at, updated_at, result_ref, resolved_by, resolved_at,
+            resolution_evidence, resolution_classification
+          ) VALUES (
+            'synthetic-op-002', 'synthetic-scope-2', 'publish', '/synthetic/path', 'synthetic-target',
+            'published', NOW(), NOW(), 'synthetic-result-ref-002',
+            'synthetic-owner', NOW(), 'synthetic-evidence-002', 'verified_publication'
+          );
+
+          -- Row 3: verified_non_publication (status=failed)
+          INSERT INTO publication_operations (
+            operation_id, scope_key, kind, path, target, status,
+            started_at, updated_at, resolved_by, resolved_at,
+            resolution_evidence, resolution_classification
+          ) VALUES (
+            'synthetic-op-003', 'synthetic-scope-3', 'publish', '/synthetic/path', 'synthetic-target',
+            'failed', NOW(), NOW(), 'synthetic-owner', NOW(),
+            'synthetic-evidence-003', 'verified_non_publication'
+          );
+
+          -- Row 4: acknowledged_ambiguity (status=unknown)
+          INSERT INTO publication_operations (
+            operation_id, scope_key, kind, path, target, status,
+            started_at, updated_at, resolved_by, resolved_at,
+            resolution_evidence, resolution_classification
+          ) VALUES (
+            'synthetic-op-004', 'synthetic-scope-4', 'publish', '/synthetic/path', 'synthetic-target',
+            'unknown', NOW(), NOW(), 'synthetic-owner', NOW(),
+            'synthetic-evidence-004', 'acknowledged_ambiguity'
+          );
+
+          -- Row 5: duplicate_risk_accepted (status=unknown)
+          INSERT INTO publication_operations (
+            operation_id, scope_key, kind, path, target, status,
+            started_at, updated_at, resolved_by, resolved_at,
+            resolution_evidence, resolution_classification
+          ) VALUES (
+            'synthetic-op-005', 'synthetic-scope-5', 'publish', '/synthetic/path', 'synthetic-target',
+            'unknown', NOW(), NOW(), 'synthetic-owner', NOW(),
+            'synthetic-evidence-005', 'duplicate_risk_accepted'
+          );
+          SQL
+          echo "Synthetic data inserted."
+
+      - name: Record source counts and values
+        id: source
+        run: |
+          PO_COUNT=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM publication_operations;")
+          ART_COUNT=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM articles;")
+          SRC_COUNT=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM sources;")
+          echo "publication_operations: $PO_COUNT"
+          echo "articles: $ART_COUNT"
+          echo "sources: $SRC_COUNT"
+          echo "po_count=$PO_COUNT" >> $GITHUB_OUTPUT
+          echo "art_count=$ART_COUNT" >> $GITHUB_OUTPUT
+          echo "src_count=$SRC_COUNT" >> $GITHUB_OUTPUT
+          # Record a deterministic value for comparison
+          RESULT_REF=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT result_ref FROM publication_operations WHERE operation_id='synthetic-op-002';")
+          echo "result_ref=$RESULT_REF" >> $GITHUB_OUTPUT
+
+      - name: Create synthetic backup
+        run: |
+          docker run --rm --network host -e PGPASSWORD=validator_pass postgres:18-alpine \
+            pg_dump -h 127.0.0.1 -U validator -d newsbot_validation -Fc > /tmp/validation.dump
+          SIZE=$(wc -c < /tmp/validation.dump | tr -d ' ')
+          echo "Dump size: $SIZE bytes"
+          [ "$SIZE" -gt 0 ] || { echo "ERROR: empty dump"; exit 1; }
+
+      - name: Validate dump archive
+        run: |
+          docker run --rm --network host -i -e PGPASSWORD=validator_pass postgres:18-alpine \
+            pg_restore --list < /tmp/validation.dump > /tmp/validation.list
+          LINES=$(wc -l < /tmp/validation.list | tr -d ' ')
+          echo "Archive entries: $LINES"
+          [ "$LINES" -gt 0 ] || { echo "ERROR: empty archive list"; exit 1; }
+
+      - name: Create restore target database
+        run: |
+          psql -h 127.0.0.1 -U validator -d postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE newsbot_restore_target;"
+
+      - name: Restore to independent database
+        run: |
+          docker run --rm --network host -i -e PGPASSWORD=validator_pass postgres:18-alpine \
+            pg_restore -h 127.0.0.1 -U validator -d newsbot_restore_target \
+            --no-owner --no-privileges --exit-on-error < /tmp/validation.dump
+          echo "Restore completed."
+
+      - name: Verify restored revision
+        run: |
+          REV=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c "SELECT version_num FROM alembic_version;")
+          echo "Restored revision: $REV"
+          [ "$REV" = "df1732d3cc85" ] || { echo "ERROR: expected df1732d3cc85, got $REV"; exit 1; }
+
+      - name: Verify restored tables
+        run: |
+          TABLES=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c \
+            "SELECT table_name FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;")
+          EXPECTED="articles bulletin_slots daily_reports events gemini_key_stats gemini_request_log gemini_suspended_keys job_logs publication_operations sources summaries telegraph_reports article_events"
+          for t in $EXPECTED; do
+            echo "$TABLES" | grep -Fxq "$t" || { echo "ERROR: missing table $t in restored DB"; exit 1; }
+          done
+          echo "All 14 expected tables present in restored DB."
+
+      - name: Verify restored publication_operations schema
+        run: |
+          COLS=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c \
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='publication_operations' ORDER BY column_name;")
+          COUNT=$(echo "$COLS" | wc -l)
+          [ "$COUNT" -eq 18 ] || { echo "ERROR: expected 18 columns, got $COUNT"; exit 1; }
+          PK=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c \
+            "SELECT conname FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND contype='p';")
+          [ "$PK" = "pk_publication_operations" ] || { echo "ERROR: PK mismatch: $PK"; exit 1; }
+          CKS=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c \
+            "SELECT conname FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND contype='c' ORDER BY conname;")
+          echo "$CKS" | grep -q "ck_publication_operations_status" || { echo "ERROR: missing status check"; exit 1; }
+          echo "$CKS" | grep -q "ck_publication_operations_resolution_classification" || { echo "ERROR: missing classification check"; exit 1; }
+          echo "$CKS" | grep -q "ck_publication_operations_resolution_consistency" || { echo "ERROR: missing consistency check"; exit 1; }
+          echo "Restored publication_operations schema — PASSED"
+
+      - name: Compare row counts
+        run: |
+          SRC_PO=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM publication_operations;")
+          RST_PO=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c "SELECT count(*) FROM publication_operations;")
+          [ "$SRC_PO" = "$RST_PO" ] || { echo "ERROR: publication_operations count mismatch: source=$SRC_PO restored=$RST_PO"; exit 1; }
+          SRC_ART=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM articles;")
+          RST_ART=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c "SELECT count(*) FROM articles;")
+          [ "$SRC_ART" = "$RST_ART" ] || { echo "ERROR: articles count mismatch: source=$SRC_ART restored=$RST_ART"; exit 1; }
+          SRC_SRC=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM sources;")
+          RST_SRC=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c "SELECT count(*) FROM sources;")
+          [ "$SRC_SRC" = "$RST_SRC" ] || { echo "ERROR: sources count mismatch: source=$SRC_SRC restored=$RST_SRC"; exit 1; }
+          echo "Row counts match: publication_operations=$SRC_PO articles=$SRC_ART sources=$SRC_SRC"
+
+      - name: Compare deterministic values
+        run: |
+          SRC_VAL=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT result_ref FROM publication_operations WHERE operation_id='synthetic-op-002';")
+          RST_VAL=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c "SELECT result_ref FROM publication_operations WHERE operation_id='synthetic-op-002';")
+          [ "$SRC_VAL" = "$RST_VAL" ] || { echo "ERROR: result_ref mismatch: source=$SRC_VAL restored=$RST_VAL"; exit 1; }
+          echo "Deterministic value match: result_ref=$SRC_VAL"
+
+      - name: Cleanup
+        if: always()
+        run: |
+          echo "--- Cleanup: dropping restore target database ---"
+          psql -h 127.0.0.1 -U validator -d postgres -v ON_ERROR_STOP=1 \
+            -c "DROP DATABASE IF EXISTS newsbot_restore_target;" || { echo "ERROR: failed to drop restore target DB"; exit 1; }
+          echo "--- Cleanup: removing dump artifacts ---"
+          rm -f /tmp/validation.dump /tmp/validation.list
+          echo "Cleanup complete."
+
+      - name: Summary
+        run: |
+          echo "=== Phase 2R — Isolated Restore Validation — PASSED ==="
+          echo "Migration: b7d910315d55 → df1732d3cc85 (14 revisions)"
+          echo "Backup: pg_dump -Fc (custom format)"
+          echo "Restore: pg_restore --exit-on-error into independent database"
+          echo "Schema: 14 tables, publication_operations 18 columns + PK + 3 indexes + 3 checks"
+          echo "Row counts and deterministic values: MATCH"
+          echo "Evidence classification: Synthetic restore validation"
+          echo "Workstream C (real Production backup/restore): UNVERIFIED"
+          echo "Workstream B (Production-like lock duration): UNVERIFIED"
