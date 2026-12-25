@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import ipaddress
 import os
-import socket
 import subprocess
 import sys
 import uuid
@@ -36,22 +35,15 @@ def _host_of(url: str) -> str:
 
 
 def _is_loopback_host(host: str) -> bool:
+    # Only explicit loopback literals are accepted. Arbitrary DNS names that
+    # happen to resolve to 127.0.0.0/8 are deliberately rejected so that a
+    # hostname cannot be used to bypass the loopback-only safety check.
     if not host:
         return False
-    if host in {"localhost", "127.0.0.1", "::1"}:
+    if host == "localhost":
         return True
     try:
         return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        pass
-    try:
-        addresses = socket.gethostbyname_ex(host)[2]
-    except Exception:
-        return False
-    if not addresses:
-        return False
-    try:
-        return all(ipaddress.ip_address(addr).is_loopback for addr in addresses)
     except ValueError:
         return False
 
@@ -91,24 +83,35 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture
 def migration_database():
     admin_url = _sync_url("postgres")
-    db_name = f"newsbot_recon_{uuid.uuid4().hex[:12]}"
-    # Create only if it does not already exist; never drop first.
-    with psycopg.connect(admin_url, autocommit=True, connect_timeout=5) as conn:
-        exists = conn.execute(
-            "SELECT 1 FROM pg_database WHERE datname = %s", (db_name,)
-        ).fetchone()
-        if not exists:
-            conn.execute(f'CREATE DATABASE "{db_name}"')
+    db_name = None
+    owns_database = False
+    # Retry with a fresh random name until CREATE DATABASE succeeds. A name
+    # that already exists is never reused or dropped: ownership is recorded
+    # only after a successful CREATE DATABASE.
+    for _ in range(10):
+        candidate = f"newsbot_recon_{uuid.uuid4().hex[:12]}"
+        try:
+            with psycopg.connect(admin_url, autocommit=True, connect_timeout=5) as conn:
+                conn.execute(f'CREATE DATABASE "{candidate}"')
+        except psycopg.errors.DuplicateDatabase:
+            continue
+        db_name = candidate
+        owns_database = True
+        break
+    if not owns_database or db_name is None:
+        pytest.fail("Could not create a unique test database after retries")
     target_url = _sync_url(db_name)
-    yield target_url
-    # Cleanup only the database created by this test run.
-    with psycopg.connect(admin_url, autocommit=True, connect_timeout=5) as conn:
-        conn.execute(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-            "WHERE datname = %s AND pid <> pg_backend_pid()",
-            (db_name,),
-        )
-        conn.execute(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)')
+    try:
+        yield target_url
+    finally:
+        if owns_database:
+            with psycopg.connect(admin_url, autocommit=True, connect_timeout=5) as conn:
+                conn.execute(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = %s AND pid <> pg_backend_pid()",
+                    (db_name,),
+                )
+                conn.execute(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)')
 
 
 def _run_alembic(*args, database_url: str) -> subprocess.CompletedProcess:
