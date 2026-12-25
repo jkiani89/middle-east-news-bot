@@ -9,12 +9,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+import app.reports.telegraph_report as telegraph_report
 from app.config import settings
 from app.reports.telegraph_client import (
     PAGE_LIST_PAGE_SIZE,
     TelegraphClient,
     TelegraphError,
     TelegraphPage,
+    TelegraphRejectedError,
 )
 from app.reports.telegraph_pagination import (
     PAGE_CONTENT_BUDGET_BYTES,
@@ -38,9 +40,21 @@ from app.reports.telegraph_report import (
     publish_telegraph_report,
     title_matches_part,
 )
+from tests.publication_ledger_fake import FakePublicationLedger
 
 REPORT_DATE = date(2026, 11, 17)
 SLOT_HOUR = 20
+_ACTIVE_LEDGER: FakePublicationLedger | None = None
+
+
+@pytest.fixture(autouse=True)
+def _telegraph_ledger(monkeypatch):
+    global _ACTIVE_LEDGER
+    ledger = FakePublicationLedger()
+    _ACTIVE_LEDGER = ledger
+    monkeypatch.setattr(telegraph_report, "PublicationLedgerAdapter", lambda: ledger)
+    monkeypatch.setattr(settings, "telegraph_access_token", "test-token")
+    return ledger
 # Long enough that a handful of items overflow one page.
 BIG_SUMMARY_CHARS = 1200
 
@@ -159,7 +173,7 @@ class _Client(TelegraphClient):
 
     async def create_page(self, title, content, author_name=None, author_url=None):
         if title in self.fail_titles:
-            raise TelegraphError(f"create failed for {title}")
+            raise TelegraphRejectedError(f"create failed for {title}")
         # Telegraph never reuses a page path, so a new page must not land on one that is
         # already in the account (the crashed orphan's path, for example).
         taken = set(self.contents) | {str(page.get("path") or "") for page in self.existing_pages}
@@ -175,7 +189,7 @@ class _Client(TelegraphClient):
 
     async def edit_page(self, path, title, content, author_name=None):
         if title in self.fail_titles:
-            raise TelegraphError(f"edit failed for {title}")
+            raise TelegraphRejectedError(f"edit failed for {title}")
         self.edited.append((path, title))
         self.contents[path] = content
         self.titles[path] = title
@@ -327,15 +341,24 @@ async def test_republishing_a_complete_report_creates_nothing():
     assert skipped["skipped"] is True
     assert skipped["created"] == 0
 
-    # A forced re-run re-renders the existing pages and still creates nothing.
+    # A forced re-run still creates nothing. The first force adds the now-known index
+    # link to the topic pages (a new content revision, edited once); the same force a
+    # second time must not repeat any edit.
     forced = _Client()
     result = await _publish(forced, items, session, force=True)
 
     assert result["created"] == 0
     assert forced.created == []
-    assert len(forced.edited) == result["part_count"] + 1  # parts + index
     assert result["status"] == TELEGRAPH_COMPLETED
     assert result["published_item_count"] == len(items)
+
+    forced_again = _Client()
+    repeated = await _publish(forced_again, items, session, force=True)
+
+    assert repeated["created"] == 0
+    assert forced_again.created == []
+    assert forced_again.edited == []
+    assert repeated["status"] == TELEGRAPH_COMPLETED
 
 
 TOPIC_NAME = "ایران و آمریکا"
@@ -399,6 +422,9 @@ def _as_crashed(session, items, *, old_total: int = 2, part: int = 1, overrides:
         "layout_hash": marker["layout_hash"],
         "pending_create": marker,
     }
+    # Model a pre-Ledger crash: the marker exists but no Ledger row was committed.
+    if _ACTIVE_LEDGER is not None:
+        _ACTIVE_LEDGER.operations.clear()
     session.row.index_url = None
     session.row.index_path = None
     session.row.status = "telegraph_in_progress"

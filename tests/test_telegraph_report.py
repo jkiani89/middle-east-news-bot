@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+import app.reports.telegraph_report as telegraph_report
 from app.config import settings
 from app.editorial.telegraph_topics import (
     UNPROCESSED_TOPIC_KEY,
@@ -20,6 +21,7 @@ from app.reports.telegraph_client import (
     TelegraphContentTooLargeError,
     TelegraphError,
     TelegraphPage,
+    TelegraphRejectedError,
     build_content,
 )
 from app.reports.telegraph_pagination import plan_topic_parts
@@ -37,6 +39,15 @@ from app.reports.telegraph_report import (
     notification_ready,
     publish_telegraph_report,
 )
+from tests.publication_ledger_fake import FakePublicationLedger
+
+
+@pytest.fixture(autouse=True)
+def _telegraph_ledger(monkeypatch):
+    ledger = FakePublicationLedger()
+    monkeypatch.setattr(telegraph_report, "PublicationLedgerAdapter", lambda: ledger)
+    monkeypatch.setattr(settings, "telegraph_access_token", "test-token")
+    return ledger
 
 
 def _window(report_date: date = date(2026, 11, 14), slot_hour: int = 8):
@@ -135,7 +146,7 @@ class _Client:
 
     async def create_page(self, title, content, author_name=None, author_url=None):
         if title in self.fail_titles:
-            raise TelegraphError(f"create failed for {title}")
+            raise TelegraphRejectedError(f"create failed for {title}")
         path = f"p{len(self.created) + 1}"
         self.created.append((path, title))
         self.contents[path] = content
@@ -143,7 +154,7 @@ class _Client:
 
     async def edit_page(self, path, title, content, author_name=None):
         if title in self.fail_titles:
-            raise TelegraphError(f"edit failed for {title}")
+            raise TelegraphRejectedError(f"edit failed for {title}")
         self.edited.append((path, title))
         self.contents[path] = content
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
@@ -465,8 +476,10 @@ async def test_retry_updates_the_topic_page_instead_of_duplicating_it():
         session, report_date=rep_date, slot_hour=8, client=retry, items=retry_items
     )
 
-    assert result["created"] == 1  # only the missing topic page
-    assert retry.created == [("p1", yemen_title)]
+    # A confirmed API rejection is recorded as ``failed`` in the Ledger; the same
+    # logical create is not sent again, while the changed topic and index are edited.
+    assert result["created"] == 0
+    assert retry.created == []
     assert [path for path, _title in retry.edited] == [topic_path, index_path]
     assert session.row.topic_pages["ir"]["path"] == topic_path
     assert session.row.topic_pages["ir"]["item_count"] == 2
@@ -524,9 +537,13 @@ async def test_partial_run_creates_only_the_missing_topic_on_retry():
         session, report_date=rep_date, slot_hour=8, client=retry, items=items
     )
 
-    assert second["status"] == TELEGRAPH_COMPLETED
-    assert [title for _path, title in retry.created] == [yemen_title]
-    assert retry.edited and retry.edited[0][0] == index_path
+    # The failed create keeps its Ledger identity; a rerun must not send it again.
+    assert second["status"] == TELEGRAPH_PARTIAL
+    assert retry.created == []
+    assert [path for path, _title in retry.edited] == []
+    assert any(failure["scope"] == "ledger" for failure in second["failures"])
+    assert retry.edited == []
+    assert index_path  # the first run index is kept untouched
     assert set(session.row.topic_pages) == {"ir", "ye"}
 
 
@@ -549,8 +566,11 @@ async def test_force_edits_existing_pages_instead_of_creating_duplicates():
         force=True,
     )
 
+    # Same logic and same content: the published edit identity is reused, so a forced
+    # rerun neither creates nor edits again.
     assert forced.created == []
-    assert [path for path, _title in forced.edited[: len(paths)]] == list(paths.values())
+    assert forced.edited == []
+    assert {key: entry["path"] for key, entry in session.row.topic_pages.items()} == paths
 
 
 @pytest.mark.asyncio

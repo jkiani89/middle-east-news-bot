@@ -36,8 +36,11 @@ from app.publication_operations import (
     finish_operation,
     get_operation,
 )
+from app.reports.telegraph_client import TelegraphRejectedError
 
 CONFIRMED_API_REJECTION_STAGE = "confirmed_api_rejection"
+TELEGRAPH_DESTINATION = "telegra.ph"
+TELEGRAPH_EDIT_STAGES = frozenset({"edit", "nav", "adopt", "retire"})
 _MAX_KEY_LENGTH = 255
 
 
@@ -291,6 +294,227 @@ async def existing_published_entry(
         existing.result_ref, operation_id
     )
     return {"chat_id": chat_id, "message_id": message_id, "type": entry_type}
+
+
+def telegraph_scope_key(
+    report_date: Any, slot_hour: int, destination: str = TELEGRAPH_DESTINATION
+) -> str:
+    """One scope per report slot: any ambiguous write blocks the rest of the slot."""
+    return make_ledger_key(
+        "telegraph:slot",
+        report_date_fragment(report_date),
+        f"{int(slot_hour):02d}",
+        target_fragment(destination or TELEGRAPH_DESTINATION),
+    )
+
+
+def telegraph_content_hash(title: str, content: list[dict[str, Any]]) -> str:
+    """Stable fingerprint of one logical page revision (title plus full content)."""
+    encoded = json.dumps(
+        {"title": title, "content": content},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def telegraph_topic_create_operation_id(
+    report_date: Any,
+    slot_hour: int,
+    topic_key: str,
+    part: int,
+    layout_hash: str,
+    destination: str = TELEGRAPH_DESTINATION,
+) -> str:
+    return make_ledger_key(
+        "telegraph",
+        report_date_fragment(report_date),
+        f"{int(slot_hour):02d}",
+        "topic",
+        stable_fragment(topic_key),
+        f"part:{int(part)}",
+        "create",
+        stable_fragment(layout_hash, max_length=64),
+        target_fragment(destination or TELEGRAPH_DESTINATION),
+    )
+
+
+def telegraph_topic_edit_operation_id(
+    report_date: Any,
+    slot_hour: int,
+    stage: str,
+    *,
+    topic_key: str,
+    part: int,
+    content_hash: str,
+    destination: str = TELEGRAPH_DESTINATION,
+) -> str:
+    if stage not in TELEGRAPH_EDIT_STAGES:
+        raise ValueError(f"unknown Telegraph edit stage {stage!r}")
+    return make_ledger_key(
+        "telegraph",
+        report_date_fragment(report_date),
+        f"{int(slot_hour):02d}",
+        "topic",
+        stable_fragment(topic_key),
+        f"part:{int(part)}",
+        stage,
+        stable_fragment(content_hash, max_length=64),
+        target_fragment(destination or TELEGRAPH_DESTINATION),
+    )
+
+
+def telegraph_index_operation_id(
+    report_date: Any,
+    slot_hour: int,
+    action: str,
+    *,
+    content_hash: str,
+    destination: str = TELEGRAPH_DESTINATION,
+) -> str:
+    if action not in ("create", "edit"):
+        raise ValueError(f"unknown Telegraph index action {action!r}")
+    return make_ledger_key(
+        "telegraph",
+        report_date_fragment(report_date),
+        f"{int(slot_hour):02d}",
+        "index",
+        action,
+        stable_fragment(content_hash, max_length=64),
+        target_fragment(destination or TELEGRAPH_DESTINATION),
+    )
+
+
+def telegraph_result_ref(
+    path: str, url: str, *, content_hash: str | None = None
+) -> str:
+    payload: dict[str, str] = {"path": str(path or ""), "url": str(url or "")}
+    if content_hash:
+        payload["content_hash"] = content_hash
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+
+def parse_telegraph_result_ref(
+    result_ref: str | None, operation_id: str
+) -> tuple[str, str, str | None]:
+    try:
+        data = json.loads(result_ref or "")
+        path = str(data.get("path") or "")
+        url = str(data.get("url") or "")
+        content_hash = data.get("content_hash")
+    except Exception as exc:  # noqa: BLE001 - an unreadable proof must fail closed
+        raise OperationLedgerError(
+            f"published Telegraph operation {operation_id!r} has an invalid result_ref"
+        ) from exc
+    if not isinstance(data, dict) or not path:
+        raise OperationLedgerError(
+            f"published Telegraph operation {operation_id!r} has no page path"
+        )
+    return path, url or f"https://telegra.ph/{path}", (
+        str(content_hash) if content_hash else None
+    )
+
+
+def classify_telegraph_failure(exc: Exception) -> tuple[str, str, str]:
+    """Map a Telegraph exception to a Ledger outcome.
+
+    Only an explicit API rejection (HTTP 4xx or ``ok=false``) is a confirmed
+    non-publication; every other failure stays ``unknown``. When in doubt, the outcome
+    is ambiguous.
+    """
+    error_code = type(exc).__name__[:100]
+    if isinstance(exc, TelegraphRejectedError):
+        return STATUS_FAILED, error_code, CONFIRMED_API_REJECTION_STAGE
+    return STATUS_UNKNOWN, error_code, AMBIGUOUS_OUTCOME_FAILURE_STAGE
+
+
+def telegraph_event_id(operation_id: str, error_code: str) -> str:
+    digest = hashlib.sha256(f"{operation_id}:{error_code}".encode()).hexdigest()[:32]
+    return f"telegraph:{error_code[:40]}:{digest}"[:128]
+
+
+async def execute_ledgered_telegraph_call(
+    *,
+    ledger: Any,
+    operation_id: str,
+    scope_key: str,
+    kind: str,
+    path: str,
+    target: str,
+    call: Callable[[], Awaitable[Any]],
+    before_call: Callable[[], Awaitable[None]] | None = None,
+    content_hash: str | None = None,
+    fallback_path: str | None = None,
+) -> Any:
+    """Commit the marker, call Telegraph once, then record the outcome.
+
+    ``before_call`` runs after the committed marker and before the external request
+    (for example the optional ``pending_create`` record). A failure there leaves the
+    committed ``in_flight`` marker blocking. A completion write failure propagates
+    while the marker remains blocking; the side effect is never repeated here.
+    """
+    await ledger.begin_operation(
+        operation_id,
+        scope_key,
+        kind=kind,
+        path=path,
+        target=target,
+    )
+
+    if before_call is not None:
+        try:
+            await before_call()
+        except Exception as exc:  # noqa: BLE001 - no external call may follow
+            raise OperationLedgerError(
+                f"pre-send marker for {operation_id!r} failed; the committed "
+                f"in_flight marker remains blocking: {exc}"
+            ) from exc
+
+    try:
+        page = await call()
+    except Exception as exc:
+        outcome, error_code, failure_stage = classify_telegraph_failure(exc)
+        if outcome == STATUS_FAILED:
+            await ledger.finish_operation(
+                operation_id,
+                outcome=STATUS_FAILED,
+                error_code=error_code,
+                failure_stage=failure_stage,
+            )
+        else:
+            await ledger.finish_operation(
+                operation_id,
+                outcome=STATUS_UNKNOWN,
+                error_code=error_code,
+                event_id=telegraph_event_id(operation_id, error_code),
+                failure_stage=failure_stage,
+            )
+        raise
+
+    result_path = str(getattr(page, "path", "") or fallback_path or "")
+    result_url = str(getattr(page, "url", "") or "")
+    if not result_path:
+        error_code = "TelegraphMissingPath"
+        await ledger.finish_operation(
+            operation_id,
+            outcome=STATUS_UNKNOWN,
+            error_code=error_code,
+            event_id=telegraph_event_id(operation_id, error_code),
+            failure_stage=AMBIGUOUS_OUTCOME_FAILURE_STAGE,
+        )
+        raise OperationLedgerError(
+            f"Telegraph call for operation {operation_id!r} returned no page path; "
+            "the operation is recorded as unknown"
+        )
+    await ledger.finish_operation(
+        operation_id,
+        outcome=STATUS_PUBLISHED,
+        result_ref=telegraph_result_ref(
+            result_path, result_url, content_hash=content_hash
+        ),
+    )
+    return page
 
 
 async def execute_ledgered_telegram_send(

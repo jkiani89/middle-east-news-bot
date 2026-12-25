@@ -33,7 +33,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.persian_lint import residue_blocks_publication
 from app.config import settings
-from app.safe_mode import is_worker_safe_mode
 from app.database.models import Article, ArticleEvent, Event, Source, TelegraphReport, utcnow
 from app.editorial.headlines import first_sentence, sanitize_headline
 from app.editorial.telegraph_topics import (
@@ -45,6 +44,24 @@ from app.editorial.telegraph_topics import (
     telegraph_topic,
 )
 from app.editorial.topics import topic_for_event, topics_for_event
+from app.publication_integration import (
+    TELEGRAPH_DESTINATION,
+    PublicationLedgerAdapter,
+    ensure_scope_clear,
+    execute_ledgered_telegraph_call,
+    parse_telegraph_result_ref,
+    telegraph_content_hash,
+    telegraph_index_operation_id,
+    telegraph_scope_key,
+    telegraph_topic_create_operation_id,
+    telegraph_topic_edit_operation_id,
+    validate_attempt,
+)
+from app.publication_operations import (
+    STATUS_PUBLISHED,
+    OperationConflictError,
+    OperationLedgerError,
+)
 from app.reports.daily_report import (
     current_slot_hour,
     fetch_report_items,
@@ -61,6 +78,8 @@ from app.reports.telegraph_client import (
     TelegraphClient,
     TelegraphContentTooLargeError,
     TelegraphError,
+    TelegraphPage,
+    TelegraphRejectedError,
     build_client,
 )
 from app.reports.telegraph_pagination import (
@@ -71,6 +90,7 @@ from app.reports.telegraph_pagination import (
     part_layout_hash,
     plan_topic_parts,
 )
+from app.safe_mode import is_worker_safe_mode
 from app.telegram.publisher import country_flags
 
 logger = logging.getLogger(__name__)
@@ -1103,16 +1123,40 @@ async def _recover_pending_page(
     part: int,
     expected_item_count: int | None,
     expected_layout_hash: str | None,
+    ledger: Any = None,
+    scope_key: str | None = None,
 ) -> dict[str, Any] | None:
     """Find the page a crashed run created but never recorded.
 
     Identity is proven against the *stable* identity of the part (slot + topic_key + part
     number) and then against the page's own content. If any proof fails, the page is
     reported as an orphan and is never adopted or rewritten.
+
+    Recovery never runs while the Ledger scope is blocked and never resolves a Ledger
+    operation: an ``in_flight``/``unknown`` row forbids all recovery work.
     """
     pending = record.get("pending_create")
     if not isinstance(pending, dict):
         return None
+
+    if ledger is not None and scope_key:
+        try:
+            blocker = await ledger.block_scope_if_pending(scope_key)
+        except Exception as exc:  # noqa: BLE001 - an unreadable Ledger must fail closed
+            return {
+                "orphan": "",
+                "url": "",
+                "reason": f"ledger unavailable: {exc}",
+            }
+        if blocker is not None:
+            return {
+                "orphan": "",
+                "url": "",
+                "reason": (
+                    f"ledger scope blocked by {blocker.operation_id} "
+                    f"({blocker.status})"
+                ),
+            }
 
     expected = (f"{report_date.isoformat()} {slot_hour:02d}:00", str(topic_key), int(part))
     marker = (
@@ -1252,13 +1296,20 @@ async def publish_telegraph_report(
     dry_run: bool = False,
     force: bool = False,
     persist: bool = True,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> dict[str, Any]:
     """Publish (or resume) the topic pages of one report slot.
 
     One page per topic: a topic whose page already exists is edited in place, so retries
     and re-runs never create duplicate pages. Progress is committed after every page, so
     a crash halfway leaves the finished topics recorded for the next attempt.
+
+    Every Telegraph write passes the Publication Operation Ledger: an ``in_flight``
+    marker is committed before the request, ``unknown``/``in_flight`` block the whole slot
+    scope, and ``attempt`` never changes the logical operation identity.
     """
+    validate_attempt(attempt)
     if is_worker_safe_mode():
         logger.warning("Worker safe mode active: publish_telegraph_report suppressed.")
         return {
@@ -1320,6 +1371,14 @@ async def publish_telegraph_report(
             "window_end": window_end,
             "sections": [],
         }
+
+    destination = TELEGRAPH_DESTINATION
+    scope_key = telegraph_scope_key(rep_date, slot_hour, destination)
+    ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+    if not dry_run:
+        # Fail closed before any external call or report state change: a blocking
+        # operation in this slot forbids every create/edit until an owner resolves it.
+        await ensure_scope_clear(ledger, scope_key)
 
     row = await _get_or_create_row(session, rep_date, slot_hour) if persist else _new_row(rep_date, slot_hour)
 
@@ -1415,6 +1474,90 @@ async def publish_telegraph_report(
             "sections": sections,
             "metadata": metadata,
         }
+
+    async def _published_candidates(operation_ids: list[str]) -> tuple[str, Any] | None:
+        """Return a published operation if its content was already applied.
+
+        A non-published existing operation is never retried or overwritten here; reuse
+        of the same identity is rejected (fail closed).
+        """
+        found: tuple[str, Any] | None = None
+        for operation_id in operation_ids:
+            existing = await ledger.get_operation(operation_id)
+            if existing is None:
+                continue
+            if existing.status != STATUS_PUBLISHED:
+                raise OperationConflictError(
+                    f"operation_id {operation_id!r} already exists with status "
+                    f"{existing.status!r}; reuse is rejected"
+                )
+            if found is None:
+                found = (operation_id, existing)
+        return found
+
+    async def _topic_edit(
+        *,
+        stage: str,
+        topic_key: str,
+        part: int,
+        page_path: str,
+        title: str,
+        nodes: list[dict[str, Any]],
+        content_hash: str,
+    ) -> tuple[TelegraphPage, bool]:
+        """Run one content edit stage through the Ledger, skipping published content."""
+        candidate_stages = (
+            ("edit", "nav", "adopt")
+            if stage in ("edit", "nav", "adopt")
+            else (stage,)
+        )
+        candidate_ids = [
+            telegraph_topic_edit_operation_id(
+                rep_date,
+                slot_hour,
+                candidate,
+                topic_key=topic_key,
+                part=part,
+                content_hash=content_hash,
+                destination=destination,
+            )
+            for candidate in candidate_stages
+        ]
+        found = await _published_candidates(candidate_ids)
+        if found is not None:
+            operation_id, existing = found
+            path, url, _hash = parse_telegraph_result_ref(
+                existing.result_ref, operation_id
+            )
+            return (
+                TelegraphPage(
+                    path=path or page_path, url=url, title=title
+                ),
+                False,
+            )
+        operation_id = telegraph_topic_edit_operation_id(
+            rep_date,
+            slot_hour,
+            stage,
+            topic_key=topic_key,
+            part=part,
+            content_hash=content_hash,
+            destination=destination,
+        )
+        page = await execute_ledgered_telegraph_call(
+            ledger=ledger,
+            operation_id=operation_id,
+            scope_key=scope_key,
+            kind=f"telegraph_topic_{stage}",
+            path="telegraph:editPage",
+            target=destination,
+            call=lambda: effective_client.edit_page(
+                path=page_path, title=title, content=nodes
+            ),
+            content_hash=content_hash,
+            fallback_path=page_path,
+        )
+        return page, True
 
     overhead_bytes = build_page_overhead_bytes(rep_date, slot_hour, window_start, window_end)
     index_url = str(row.index_url or "")
@@ -1538,111 +1681,224 @@ async def publish_telegraph_report(
                 topic_failed = True
                 break
 
+            content_hash = telegraph_content_hash(title, nodes)
+            part_hash = part_layout_hash(plan.items)
             record = dict(entry_parts.get(plan.part) or {"part": plan.part})
             page_path = str(record.get("path") or "")
             is_new_page = False
             try:
                 assert effective_client is not None
                 if page_path:
-                    page = await effective_client.edit_page(
-                        path=page_path, title=title, content=nodes
-                    )
+                    if record.get("content_hash") == content_hash:
+                        # This exact content is already applied to this page.
+                        page = TelegraphPage(
+                            path=page_path,
+                            url=str(record.get("url") or ""),
+                            title=title,
+                        )
+                    else:
+                        page, called = await _topic_edit(
+                            stage="edit",
+                            topic_key=key,
+                            part=plan.part,
+                            page_path=page_path,
+                            title=title,
+                            nodes=nodes,
+                            content_hash=content_hash,
+                        )
+                        if called:
+                            updated += 1
                 else:
-                    attempt = await _recover_pending_page(
-                        effective_client,
-                        record,
-                        topic_key=key,
-                        topic_name=name,
-                        report_date=rep_date,
-                        slot_hour=slot_hour,
-                        part=plan.part,
-                        expected_item_count=plan.item_count,
-                        expected_layout_hash=part_layout_hash(plan.items),
+                    create_operation_id = telegraph_topic_create_operation_id(
+                        rep_date,
+                        slot_hour,
+                        key,
+                        plan.part,
+                        part_hash,
+                        destination,
                     )
-                    if attempt and attempt.get("adopted"):
-                        record.update({"path": attempt["path"], "url": attempt["url"]})
-                        record.pop("orphan", None)
-                        recovered += 1
-                        page = await effective_client.edit_page(
-                            path=attempt["path"], title=title, content=nodes
-                        )
-                    elif attempt is not None:
-                        # Identity could not be proven: record the page as an orphan and
-                        # write nothing, so a suspected page is never rewritten and a
-                        # duplicate is never created.
-                        orphan = {
-                            "path": str(attempt.get("orphan") or ""),
-                            "url": str(attempt.get("url") or ""),
-                            "reason": str(attempt.get("reason") or "identity not proven"),
-                            "at": utcnow().isoformat(),
-                        }
-                        entry_parts[plan.part] = {
-                            **record,
-                            "path": "",
-                            "item_count": plan.item_count,
-                            "bytes": size,
-                            "orphan": orphan,
-                        }
-                        pages[key] = _topic_entry(
-                            name,
-                            entry_parts,
-                            layout=planned_hash,
-                            planned=len(topic_items),
-                            links_complete=False,
-                        )
-                        row.topic_pages = dict(pages)
-                        if persist:
-                            await session.commit()
-                        logger.error(
-                            "Orphan page for topic %s part %s in slot %s: %s",
-                            key,
-                            plan.part,
-                            label,
-                            orphan["reason"],
-                        )
+                    existing_create = await ledger.get_operation(create_operation_id)
+                    if existing_create is not None and existing_create.status != STATUS_PUBLISHED:
                         failures.append(
                             {
-                                "scope": "orphan",
+                                "scope": "ledger",
                                 "topic": key,
                                 "part": plan.part,
-                                "path": orphan["path"],
-                                "error": orphan["reason"],
+                                "error": (
+                                    f"operation {create_operation_id!r} already exists "
+                                    f"with status {existing_create.status!r}; reuse is rejected"
+                                ),
                             }
                         )
                         topic_failed = True
                         break
-                    else:
-                        # Record the intent before the write: if this process dies between
-                        # the create and its commit, the next run proves this page's
-                        # identity from constraint-free data instead of publishing a
-                        # duplicate.
-                        entry_parts[plan.part] = {
-                            **record,
-                            "path": "",
-                            "item_count": plan.item_count,
-                            "bytes": size,
-                            "pending_create": {
-                                "title": title,
-                                "slot": f"{rep_date.isoformat()} {slot_hour:02d}:00",
-                                "topic_key": key,
-                                "part": plan.part,
-                                "item_count": plan.item_count,
-                                "layout_hash": part_layout_hash(plan.items),
-                                "at": utcnow().isoformat(),
-                            },
-                        }
-                        pages[key] = _topic_entry(
-                            name,
-                            entry_parts,
-                            layout=planned_hash,
-                            planned=len(topic_items),
-                            links_complete=False,
+                    if existing_create is not None:
+                        # A previous create finished and is recorded in the Ledger even
+                        # though the report row lost the path: reuse it, never re-create.
+                        rec_path, rec_url, rec_hash = parse_telegraph_result_ref(
+                            existing_create.result_ref, create_operation_id
                         )
-                        row.topic_pages = dict(pages)
-                        if persist:
-                            await session.commit()
-                        page = await effective_client.create_page(title=title, content=nodes)
-                        is_new_page = True
+                        record.update({"path": rec_path, "url": rec_url})
+                        if rec_hash:
+                            record["content_hash"] = rec_hash
+                        record.pop("pending_create", None)
+                        entry_parts[plan.part] = record
+                        page_path = rec_path
+                        recovered += 1
+                        if rec_hash == content_hash:
+                            page = TelegraphPage(
+                                path=rec_path, url=rec_url, title=title
+                            )
+                        else:
+                            page, called = await _topic_edit(
+                                stage="edit",
+                                topic_key=key,
+                                part=plan.part,
+                                page_path=rec_path,
+                                title=title,
+                                nodes=nodes,
+                                content_hash=content_hash,
+                            )
+                            if called:
+                                updated += 1
+                    else:
+                        attempt = None
+                        if record.get("pending_create"):
+                            attempt = await _recover_pending_page(
+                                effective_client,
+                                record,
+                                topic_key=key,
+                                topic_name=name,
+                                report_date=rep_date,
+                                slot_hour=slot_hour,
+                                part=plan.part,
+                                expected_item_count=plan.item_count,
+                                expected_layout_hash=part_hash,
+                                ledger=ledger,
+                                scope_key=scope_key,
+                            )
+                        if attempt and attempt.get("adopted"):
+                            record.update(
+                                {"path": attempt["path"], "url": attempt["url"]}
+                            )
+                            record.pop("orphan", None)
+                            recovered += 1
+                            page, called = await _topic_edit(
+                                stage="adopt",
+                                topic_key=key,
+                                part=plan.part,
+                                page_path=attempt["path"],
+                                title=title,
+                                nodes=nodes,
+                                content_hash=content_hash,
+                            )
+                            if called:
+                                updated += 1
+                        elif attempt is not None:
+                            # Identity could not be proven: record the page as an orphan and
+                            # write nothing, so a suspected page is never rewritten and a
+                            # duplicate is never created.
+                            orphan = {
+                                "path": str(attempt.get("orphan") or ""),
+                                "url": str(attempt.get("url") or ""),
+                                "reason": str(attempt.get("reason") or "identity not proven"),
+                                "at": utcnow().isoformat(),
+                            }
+                            entry_parts[plan.part] = {
+                                **record,
+                                "path": "",
+                                "item_count": plan.item_count,
+                                "bytes": size,
+                                "orphan": orphan,
+                            }
+                            pages[key] = _topic_entry(
+                                name,
+                                entry_parts,
+                                layout=planned_hash,
+                                planned=len(topic_items),
+                                links_complete=False,
+                            )
+                            row.topic_pages = dict(pages)
+                            if persist:
+                                await session.commit()
+                            logger.error(
+                                "Orphan page for topic %s part %s in slot %s: %s",
+                                key,
+                                plan.part,
+                                label,
+                                orphan["reason"],
+                            )
+                            failures.append(
+                                {
+                                    "scope": "orphan",
+                                    "topic": key,
+                                    "part": plan.part,
+                                    "path": orphan["path"],
+                                    "error": orphan["reason"],
+                                }
+                            )
+                            topic_failed = True
+                            break
+                        else:
+                            async def _persist_pending(
+                                record=record,
+                                title=title,
+                                part=plan.part,
+                                part_hash=part_hash,
+                                item_count=plan.item_count,
+                                bytes_size=size,
+                                key=key,
+                                entry_parts=entry_parts,
+                                name=name,
+                                planned_hash=planned_hash,
+                                topic_items=topic_items,
+                            ) -> None:
+                                # Record the intent after the Ledger marker and before
+                                # the write; either durable marker blocks a blind retry.
+                                entry_parts[part] = {
+                                    **record,
+                                    "path": "",
+                                    "item_count": item_count,
+                                    "bytes": bytes_size,
+                                    "pending_create": {
+                                        "title": title,
+                                        "slot": f"{rep_date.isoformat()} {slot_hour:02d}:00",
+                                        "topic_key": key,
+                                        "part": part,
+                                        "item_count": item_count,
+                                        "layout_hash": part_hash,
+                                        "at": utcnow().isoformat(),
+                                    },
+                                }
+                                pages[key] = _topic_entry(
+                                    name,
+                                    entry_parts,
+                                    layout=planned_hash,
+                                    planned=len(topic_items),
+                                    links_complete=False,
+                                )
+                                row.topic_pages = dict(pages)
+                                if persist:
+                                    await session.commit()
+
+                            page = await execute_ledgered_telegraph_call(
+                                ledger=ledger,
+                                operation_id=create_operation_id,
+                                scope_key=scope_key,
+                                kind="telegraph_topic_create",
+                                path="telegraph:createPage",
+                                target=destination,
+                                call=lambda title=title, nodes=nodes: effective_client.create_page(
+                                    title=title, content=nodes
+                                ),
+                                before_call=_persist_pending,
+                                content_hash=content_hash,
+                            )
+                            is_new_page = True
+            except OperationLedgerError:
+                # Blocked scope, identity conflict or failed completion: stop the whole
+                # run without any further side effect or state success.
+                raise
             except AmbiguousOrphanError as exc:
                 # Two pages claim the same part: nothing can be proven, so the whole run
                 # stops instead of publishing more pages on top of the ambiguity.
@@ -1653,7 +1909,20 @@ async def publish_telegraph_report(
                 topic_failed = True
                 abort_run = True
                 break
-            except Exception as exc:  # one bad page must not lose the rest of the report
+            except TelegraphRejectedError as exc:
+                logger.warning(
+                    "Telegraph rejected page topic %s part %s in slot %s: %s",
+                    key,
+                    plan.part,
+                    label,
+                    exc,
+                )
+                failures.append(
+                    {"scope": "topic", "topic": key, "part": plan.part, "error": str(exc)}
+                )
+                topic_failed = True
+                break
+            except Exception as exc:  # ambiguous outcome: no further side effects
                 logger.exception(
                     "Telegraph page failed for topic %s part %s in slot %s.", key, plan.part, label
                 )
@@ -1661,6 +1930,7 @@ async def publish_telegraph_report(
                     {"scope": "topic", "topic": key, "part": plan.part, "error": str(exc)}
                 )
                 topic_failed = True
+                abort_run = True
                 break
 
             published_part = {
@@ -1670,6 +1940,7 @@ async def publish_telegraph_report(
                 "url": page.url or str(record.get("url") or ""),
                 "item_count": plan.item_count,
                 "bytes": size,
+                "content_hash": content_hash,
             }
             published_part.pop("pending_create", None)
             entry_parts[plan.part] = published_part
@@ -1685,8 +1956,6 @@ async def publish_telegraph_report(
                 await session.commit()
             if is_new_page:
                 created += 1
-            else:
-                updated += 1
 
         if topic_failed:
             continue
@@ -1743,11 +2012,42 @@ async def publish_telegraph_report(
                     )
                     topic_failed = True
                     break
+                nav_hash = telegraph_content_hash(title, nodes)
+                current = entry_parts[plan.part]
+                nav_path = str(current.get("path") or "")
                 try:
                     assert effective_client is not None
-                    page = await effective_client.edit_page(
-                        path=str(entry_parts[plan.part]["path"]), title=title, content=nodes
+                    if current.get("content_hash") == nav_hash:
+                        page = TelegraphPage(
+                            path=nav_path,
+                            url=str(current.get("url") or ""),
+                            title=title,
+                        )
+                    else:
+                        page, _called = await _topic_edit(
+                            stage="nav",
+                            topic_key=key,
+                            part=plan.part,
+                            page_path=nav_path,
+                            title=title,
+                            nodes=nodes,
+                            content_hash=nav_hash,
+                        )
+                except OperationLedgerError:
+                    raise
+                except TelegraphRejectedError as exc:
+                    logger.warning(
+                        "Telegraph rejected navigation for topic %s part %s in slot %s: %s",
+                        key,
+                        plan.part,
+                        label,
+                        exc,
                     )
+                    failures.append(
+                        {"scope": "navigation", "topic": key, "part": plan.part, "error": str(exc)}
+                    )
+                    topic_failed = True
+                    break
                 except Exception as exc:
                     logger.exception(
                         "Telegraph navigation failed for topic %s part %s in slot %s.",
@@ -1759,11 +2059,13 @@ async def publish_telegraph_report(
                         {"scope": "navigation", "topic": key, "part": plan.part, "error": str(exc)}
                     )
                     topic_failed = True
+                    abort_run = True
                     break
                 entry_parts[plan.part] = {
-                    **entry_parts[plan.part],
-                    "url": page.url or str(entry_parts[plan.part].get("url") or ""),
+                    **current,
+                    "url": page.url or str(current.get("url") or ""),
                     "bytes": size,
+                    "content_hash": nav_hash,
                 }
             if topic_failed:
                 pages[key] = _topic_entry(
@@ -1797,24 +2099,48 @@ async def publish_telegraph_report(
                 entry_parts.pop(number, None)
                 continue
             stub_title = f"{name} — بخش {fa_number(number)} (ادغام‌شده)"
+            stub_nodes = _retired_part_nodes(
+                len(planned),
+                str(entry_parts.get(1, {}).get("url") or ""),
+                index_url,
+            )
+            stub_hash = telegraph_content_hash(stub_title, stub_nodes)
+            current = entry_parts[number]
             try:
                 assert effective_client is not None
-                await effective_client.edit_page(
-                    path=stale_path,
-                    title=stub_title,
-                    content=_retired_part_nodes(
-                        len(planned),
-                        str(entry_parts.get(1, {}).get("url") or ""),
-                        index_url,
-                    ),
+                if not (
+                    current.get("retired") and current.get("content_hash") == stub_hash
+                ):
+                    await _topic_edit(
+                        stage="retire",
+                        topic_key=key,
+                        part=number,
+                        page_path=stale_path,
+                        title=stub_title,
+                        nodes=stub_nodes,
+                        content_hash=stub_hash,
+                    )
+            except OperationLedgerError:
+                raise
+            except TelegraphRejectedError as exc:
+                logger.warning("Could not retire part %s of topic %s: %s", number, key, exc)
+                failures.append(
+                    {"scope": "retire", "topic": key, "part": number, "error": str(exc)}
                 )
+                continue
             except Exception as exc:
                 logger.exception("Could not retire part %s of topic %s.", number, key)
                 failures.append(
                     {"scope": "retire", "topic": key, "part": number, "error": str(exc)}
                 )
-                continue
-            entry_parts[number] = {**entry_parts[number], "retired": True, "item_count": 0}
+                abort_run = True
+                break
+            entry_parts[number] = {
+                **current,
+                "retired": True,
+                "item_count": 0,
+                "content_hash": stub_hash,
+            }
 
         pages[key] = _topic_entry(
             name, entry_parts, layout=planned_hash, planned=len(topic_items), links_complete=True
@@ -1834,18 +2160,69 @@ async def publish_telegraph_report(
     elif dry_run:
         index_path = index_path or f"dry-run-{rep_date.isoformat()}-{slot_hour:02d}-index"
     else:
+        index_hash = telegraph_content_hash(index_title, index_nodes)
+        index_create_id = telegraph_index_operation_id(
+            rep_date,
+            slot_hour,
+            "create",
+            content_hash=index_hash,
+            destination=destination,
+        )
+        index_edit_id = telegraph_index_operation_id(
+            rep_date,
+            slot_hour,
+            "edit",
+            content_hash=index_hash,
+            destination=destination,
+        )
         try:
             assert effective_client is not None
-            if index_path:
-                index_page = await effective_client.edit_page(
-                    path=index_path, title=index_title, content=index_nodes
+            found = await _published_candidates([index_create_id, index_edit_id])
+            if found is not None:
+                operation_id, existing = found
+                rec_path, rec_url, _hash = parse_telegraph_result_ref(
+                    existing.result_ref, operation_id
                 )
+                if rec_path:
+                    index_path = rec_path
+                if rec_url:
+                    index_url = rec_url
+            elif index_path:
+                index_page = await execute_ledgered_telegraph_call(
+                    ledger=ledger,
+                    operation_id=index_edit_id,
+                    scope_key=scope_key,
+                    kind="telegraph_index_edit",
+                    path="telegraph:editPage",
+                    target=destination,
+                    call=lambda: effective_client.edit_page(
+                        path=index_path, title=index_title, content=index_nodes
+                    ),
+                    content_hash=index_hash,
+                    fallback_path=index_path,
+                )
+                index_path = index_page.path or index_path
+                index_url = index_page.url or index_url
             else:
-                index_page = await effective_client.create_page(
-                    title=index_title, content=index_nodes
+                index_page = await execute_ledgered_telegraph_call(
+                    ledger=ledger,
+                    operation_id=index_create_id,
+                    scope_key=scope_key,
+                    kind="telegraph_index_create",
+                    path="telegraph:createPage",
+                    target=destination,
+                    call=lambda: effective_client.create_page(
+                        title=index_title, content=index_nodes
+                    ),
+                    content_hash=index_hash,
                 )
-            index_path = index_page.path
-            index_url = index_page.url
+                index_path = index_page.path
+                index_url = index_page.url
+        except OperationLedgerError:
+            raise
+        except TelegraphRejectedError as exc:
+            logger.warning("Telegraph index page rejected for slot %s: %s", label, exc)
+            failures.append({"scope": "index", "error": str(exc)})
         except Exception as exc:
             logger.exception("Telegraph index page failed for slot %s.", label)
             failures.append({"scope": "index", "error": str(exc)})
