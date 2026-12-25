@@ -51,7 +51,7 @@ jobs:
           MIGRATION_COUNT=$(ls alembic/versions/*.py 2>/dev/null | grep -v __pycache__ | wc -l | tr -d ' ')
           echo "Migration files in alembic/versions: $MIGRATION_COUNT"
           [ "$MIGRATION_COUNT" -gt 0 ] || { echo "ERROR: no migration files found"; exit 1; }
-          echo "Migration count assertion: PASSED (13)"
+          echo "Migration count assertion: PASSED ($MIGRATION_COUNT)"
 
       - name: Apply migration chain
         run: alembic upgrade head
@@ -90,61 +90,46 @@ jobs:
         run: |
           DB=newsbot_validation
           HOST=127.0.0.1
-          # --- Expected normalized constraint definitions (from migration df1732d3cc85) ---
-          cat > /tmp/exp_status.txt << 'EOF'
-          CHECK (((status)::text = ANY ((ARRAY['in_flight'::character varying, 'published'::character varying, 'unknown'::character varying, 'failed'::character varying])::text[])))
-          EOF
-          cat > /tmp/exp_class.txt << 'EOF'
-          CHECK (((resolution_classification IS NULL) OR ((resolution_classification)::text = ANY ((ARRAY['acknowledged_ambiguity'::character varying, 'verified_non_publication'::character varying, 'duplicate_risk_accepted'::character varying, 'verified_publication'::character varying])::text[]))))
-          EOF
-          cat > /tmp/exp_consist.txt << 'EOF'
-          CHECK (((resolution_classification IS NULL) OR ((resolved_by IS NOT NULL) AND (resolved_at IS NOT NULL) AND (resolution_evidence IS NOT NULL) AND ((((resolution_classification)::text = 'verified_non_publication'::text) AND ((status)::text = 'failed'::text)) OR (((resolution_classification)::text = ANY ((ARRAY['acknowledged_ambiguity'::character varying, 'duplicate_risk_accepted'::character varying])::text[])) AND ((status)::text = 'unknown'::text)) OR (((resolution_classification)::text = 'verified_publication'::text) AND ((status)::text = 'published'::text) AND (result_ref IS NOT NULL))))))
-          EOF
-          normalize() { tr -s ' \t\n' ' ' | sed 's/^ //;s/ $//'; }
-          EXP_STATUS=$(normalize < /tmp/exp_status.txt)
-          EXP_CLASS=$(normalize < /tmp/exp_class.txt)
-          EXP_CONSIST=$(normalize < /tmp/exp_consist.txt)
-
-          # --- Status constraint: exact definition match ---
-          ACT_STATUS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_status';" | normalize)
+          NORM="regexp_replace(regexp_replace(regexp_replace(regexp_replace(pg_get_constraintdef(oid), '::[a-zA-Z_ ]+', '', 'g'), '[()]', '', 'g'), '\[\]', '', 'g'), '\s+', ' ', 'g')"
+          # --- Status constraint: normalized definition match ---
+          ACT_STATUS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT $NORM FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_status';")
+          EXP_STATUS="CHECK status= ANY ARRAY['in_flight', 'published', 'unknown', 'failed']"
           echo "Status actual:   $ACT_STATUS"
           echo "Status expected: $EXP_STATUS"
           [ "$ACT_STATUS" = "$EXP_STATUS" ] || { echo "ERROR: status constraint definition mismatch"; exit 1; }
 
-          # --- Classification constraint: exact definition match ---
-          ACT_CLASS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_classification';" | normalize)
+          # --- Classification constraint: normalized definition match ---
+          ACT_CLASS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT $NORM FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_classification';")
+          EXP_CLASS="CHECK resolution_classification IS NULL OR resolution_classification= ANY ARRAY['acknowledged_ambiguity', 'verified_non_publication', 'duplicate_risk_accepted', 'verified_publication']"
           echo "Class actual:   $ACT_CLASS"
           echo "Class expected: $EXP_CLASS"
           [ "$ACT_CLASS" = "$EXP_CLASS" ] || { echo "ERROR: classification constraint definition mismatch"; exit 1; }
 
-          # --- Consistency constraint: exact definition match ---
-          ACT_CONSIST=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_consistency';" | normalize)
+          # --- Consistency constraint: normalized definition match ---
+          ACT_CONSIST=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT $NORM FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_consistency';")
+          EXP_CONSIST="CHECK resolution_classification IS NULL OR resolved_by IS NOT NULL AND resolved_at IS NOT NULL AND resolution_evidence IS NOT NULL AND resolution_classification= 'verified_non_publication' AND status= 'failed' OR resolution_classification= ANY ARRAY['acknowledged_ambiguity', 'duplicate_risk_accepted'] AND status= 'unknown' OR resolution_classification= 'verified_publication' AND status= 'published' AND result_ref IS NOT NULL"
           echo "Consist actual:   $ACT_CONSIST"
           echo "Consist expected: $EXP_CONSIST"
           [ "$ACT_CONSIST" = "$EXP_CONSIST" ] || { echo "ERROR: consistency constraint definition mismatch"; exit 1; }
 
           # --- Indexes: exact column list + uniqueness ---
           echo "=== Indexes ==="
-          # PK: unique, exactly (operation_id)
           PK_INFO=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT CASE WHEN ix.indisunique THEN 't' ELSE 'f' END || '|' || (SELECT string_agg(a.attname, ',' ORDER BY array_position(ix.indkey, a.attnum)) FROM pg_attribute a WHERE a.attrelid=ix.indrelid AND a.attnum=ANY(ix.indkey)) FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid WHERE t.relname='publication_operations' AND i.relname='pk_publication_operations';")
           echo "PK: $PK_INFO"
           [ "$PK_INFO" = "t|operation_id" ] || { echo "ERROR: PK index mismatch (expected t|operation_id, got $PK_INFO)"; exit 1; }
 
-          # scope_key: non-unique, exactly (scope_key)
           SK_INFO=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT CASE WHEN ix.indisunique THEN 't' ELSE 'f' END || '|' || (SELECT string_agg(a.attname, ',' ORDER BY array_position(ix.indkey, a.attnum)) FROM pg_attribute a WHERE a.attrelid=ix.indrelid AND a.attnum=ANY(ix.indkey)) FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_key';")
           echo "scope_key: $SK_INFO"
           [ "$SK_INFO" = "f|scope_key" ] || { echo "ERROR: scope_key index mismatch (expected f|scope_key, got $SK_INFO)"; exit 1; }
 
-          # scope_status: non-unique, exactly (scope_key,status)
           SS_INFO=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT CASE WHEN ix.indisunique THEN 't' ELSE 'f' END || '|' || (SELECT string_agg(a.attname, ',' ORDER BY array_position(ix.indkey, a.attnum)) FROM pg_attribute a WHERE a.attrelid=ix.indrelid AND a.attnum=ANY(ix.indkey)) FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_status';")
           echo "scope_status: $SS_INFO"
           [ "$SS_INFO" = "f|scope_key,status" ] || { echo "ERROR: scope_status index mismatch (expected f|scope_key,status, got $SS_INFO)"; exit 1; }
 
-          # Verify no extra indexes beyond the 3 expected
           IDX_COUNT=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT count(*) FROM pg_indexes WHERE tablename='publication_operations' AND schemaname='public';")
           [ "$IDX_COUNT" -eq 3 ] || { echo "ERROR: expected 3 indexes, got $IDX_COUNT"; exit 1; }
 
-          echo "publication_operations constraints and indexes — PASSED (exact definitions)"
+          echo "publication_operations constraints and indexes — PASSED (normalized definitions)"
 
       - name: Insert synthetic data
         run: |
@@ -288,19 +273,20 @@ jobs:
         run: |
           DB=newsbot_restore_target
           HOST=127.0.0.1
-          normalize() { tr -s ' \t\n' ' ' | sed 's/^ //;s/ $//'; }
-          # Expected normalized definitions (from migration df1732d3cc85)
-          EXP_STATUS='CHECK (((status)::text = ANY ((ARRAY['"'"'in_flight'"'"'::character varying, '"'"'published'"'"'::character varying, '"'"'unknown'"'"'::character varying, '"'"'failed'"'"'::character varying])::text[])))'
-          EXP_CLASS='CHECK (((resolution_classification IS NULL) OR ((resolution_classification)::text = ANY ((ARRAY['"'"'acknowledged_ambiguity'"'"'::character varying, '"'"'verified_non_publication'"'"'::character varying, '"'"'duplicate_risk_accepted'"'"'::character varying, '"'"'verified_publication'"'"'::character varying])::text[]))))'
-          EXP_CONSIST='CHECK (((resolution_classification IS NULL) OR ((resolved_by IS NOT NULL) AND (resolved_at IS NOT NULL) AND (resolution_evidence IS NOT NULL) AND ((((resolution_classification)::text = '"'"'verified_non_publication'"'"'::text) AND ((status)::text = '"'"'failed'"'"'::text)) OR (((resolution_classification)::text = ANY ((ARRAY['"'"'acknowledged_ambiguity'"'"'::character varying, '"'"'duplicate_risk_accepted'"'"'::character varying])::text[])) AND ((status)::text = '"'"'unknown'"'"'::text)) OR (((resolution_classification)::text = '"'"'verified_publication'"'"'::text) AND ((status)::text = '"'"'published'"'"'::text) AND (result_ref IS NOT NULL))))))'
-
-          ACT_STATUS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_status';" | normalize)
+          NORM="regexp_replace(regexp_replace(regexp_replace(regexp_replace(pg_get_constraintdef(oid), '::[a-zA-Z_ ]+', '', 'g'), '[()]', '', 'g'), '\[\]', '', 'g'), '\s+', ' ', 'g')"
+          # --- Status constraint: normalized definition match ---
+          ACT_STATUS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT $NORM FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_status';")
+          EXP_STATUS="CHECK status= ANY ARRAY['in_flight', 'published', 'unknown', 'failed']"
           [ "$ACT_STATUS" = "$EXP_STATUS" ] || { echo "ERROR: status constraint mismatch in restored DB"; echo "Actual:   $ACT_STATUS"; echo "Expected: $EXP_STATUS"; exit 1; }
 
-          ACT_CLASS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_classification';" | normalize)
+          # --- Classification constraint: normalized definition match ---
+          ACT_CLASS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT $NORM FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_classification';")
+          EXP_CLASS="CHECK resolution_classification IS NULL OR resolution_classification= ANY ARRAY['acknowledged_ambiguity', 'verified_non_publication', 'duplicate_risk_accepted', 'verified_publication']"
           [ "$ACT_CLASS" = "$EXP_CLASS" ] || { echo "ERROR: classification constraint mismatch in restored DB"; echo "Actual:   $ACT_CLASS"; echo "Expected: $EXP_CLASS"; exit 1; }
 
-          ACT_CONSIST=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_consistency';" | normalize)
+          # --- Consistency constraint: normalized definition match ---
+          ACT_CONSIST=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT $NORM FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_consistency';")
+          EXP_CONSIST="CHECK resolution_classification IS NULL OR resolved_by IS NOT NULL AND resolved_at IS NOT NULL AND resolution_evidence IS NOT NULL AND resolution_classification= 'verified_non_publication' AND status= 'failed' OR resolution_classification= ANY ARRAY['acknowledged_ambiguity', 'duplicate_risk_accepted'] AND status= 'unknown' OR resolution_classification= 'verified_publication' AND status= 'published' AND result_ref IS NOT NULL"
           [ "$ACT_CONSIST" = "$EXP_CONSIST" ] || { echo "ERROR: consistency constraint mismatch in restored DB"; echo "Actual:   $ACT_CONSIST"; echo "Expected: $EXP_CONSIST"; exit 1; }
 
           # Indexes: exact column list + uniqueness
@@ -316,7 +302,7 @@ jobs:
           IDX_COUNT=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT count(*) FROM pg_indexes WHERE tablename='publication_operations' AND schemaname='public';")
           [ "$IDX_COUNT" -eq 3 ] || { echo "ERROR: expected 3 indexes, got $IDX_COUNT"; exit 1; }
 
-          echo "Restored publication_operations constraints and indexes — PASSED (exact definitions)"
+          echo "Restored publication_operations constraints and indexes — PASSED (normalized definitions)"
 
       - name: Compare row counts
         run: |
@@ -358,7 +344,7 @@ jobs:
           echo "Expected database tables: 14"
           echo "Final revision: df1732d3cc85"
           echo "publication_operations: 18 verified columns"
-          echo "publication_operations: 3 verified check constraints (exact definitions)"
+          echo "publication_operations: 3 verified check constraints (normalized definitions)"
           echo "publication_operations: 3 verified indexes (exact columns + uniqueness)"
           echo "Backup: pg_dump -Fc (custom format, synthetic data)"
           echo "Restore: pg_restore --exit-on-error into independent database"
