@@ -891,7 +891,7 @@ async def test_telegraph_error_classification(monkeypatch, failure, expected):
         exc = failure
     elif failure.startswith("http_"):
         status_code = int(failure.removeprefix("http_"))
-        response = _Response(status_code, {"ok": False})
+        response = _Response(status_code, {"ok": False, "error": "REJECTED"})
     elif failure == "non_json":
         response = _Response(200, bad_json=True)
     elif failure == "unreadable":
@@ -927,6 +927,11 @@ async def test_telegraph_error_classification(monkeypatch, failure, expected):
     [
         {"ok": True, "result": {"path": "p1"}},
         {"ok": "false", "error": "EDGE_PROBE"},
+        {"ok": False},
+        {"ok": False, "error": ""},
+        {"ok": False, "error": "   "},
+        {"ok": False, "error": 123},
+        {"ok": False, "error": None},
         {"result": {"path": "p1"}},
         ["not", "a", "dict"],
         "<html>gateway error</html>",
@@ -957,6 +962,38 @@ async def test_4xx_without_a_telegraph_ok_false_body_is_ambiguous(monkeypatch, b
 
     with pytest.raises(TelegraphAmbiguousError):
         await client._call("createPage")
+
+
+@pytest.mark.asyncio
+async def test_4xx_with_a_valid_telegraph_error_body_is_rejected(monkeypatch):
+    class _Response:
+        status_code = 400
+
+        def json(self):
+            return {"ok": False, "error": "PAYLOAD_INVALID"}
+
+    class _HttpClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None):  # noqa: ARG002
+            return _Response()
+
+    def _build_http(timeout=None):  # noqa: ARG001
+        return _HttpClient()
+
+    monkeypatch.setattr(telegraph_client_module.httpx, "AsyncClient", _build_http)
+    client = TelegraphClient(access_token="stored-token-value")
+
+    with pytest.raises(TelegraphRejectedError) as excinfo:
+        await client._call("createPage")
+
+    assert "PAYLOAD_INVALID" in str(excinfo.value)
+    outcome, _error_code, _stage = classify_telegraph_failure(excinfo.value)
+    assert outcome == STATUS_FAILED
 
 
 @pytest.mark.asyncio

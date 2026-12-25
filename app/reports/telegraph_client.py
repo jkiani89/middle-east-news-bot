@@ -56,9 +56,9 @@ class TelegraphRejectedError(TelegraphError):
 
     This covers an explicit ``ok=false`` JSON response, including one carried by an
     HTTP 4xx response, and HTTP 4xx other than 408/429 whose body is a valid Telegraph
-    ``ok=false`` object. A 4xx from a proxy, gateway or any other layer without that
-    body stays ambiguous. Only these failures may become a confirmed Ledger
-    ``failed`` outcome.
+    ``ok=false`` object with a non-empty string ``error``. A 4xx from a proxy, gateway
+    or any other layer without that body stays ambiguous. Only these failures may
+    become a confirmed Ledger ``failed`` outcome.
     """
 
 
@@ -184,17 +184,23 @@ class TelegraphClient:
                 f"Telegraph {method} returned a non-JSON body"
             ) from exc
 
-        # Only a valid Telegraph ``ok=false`` object proves a rejection. A 4xx with
-        # any other body (edge page, ok=true, unreadable JSON) stays ambiguous.
+        # Only a valid Telegraph ``ok=false`` object with a non-empty string ``error``
+        # proves a rejection. A 4xx with any other body (edge page, ok=true, missing or
+        # malformed error, unreadable JSON) stays ambiguous.
         if 400 <= status_code < 500:
-            if isinstance(body, dict) and body.get("ok") is False:
-                error = body.get("error")
+            error = body.get("error") if isinstance(body, dict) else None
+            if (
+                isinstance(body, dict)
+                and body.get("ok") is False
+                and isinstance(error, str)
+                and error.strip()
+            ):
                 raise TelegraphRejectedError(
                     f"Telegraph {method} rejected the request: HTTP {status_code}: {error}"
                 )
             raise TelegraphAmbiguousError(
                 f"Telegraph {method} returned HTTP {status_code} without a Telegraph "
-                "ok=false body"
+                "ok=false error body"
             )
         if not 200 <= status_code < 300:
             raise TelegraphAmbiguousError(
