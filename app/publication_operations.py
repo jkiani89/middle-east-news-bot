@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.connection import SessionLocal
 from app.database.models import PublicationOperation
+from app.publication_owner_auth import authenticate_owner
 
 STATUS_IN_FLIGHT = "in_flight"
 STATUS_PUBLISHED = "published"
@@ -386,13 +387,17 @@ async def resolve_operation(
     operation_id: str,
     *,
     classification: str,
-    resolved_by: str,
+    owner_credential: str | None,
     evidence: str,
     stale_after_seconds: int = DEFAULT_STALE_IN_FLIGHT_SECONDS,
     session_factory: Any = None,
     now: datetime | None = None,
 ) -> PublicationOperation:
     """Apply an explicit non-publication owner resolution to a blocking row.
+
+    The caller must prove owner authentication with ``owner_credential``; the
+    recorded ``resolved_by`` identity comes from the configured owner id, never from
+    a caller-supplied string. Authentication fails closed before any row is read.
 
     * ``verified_non_publication`` -> ``failed``; releases the scope for a separately
       authorized new attempt with a new operation_id.
@@ -402,6 +407,7 @@ async def resolve_operation(
     ``verified_publication`` is not accepted here; use
     ``confirm_verified_publication`` so a result reference is always recorded.
     """
+    owner_id = authenticate_owner(owner_credential)
     _require_non_empty("operation_id", operation_id)
     if classification == RESOLUTION_VERIFIED_PUBLICATION:
         raise ValueError(
@@ -413,7 +419,6 @@ async def resolve_operation(
             "classification must be one of "
             + ", ".join(sorted(NON_PUBLICATION_RESOLUTION_CLASSIFICATIONS))
         )
-    _require_non_empty("resolved_by", resolved_by)
     _require_non_empty("evidence", evidence)
     if (
         isinstance(stale_after_seconds, bool)
@@ -467,7 +472,7 @@ async def resolve_operation(
                             "only a stale in_flight claim may be resolved"
                         )
 
-                operation.resolved_by = resolved_by
+                operation.resolved_by = owner_id
                 operation.resolved_at = moment
                 operation.resolution_evidence = evidence
                 operation.resolution_classification = classification
@@ -505,7 +510,7 @@ async def confirm_verified_publication(
     operation_id: str,
     *,
     result_ref: str,
-    resolved_by: str,
+    owner_credential: str | None,
     evidence: str,
     session_factory: Any = None,
     now: datetime | None = None,
@@ -513,14 +518,16 @@ async def confirm_verified_publication(
     """Close an unresolved ``unknown`` operation as ``published`` with evidence.
 
     Only an ``unknown`` row without a previous owner resolution is eligible. The
-    external result reference, owner identity and evidence are required. The scope
-    advisory lock and row lock serialize the transition with every other operation
-    on the same scope. If the write or commit fails, the row stays ``unknown`` and
-    the scope remains blocked.
+    external result reference, authenticated owner identity and evidence are required.
+    Owner authentication fails closed before any row is read; the recorded
+    ``resolved_by`` identity comes from the configured owner id. The scope advisory
+    lock and row lock serialize the transition with every other operation on the same
+    scope. If the write or commit fails, the row stays ``unknown`` and the scope
+    remains blocked.
     """
+    owner_id = authenticate_owner(owner_credential)
     _require_non_empty("operation_id", operation_id)
     _require_non_empty("result_ref", result_ref)
-    _require_non_empty("resolved_by", resolved_by)
     _require_non_empty("evidence", evidence)
 
     factory = _factory(session_factory)
@@ -558,7 +565,7 @@ async def confirm_verified_publication(
                 operation.result_ref = result_ref
                 operation.error_code = None
                 operation.failure_stage = None
-                operation.resolved_by = resolved_by
+                operation.resolved_by = owner_id
                 operation.resolved_at = moment
                 operation.resolution_evidence = evidence
                 operation.resolution_classification = RESOLUTION_VERIFIED_PUBLICATION

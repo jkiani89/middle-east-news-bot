@@ -137,6 +137,11 @@ class Settings(BaseSettings):
     telegraph_short_name: str = "middle_east_news"
     telegraph_api_base: str = "https://api.telegra.ph"
     telegraph_timeout_seconds: float = 20.0
+    # Publication Operation Ledger owner resolution: both values must be set before
+    # resolve_operation or confirm_verified_publication can run. Missing values fail
+    # closed. The token is never logged or stored in the ledger.
+    publication_owner_id: str = ""
+    publication_owner_token: str = ""
     # Phase Y-9: an article older than this (publication time, else collection time)
     # is not worth an AI call. It is stored as 'expired' so dedup never re-inserts it.
     article_max_age_hours: int = 24
@@ -223,7 +228,7 @@ class Settings(BaseSettings):
     show_silent_parties: bool = False
 
     @model_validator(mode="after")
-    def _reject_safe_mode_in_production(self) -> "Settings":
+    def _reject_safe_mode_in_production(self) -> "Settings":  # noqa: UP037 - Python 3.12 needs the quoted reference
         """Fail closed: safe-test mode must never run in production."""
         if self.worker_safe_mode and str(self.app_env).strip().lower() == "production":
             raise ValueError("worker_safe_mode cannot be enabled when APP_ENV is production")

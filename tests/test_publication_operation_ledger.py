@@ -23,6 +23,7 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.config import settings
 from app.database.models import PublicationOperation
 from app.publication_operations import (
     AMBIGUOUS_OUTCOME_FAILURE_STAGE,
@@ -48,12 +49,20 @@ from app.publication_operations import (
     get_operation,
     resolve_operation,
 )
+from app.publication_owner_auth import OwnerAuthenticationError
 
 
 def _assert_test_database(sync_dsn: str) -> None:
     parsed = urlparse(sync_dsn)
     if parsed.path.lstrip("/") != "newsbot_test":
         raise RuntimeError("Refusing to run operation ledger tests against a non-test database")
+
+
+@pytest.fixture(autouse=True)
+def _owner_credentials(monkeypatch):
+    """Configure the owner identity and token used by resolution tests."""
+    monkeypatch.setattr(settings, "publication_owner_id", "owner-login")
+    monkeypatch.setattr(settings, "publication_owner_token", "owner-test-secret")
 
 
 @pytest.fixture
@@ -608,7 +617,7 @@ async def test_owner_acknowledgement_does_not_release_scope(ledger_db):
     resolved = await resolve_operation(
         operation.operation_id,
         classification=RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
-        resolved_by="owner-login",
+        owner_credential="owner-test-secret",
         evidence="Logs show ambiguous timeout; accepted as unresolved ambiguity",
         session_factory=ledger_db,
         now=datetime.now(UTC),
@@ -639,7 +648,7 @@ async def test_verified_non_publication_records_evidence_and_allows_new_attempt(
     resolved = await resolve_operation(
         operation.operation_id,
         classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
-        resolved_by="owner-login",
+        owner_credential="owner-test-secret",
         evidence="Provider response shows request rejected before delivery",
         session_factory=ledger_db,
     )
@@ -680,7 +689,7 @@ async def test_verified_publication_closes_unknown_with_evidence_and_releases_sc
     resolved = await confirm_verified_publication(
         operation.operation_id,
         result_ref="message:4242",
-        resolved_by="owner-login",
+        owner_credential="owner-test-secret",
         evidence="Telegram message 4242 is visible in the target channel",
         session_factory=ledger_db,
     )
@@ -714,7 +723,7 @@ async def test_verified_publication_requires_unknown_and_valid_evidence(ledger_d
         await confirm_verified_publication(
             in_flight.operation_id,
             result_ref="message:1",
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="not applicable to an in-flight claim",
             session_factory=ledger_db,
         )
@@ -734,15 +743,15 @@ async def test_verified_publication_requires_unknown_and_valid_evidence(ledger_d
         await confirm_verified_publication(
             unknown.operation_id,
             result_ref="   ",
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="visible in channel",
             session_factory=ledger_db,
         )
-    with pytest.raises(ValueError, match="resolved_by"):
+    with pytest.raises(OwnerAuthenticationError):
         await confirm_verified_publication(
             unknown.operation_id,
             result_ref="message:2",
-            resolved_by=" ",
+            owner_credential=" ",
             evidence="visible in channel",
             session_factory=ledger_db,
         )
@@ -750,7 +759,7 @@ async def test_verified_publication_requires_unknown_and_valid_evidence(ledger_d
         await confirm_verified_publication(
             unknown.operation_id,
             result_ref="message:2",
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="",
             session_factory=ledger_db,
         )
@@ -762,7 +771,7 @@ async def test_verified_publication_requires_unknown_and_valid_evidence(ledger_d
     resolved = await resolve_operation(
         unknown.operation_id,
         classification=RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
-        resolved_by="owner-login",
+        owner_credential="owner-test-secret",
         evidence="accepted as unresolved ambiguity",
         session_factory=ledger_db,
     )
@@ -771,7 +780,7 @@ async def test_verified_publication_requires_unknown_and_valid_evidence(ledger_d
         await confirm_verified_publication(
             unknown.operation_id,
             result_ref="message:2",
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="late evidence cannot overwrite an owner resolution",
             session_factory=ledger_db,
         )
@@ -779,7 +788,7 @@ async def test_verified_publication_requires_unknown_and_valid_evidence(ledger_d
         await confirm_verified_publication(
             "missing-operation",
             result_ref="message:2",
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="missing",
             session_factory=ledger_db,
         )
@@ -799,7 +808,7 @@ async def test_verified_publication_commit_failure_keeps_unknown_blocked(ledger_
         await confirm_verified_publication(
             operation.operation_id,
             result_ref="message:3",
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="visible in channel",
             session_factory=failing,
         )
@@ -876,7 +885,7 @@ async def test_multipart_report_partial_unknown_does_not_resend_published_part(
     resolved = await confirm_verified_publication(
         part2_id,
         result_ref="message:102",
-        resolved_by="owner-login",
+        owner_credential="owner-test-secret",
         evidence="Telegram message 102 is visible in the target channel",
         session_factory=ledger_db,
     )
@@ -919,7 +928,7 @@ async def test_duplicate_risk_acceptance_is_distinct_and_keeps_scope_blocked(led
     resolved = await resolve_operation(
         operation.operation_id,
         classification=RESOLUTION_DUPLICATE_RISK_ACCEPTED,
-        resolved_by="owner-login",
+        owner_credential="owner-test-secret",
         evidence="Owner explicitly accepts duplicate risk; no retry authorized here",
         session_factory=ledger_db,
     )
@@ -943,7 +952,7 @@ async def test_stale_in_flight_can_be_resolved_but_fresh_claim_cannot(ledger_db)
         await resolve_operation(
             operation.operation_id,
             classification=RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="premature resolution",
             session_factory=ledger_db,
         )
@@ -952,7 +961,7 @@ async def test_stale_in_flight_can_be_resolved_but_fresh_claim_cannot(ledger_db)
     resolved = await resolve_operation(
         operation.operation_id,
         classification=RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
-        resolved_by="owner-login",
+        owner_credential="owner-test-secret",
         evidence="stale claim acknowledged",
         session_factory=ledger_db,
     )
@@ -975,7 +984,7 @@ async def test_resolution_requires_evidence_and_rejects_invalid_rows(ledger_db):
         await resolve_operation(
             operation.operation_id,
             classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="not applicable",
             session_factory=ledger_db,
         )
@@ -983,7 +992,7 @@ async def test_resolution_requires_evidence_and_rejects_invalid_rows(ledger_db):
         await resolve_operation(
             operation.operation_id,
             classification=RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="   ",
             session_factory=ledger_db,
         )
@@ -991,7 +1000,7 @@ async def test_resolution_requires_evidence_and_rejects_invalid_rows(ledger_db):
         await resolve_operation(
             "missing-operation",
             classification=RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
-            resolved_by="owner-login",
+            owner_credential="owner-test-secret",
             evidence="missing",
             session_factory=ledger_db,
         )
@@ -1016,3 +1025,206 @@ async def test_finish_rejects_non_in_flight_rows(ledger_db):
     current = await get_operation(operation.operation_id, session_factory=ledger_db)
     assert current is not None
     assert current.status == STATUS_UNKNOWN
+
+
+async def test_owner_resolution_rejects_missing_and_invalid_credentials(ledger_db, caplog):
+    operation = await _begin(ledger_db, "owner-auth")
+    await finish_operation(
+        operation.operation_id,
+        outcome=STATUS_UNKNOWN,
+        event_id="evt-owner-auth",
+        session_factory=ledger_db,
+    )
+    for bad in (None, "", "   ", "wrong-secret"):
+        with pytest.raises(OwnerAuthenticationError) as excinfo:
+            await resolve_operation(
+                operation.operation_id,
+                classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
+                owner_credential=bad,
+                evidence="trying to resolve without a valid owner credential",
+                session_factory=ledger_db,
+            )
+        assert "owner-test-secret" not in str(excinfo.value)
+        assert "wrong-secret" not in str(excinfo.value)
+    assert "owner-test-secret" not in caplog.text
+    assert "wrong-secret" not in caplog.text
+
+    current = await get_operation(operation.operation_id, session_factory=ledger_db)
+    assert current is not None
+    assert current.status == STATUS_UNKNOWN
+    assert current.resolved_by is None
+    assert current.resolution_classification is None
+    blocker = await block_scope_if_pending(operation.scope_key, session_factory=ledger_db)
+    assert blocker is not None
+    assert blocker.operation_id == operation.operation_id
+
+
+async def test_verified_publication_rejects_missing_and_invalid_credentials(ledger_db):
+    operation = await _begin(ledger_db, "owner-auth-vp")
+    await finish_operation(
+        operation.operation_id,
+        outcome=STATUS_UNKNOWN,
+        event_id="evt-owner-auth-vp",
+        session_factory=ledger_db,
+    )
+    for bad in (None, "", "wrong-secret"):
+        with pytest.raises(OwnerAuthenticationError):
+            await confirm_verified_publication(
+                operation.operation_id,
+                result_ref="message:9",
+                owner_credential=bad,
+                evidence="visible in channel",
+                session_factory=ledger_db,
+            )
+    current = await get_operation(operation.operation_id, session_factory=ledger_db)
+    assert current is not None
+    assert current.status == STATUS_UNKNOWN
+    assert current.result_ref is None
+    assert current.resolved_by is None
+
+
+async def test_unauthenticated_resolution_fails_before_looking_up_the_row(ledger_db):
+    with pytest.raises(OwnerAuthenticationError):
+        await resolve_operation(
+            "operation-that-does-not-exist",
+            classification=RESOLUTION_ACKNOWLEDGED_AMBIGUITY,
+            owner_credential="wrong-secret",
+            evidence="no proof",
+            session_factory=ledger_db,
+        )
+    with pytest.raises(OwnerAuthenticationError):
+        await confirm_verified_publication(
+            "operation-that-does-not-exist",
+            result_ref="message:12",
+            owner_credential="wrong-secret",
+            evidence="no proof",
+            session_factory=ledger_db,
+        )
+
+
+async def test_forged_resolved_by_argument_does_not_authorize_resolution(ledger_db):
+    operation = await _begin(ledger_db, "owner-forged")
+    await finish_operation(
+        operation.operation_id,
+        outcome=STATUS_UNKNOWN,
+        event_id="evt-owner-forged",
+        session_factory=ledger_db,
+    )
+    with pytest.raises(TypeError):
+        await resolve_operation(
+            operation.operation_id,
+            classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
+            resolved_by="owner-login",
+            evidence="caller claims to be the owner",
+            session_factory=ledger_db,
+        )
+    with pytest.raises(TypeError):
+        await confirm_verified_publication(
+            operation.operation_id,
+            result_ref="message:13",
+            resolved_by="owner-login",
+            evidence="caller claims to be the owner",
+            session_factory=ledger_db,
+        )
+    current = await get_operation(operation.operation_id, session_factory=ledger_db)
+    assert current is not None
+    assert current.status == STATUS_UNKNOWN
+    assert current.resolved_by is None
+
+
+async def test_owner_authentication_fails_closed_when_configuration_is_missing(
+    monkeypatch, ledger_db
+):
+    operation = await _begin(ledger_db, "owner-config-missing")
+    await finish_operation(
+        operation.operation_id,
+        outcome=STATUS_UNKNOWN,
+        event_id="evt-owner-config-missing",
+        session_factory=ledger_db,
+    )
+    monkeypatch.setattr(settings, "publication_owner_token", "")
+    with pytest.raises(OwnerAuthenticationError):
+        await resolve_operation(
+            operation.operation_id,
+            classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
+            owner_credential="owner-test-secret",
+            evidence="configured token missing",
+            session_factory=ledger_db,
+        )
+    monkeypatch.setattr(settings, "publication_owner_token", "owner-test-secret")
+    monkeypatch.setattr(settings, "publication_owner_id", "  ")
+    with pytest.raises(OwnerAuthenticationError):
+        await confirm_verified_publication(
+            operation.operation_id,
+            result_ref="message:10",
+            owner_credential="owner-test-secret",
+            evidence="configured owner id missing",
+            session_factory=ledger_db,
+        )
+    blocker = await block_scope_if_pending(operation.scope_key, session_factory=ledger_db)
+    assert blocker is not None
+
+
+async def test_verified_publication_requires_authenticated_owner_and_evidence(ledger_db):
+    operation = await _begin(ledger_db, "owner-vp-proof")
+    await finish_operation(
+        operation.operation_id,
+        outcome=STATUS_UNKNOWN,
+        event_id="evt-owner-vp-proof",
+        session_factory=ledger_db,
+    )
+    with pytest.raises(ValueError, match="result_ref"):
+        await confirm_verified_publication(
+            operation.operation_id,
+            result_ref="",
+            owner_credential="owner-test-secret",
+            evidence="visible in channel",
+            session_factory=ledger_db,
+        )
+    with pytest.raises(ValueError, match="evidence"):
+        await confirm_verified_publication(
+            operation.operation_id,
+            result_ref="message:11",
+            owner_credential="owner-test-secret",
+            evidence="",
+            session_factory=ledger_db,
+        )
+    still_unknown = await get_operation(operation.operation_id, session_factory=ledger_db)
+    assert still_unknown is not None and still_unknown.status == STATUS_UNKNOWN
+
+    resolved = await confirm_verified_publication(
+        operation.operation_id,
+        result_ref="message:11",
+        owner_credential="owner-test-secret",
+        evidence="visible in channel",
+        session_factory=ledger_db,
+    )
+    assert resolved.status == STATUS_PUBLISHED
+    assert resolved.resolved_by == "owner-login"
+
+
+async def test_resolution_commit_failure_keeps_row_blocking(ledger_db):
+    operation = await _begin(ledger_db, "resolve-commit-fail")
+    await finish_operation(
+        operation.operation_id,
+        outcome=STATUS_UNKNOWN,
+        event_id="evt-resolve-commit-fail",
+        session_factory=ledger_db,
+    )
+    failing = _WrapperFactory(ledger_db, _CommitFailingSession)
+    with pytest.raises(OperationResolutionError):
+        await resolve_operation(
+            operation.operation_id,
+            classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
+            owner_credential="owner-test-secret",
+            evidence="owner verified non publication",
+            session_factory=failing,
+        )
+    current = await get_operation(operation.operation_id, session_factory=ledger_db)
+    assert current is not None
+    assert current.status == STATUS_UNKNOWN
+    assert current.resolved_by is None
+    assert current.resolution_classification is None
+    blocker = await block_scope_if_pending(operation.scope_key, session_factory=ledger_db)
+    assert blocker is not None
+    assert blocker.operation_id == operation.operation_id
