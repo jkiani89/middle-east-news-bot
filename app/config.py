@@ -4,7 +4,7 @@ import ssl
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Cap for the inter-message pause in immediate Telegram publishing. A misconfigured
@@ -78,6 +78,10 @@ def build_asyncpg_ssl_context(
 
 class Settings(BaseSettings):
     app_env: str = "development"
+    # Explicit safe-test mode for controlled Worker startup against an isolated test DB.
+    # When enabled, startup collection/reconciliation/sync and all publication/Telegraph
+    # side effects are suppressed. Fail-closed: cannot be enabled in production.
+    worker_safe_mode: bool = False
     database_url: str = "postgresql+asyncpg://newsbot:CHANGE_THIS_PASSWORD@localhost:5432/newsbot"
     postgres_sslrootcert: str = ""  # optional CA bundle path (e.g. Aiven ca.pem) to verify the DB certificate
     gemini_api_key: str = ""
@@ -133,6 +137,11 @@ class Settings(BaseSettings):
     telegraph_short_name: str = "middle_east_news"
     telegraph_api_base: str = "https://api.telegra.ph"
     telegraph_timeout_seconds: float = 20.0
+    # Publication Operation Ledger owner resolution: both values must be set before
+    # resolve_operation or confirm_verified_publication can run. Missing values fail
+    # closed. The token is never logged or stored in the ledger.
+    publication_owner_id: str = ""
+    publication_owner_token: str = ""
     # Phase Y-9: an article older than this (publication time, else collection time)
     # is not worth an AI call. It is stored as 'expired' so dedup never re-inserts it.
     article_max_age_hours: int = 24
@@ -153,6 +162,13 @@ class Settings(BaseSettings):
     # parallel because it is pure I/O wait. Four keeps a 45-article batch inside the
     # hourly window while staying far below the ~30 RPM Lite ceiling (~48 calls/hour).
     ai_processing_concurrency: int = 4
+    # Phase A: atomic Article processing claim lease. The lease is renewed by a
+    # lightweight heartbeat every lease/3 while an article is in flight, because one
+    # analysis can include a multi-model timeout chain and language repair that run much
+    # longer than a short fixed lease. If the process stops, the lease expires and a later
+    # run can reclaim the article; fencing generation prevents the old worker from
+    # finalizing after takeover.
+    article_claim_lease_seconds: int = 300
     # A publisher that takes longer than this loses its turn for full-text extraction; the
     # stored RSS summary is analysed instead, so one slow site cannot hold a batch slot.
     article_body_fetch_timeout_seconds: float = 15.0
@@ -211,6 +227,13 @@ class Settings(BaseSettings):
     bulletin_require_regional: bool = True
     show_silent_parties: bool = False
 
+    @model_validator(mode="after")
+    def _reject_safe_mode_in_production(self) -> "Settings":  # noqa: UP037 - Python 3.12 needs the quoted reference
+        """Fail closed: safe-test mode must never run in production."""
+        if self.worker_safe_mode and str(self.app_env).strip().lower() == "production":
+            raise ValueError("worker_safe_mode cannot be enabled when APP_ENV is production")
+        return self
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -252,6 +275,14 @@ class Settings(BaseSettings):
         """Zero turns retry off on purpose; a negative window has no meaning."""
         if int(value) < 0:
             raise ValueError("failed_retry_window_hours must be >= 0")
+        return int(value)
+
+    @field_validator("article_claim_lease_seconds")
+    @classmethod
+    def _require_positive_claim_lease(cls, value: int) -> int:
+        """A non-positive lease would expire before any worker could own the article."""
+        if int(value) < 1:
+            raise ValueError("article_claim_lease_seconds must be >= 1")
         return int(value)
 
     @field_validator("database_url", mode="before")

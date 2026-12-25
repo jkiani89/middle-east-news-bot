@@ -22,7 +22,6 @@ from urllib.parse import urlparse
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter
 from aiogram.types import BufferedInputFile, LinkPreviewOptions
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,8 +29,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import IMMEDIATE_PUBLISH_DELAY_CAP_SECONDS, settings
 from app.database.connection import SessionLocal
 from app.database.models import DailyReport
+from app.publication_integration import (
+    PublicationLedgerAdapter,
+    content_digest,
+    daily_card_logical_key,
+    daily_card_scope_key,
+    ensure_scope_clear,
+    execute_ledgered_telegram_send,
+    existing_published_entry,
+    flag_alert_scope_key,
+    make_ledger_key,
+    report_date_fragment,
+    stable_fragment,
+    target_fragment,
+    validate_attempt,
+)
 from app.reports.daily_report import format_persian_daily_report
 from app.reports.persian_dates import format_jalali_long
+from app.safe_mode import is_worker_safe_mode
 
 logger = logging.getLogger(__name__)
 
@@ -163,42 +178,22 @@ async def send_telegram_message_resilient(
     base_backoff: float = 1.0,
     **kwargs: Any,
 ) -> Any:
-    """Send Telegram message with exponential backoff and FloodWait handling."""
-    for attempt in range(1, max_retries + 1):
-        try:
-            return await bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                **kwargs,
-            )
-        except TelegramRetryAfter as e:
-            wait_time = float(getattr(e, "retry_after", base_backoff * (2 ** (attempt - 1))))
-            logger.warning(
-                "Telegram FloodWait encountered for chat %s. Waiting %s seconds before retry (attempt %d/%d)...",
-                chat_id,
-                wait_time,
-                attempt,
-                max_retries,
-            )
-            if attempt == max_retries:
-                raise
-            await asyncio.sleep(wait_time)
-        except (TimeoutError, TelegramNetworkError) as e:
-            wait_time = base_backoff * (2 ** (attempt - 1))
-            logger.warning(
-                "Telegram NetworkError for chat %s: %s. Retrying in %s seconds (attempt %d/%d)...",
-                chat_id,
-                e,
-                wait_time,
-                attempt,
-                max_retries,
-            )
-            if attempt == max_retries:
-                raise
-            await asyncio.sleep(wait_time)
-        except TelegramAPIError as e:
-            logger.error("Permanent Telegram API error for chat %s: %s", chat_id, e)
-            raise
+    """Send one Telegram message with exactly one attempt.
+
+    Ambiguous failures (timeout, network error, FloodWait, server error) are
+    returned to the caller without an automatic retry so the caller can record
+    the Ledger operation as ``unknown``. ``max_retries`` and ``base_backoff``
+    stay in the signature only for call-site compatibility.
+    """
+    _ = (max_retries, base_backoff)
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: send_telegram_message_resilient suppressed.")
+        return None
+    return await bot.send_message(
+        chat_id=chat_id,
+        text=text,
+        **kwargs,
+    )
 
 
 async def publish_report(
@@ -214,6 +209,9 @@ async def publish_report(
     base_backoff: float = 1.0,
     persist: bool = True,
     send_admin_summary: bool = True,
+    operation_key: str | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> list[dict[str, Any]]:
     """Publish formatted report to Telegram channel and admin chat.
 
@@ -227,6 +225,9 @@ async def publish_report(
     - Admin Chat: Receives operational summary and telemetry info, unless the caller
       sends its own fail-safe admin report and disables this summary.
     """
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_report suppressed.")
+        return []
     if not dry_run and content_quality != "real":
         if settings.app_env != "test":
             raise MockPublishRefusedError(
@@ -304,6 +305,22 @@ async def publish_report(
         logger.info("%s", "=" * 80)
         return simulated_sent
 
+    # ``attempt`` is validated but is not part of operation identity: a published
+    # part must never receive a new operation_id just because a caller changes it.
+    validate_attempt(attempt)
+    ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+    if operation_key:
+        logical_key = stable_fragment(operation_key)
+    elif persist:
+        logical_key = f"daily:{report_date_fragment(report_date)}"
+    else:
+        logical_key = f"content:{content_digest(final_text)}"
+    primary_target = target_channel or target_admin or "none"
+    scope_key = make_ledger_key(
+        "telegram:report", logical_key, target_fragment(primary_target)
+    )
+    await ensure_scope_clear(ledger, scope_key)
+
     own_bot = False
     if bot is None:
         bot = Bot(
@@ -313,72 +330,90 @@ async def publish_report(
         own_bot = True
 
     sent: list[dict[str, Any]] = []
-
-    # Check for existing partial delivery from previous failed attempts (Idempotency Resume)
-    start_chunk_idx = 0
-    if db_report is not None and db_report.telegram_message_ids:
-        existing_ids = list(db_report.telegram_message_ids)
-        if len(existing_ids) < len(chunks):
-            start_chunk_idx = len(existing_ids)
-            sent = [
-                {"chat_id": target_channel, "message_id": mid, "type": "channel"}
-                for mid in existing_ids
-            ]
-            logger.info(
-                "Resuming partial publish for date %s: skipping %d already sent chunks, sending remaining %d chunks",
-                report_date,
-                start_chunk_idx,
-                len(chunks) - start_chunk_idx,
-            )
-        elif len(existing_ids) >= len(chunks):
-            start_chunk_idx = len(chunks)
-            sent = [
-                {"chat_id": target_channel, "message_id": mid, "type": "channel"}
-                for mid in existing_ids[:len(chunks)]
-            ]
-            logger.info(
-                "All %d chunks already sent for date %s. Skipping channel delivery.",
-                len(chunks),
-                report_date,
-            )
-
     try:
-        # Step 1: Send remaining chunks to public Telegram channel
-        if target_channel and start_chunk_idx < len(chunks):
-            for part in chunks[start_chunk_idx:]:
-                msg = await send_telegram_message_resilient(
-                    bot=bot,
-                    chat_id=target_channel,
-                    text=part,
-                    base_backoff=base_backoff,
-                    disable_web_page_preview=True,
+        # Step 1: One Ledger operation per channel chunk. Published chunks are
+        # reconstructed from the Ledger; DailyReport is never the resume proof.
+        if target_channel:
+            for part_index, part in enumerate(chunks, 1):
+                operation_id = make_ledger_key(
+                    scope_key,
+                    "channel",
+                    f"part:{part_index}",
                 )
-                sent.append({"chat_id": target_channel, "message_id": msg.message_id, "type": "channel"})
-                # Record partial progress if session available
-                if session is not None and db_report is not None:
-                    db_report.telegram_message_ids = [s["message_id"] for s in sent]
-                    await session.commit()
+                existing = await existing_published_entry(
+                    ledger, operation_id, entry_type="channel"
+                )
+                if existing is not None:
+                    sent.append(existing)
+                    continue
+                msg = await execute_ledgered_telegram_send(
+                    ledger=ledger,
+                    operation_id=operation_id,
+                    scope_key=scope_key,
+                    kind="telegram_report",
+                    path="telegram:send_message",
+                    target=str(target_channel),
+                    send=lambda part=part: send_telegram_message_resilient(
+                        bot=bot,
+                        chat_id=target_channel,
+                        text=part,
+                        base_backoff=base_backoff,
+                        disable_web_page_preview=True,
+                    ),
+                )
+                sent.append(
+                    {
+                        "chat_id": target_channel,
+                        "message_id": msg.message_id,
+                        "type": "channel",
+                    }
+                )
 
         # Step 2: Send operational summary to admin chat
         if target_admin and send_admin_summary:
-            channel_msg_ids = [s["message_id"] for s in sent if s["type"] == "channel"]
-            admin_msg = (
-                "🔔 <b>گزارش وضعیت انتشار در کانال تلگرام</b>\n"
-                f"📅 <b>تاریخ:</b> <code>{report_date}</code>\n"
-                f"📊 <b>وضعیت:</b> {len(chunks)} بخش با موفقیت در کانال منتشر گردید.\n"
-                f"🛡 <b>کیفیت محتوا:</b> {esc(content_quality or 'real')}\n"
-                f"🔗 <b>شناسه‌های پیام کانال:</b> <code>{channel_msg_ids}</code>"
+            admin_operation_id = make_ledger_key(scope_key, "admin_summary")
+            existing_admin = await existing_published_entry(
+                ledger, admin_operation_id, entry_type="admin"
             )
-            admin_res = await send_telegram_message_resilient(
-                bot=bot,
-                chat_id=str(target_admin),
-                text=admin_msg,
-                base_backoff=base_backoff,
-                disable_web_page_preview=True,
-            )
-            sent.append({"chat_id": str(target_admin), "message_id": admin_res.message_id, "type": "admin"})
+            if existing_admin is not None:
+                sent.append(existing_admin)
+            else:
+                channel_msg_ids = [
+                    s["message_id"] for s in sent if s["type"] == "channel"
+                ]
+                admin_msg = (
+                    "🔔 <b>گزارش وضعیت انتشار در کانال تلگرام</b>\n"
+                    f"📅 <b>تاریخ:</b> <code>{report_date}</code>\n"
+                    f"📊 <b>وضعیت:</b> {len(chunks)} بخش با موفقیت در کانال منتشر گردید.\n"
+                    f"🛡 <b>کیفیت محتوا:</b> {esc(content_quality or 'real')}\n"
+                    f"🔗 <b>شناسه‌های پیام کانال:</b> <code>{channel_msg_ids}</code>"
+                )
+                admin_res = await execute_ledgered_telegram_send(
+                    ledger=ledger,
+                    operation_id=admin_operation_id,
+                    scope_key=scope_key,
+                    kind="telegram_report",
+                    path="telegram:admin_summary",
+                    target=str(target_admin),
+                    send=lambda: send_telegram_message_resilient(
+                        bot=bot,
+                        chat_id=str(target_admin),
+                        text=admin_msg,
+                        base_backoff=base_backoff,
+                        disable_web_page_preview=True,
+                    ),
+                )
+                sent.append(
+                    {
+                        "chat_id": str(target_admin),
+                        "message_id": admin_res.message_id,
+                        "type": "admin",
+                    }
+                )
 
-        # Step 3: Mark DailyReport as published
+        # Step 3: Mark DailyReport as published only after every Ledger operation
+        # is published. A failure here must not trigger a resend; the Ledger rows
+        # remain the durable proof of what was sent.
         if persist and session is not None and db_report is not None:
             db_report.status = "published"
             db_report.published_at = datetime.now(UTC)
@@ -386,13 +421,11 @@ async def publish_report(
             await session.commit()
 
         return sent
-
-    except Exception as exc:
-        logger.error("Publishing failed after partial delivery: %s", exc)
-        if persist and session is not None and db_report is not None:
-            db_report.status = "failed"
-            db_report.telegram_message_ids = [s["message_id"] for s in sent]
-            await session.commit()
+    except Exception:
+        logger.exception(
+            "Publishing failed; Ledger outcomes govern retry safety and "
+            "DailyReport status is left unchanged."
+        )
         raise
     finally:
         if own_bot:
@@ -405,6 +438,9 @@ async def publish_admin_report(
     admin_chat_id: str | int | None = None,
     base_backoff: float = 1.0,
     dry_run: bool = False,
+    operation_key: str | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> list[dict[str, Any]]:
     """Send the full statistical/operational report to the admin's private chat.
 
@@ -412,6 +448,9 @@ async def publish_admin_report(
     channel delivery. In the test environment an injected bot is used as-is; without an
     injected bot nothing is sent, so the suite never touches the Telegram network.
     """
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_admin_report suppressed.")
+        return []
     target = str(admin_chat_id or settings.telegram_admin_chat_id or "")
     if not target or target == "0":
         logger.warning("Admin report skipped: TELEGRAM_ADMIN_CHAT_ID is not configured.")
@@ -430,6 +469,18 @@ async def publish_admin_report(
             for index in range(1, len(chunks) + 1)
         ]
 
+    validate_attempt(attempt)
+    ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+    logical_key = (
+        stable_fragment(operation_key)
+        if operation_key
+        else f"content:{content_digest(report_text)}"
+    )
+    scope_key = make_ledger_key(
+        "telegram:admin", logical_key, target_fragment(target)
+    )
+    await ensure_scope_clear(ledger, scope_key)
+
     own_bot = False
     if bot is None:
         bot = Bot(
@@ -440,15 +491,36 @@ async def publish_admin_report(
 
     sent: list[dict[str, Any]] = []
     try:
-        for chunk in chunks:
-            msg = await send_telegram_message_resilient(
-                bot=bot,
-                chat_id=target,
-                text=chunk,
-                base_backoff=base_backoff,
-                disable_web_page_preview=True,
+        for part_index, chunk in enumerate(chunks, 1):
+            operation_id = make_ledger_key(
+                scope_key,
+                "chunk",
+                f"part:{part_index}",
             )
-            sent.append({"chat_id": target, "message_id": msg.message_id, "type": "admin"})
+            existing = await existing_published_entry(
+                ledger, operation_id, entry_type="admin"
+            )
+            if existing is not None:
+                sent.append(existing)
+                continue
+            msg = await execute_ledgered_telegram_send(
+                ledger=ledger,
+                operation_id=operation_id,
+                scope_key=scope_key,
+                kind="telegram_admin_report",
+                path="telegram:send_message",
+                target=target,
+                send=lambda chunk=chunk: send_telegram_message_resilient(
+                    bot=bot,
+                    chat_id=target,
+                    text=chunk,
+                    base_backoff=base_backoff,
+                    disable_web_page_preview=True,
+                ),
+            )
+            sent.append(
+                {"chat_id": target, "message_id": msg.message_id, "type": "admin"}
+            )
         return sent
     finally:
         if own_bot:
@@ -462,8 +534,14 @@ async def publish_daily_card_photo(
     target: str | None = None,
     bot: Bot | None = None,
     dry_run: bool = False,
+    operation_key: str | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> list[dict[str, Any]]:
     """Send the 07:00 seasonal daily card image to admin chat and/or channel."""
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_daily_card_photo suppressed.")
+        return []
     mode = (target or settings.daily_card_target or "admin").strip().lower()
     destinations: list[tuple[str, str]] = []
     if mode in {"admin", "both"} and settings.telegram_admin_chat_id:
@@ -487,6 +565,14 @@ async def publish_daily_card_photo(
             for idx, (dest_type, chat_id) in enumerate(destinations, 1)
         ]
 
+    validate_attempt(attempt)
+    ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+    logical_key = daily_card_logical_key(
+        operation_key=operation_key, filename=filename, caption=caption
+    )
+    scope_key = daily_card_scope_key(logical_key)
+    await ensure_scope_clear(ledger, scope_key)
+
     own_bot = False
     if bot is None:
         bot = Bot(
@@ -498,8 +584,34 @@ async def publish_daily_card_photo(
     sent: list[dict[str, Any]] = []
     try:
         for dest_type, chat_id in destinations:
-            photo = BufferedInputFile(image_bytes, filename=filename)
-            msg = await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption)
+            operation_id = make_ledger_key(
+                scope_key,
+                dest_type,
+                target_fragment(chat_id),
+                "photo",
+            )
+            existing = await existing_published_entry(
+                ledger, operation_id, entry_type=dest_type
+            )
+            if existing is not None:
+                sent.append(existing)
+                continue
+
+            async def _send_photo(chat_id: str = chat_id) -> Any:
+                photo = BufferedInputFile(image_bytes, filename=filename)
+                return await bot.send_photo(
+                    chat_id=chat_id, photo=photo, caption=caption
+                )
+
+            msg = await execute_ledgered_telegram_send(
+                ledger=ledger,
+                operation_id=operation_id,
+                scope_key=scope_key,
+                kind="telegram_daily_card",
+                path="telegram:send_photo",
+                target=str(chat_id),
+                send=_send_photo,
+            )
             # Name the destination that Telegram actually accepted: a card that "sent
             # successfully" but did not reach the admin is otherwise indistinguishable
             # from a delivery to another chat (group/channel) in the workflow log.
@@ -708,6 +820,8 @@ class ImmediateAnalysis:
     content_quality: str = "full_text"
     content_quality_fa: str = "متن کامل"
     is_insufficient: bool = False
+    article_id: int | None = None
+    event_id: int | None = None
 
     @classmethod
     def from_analysis_result(cls, result: Any, source_name: str, source_url: str) -> ImmediateAnalysis:
@@ -759,6 +873,9 @@ async def publish_immediate_analysis(
     delay_seconds: float | None = None,
     base_backoff: float = 1.0,
     admin_only: bool = False,
+    operation_key: str | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> list[dict[str, Any]]:
     """Publish one analyzed article to the channel immediately after it is stored.
 
@@ -769,6 +886,9 @@ async def publish_immediate_analysis(
     ``admin_only`` routes a high-impact single-source story to the admin chat
     instead of the public channel, so unverified claims are never broadcast.
     """
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_immediate_analysis suppressed.")
+        return []
     effective_dry_run = settings.immediate_publish_dry_run if dry_run is None else dry_run
     if admin_only:
         target_channel = str(settings.telegram_admin_chat_id)
@@ -809,6 +929,21 @@ async def publish_immediate_analysis(
         logger.info("%s", "=" * 80)
         return simulated
 
+    # ``attempt`` is validated but is not part of operation identity; published
+    # parts keep the same operation_id for every attempt value.
+    validate_attempt(attempt)
+    ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+    if operation_key:
+        logical_key = stable_fragment(operation_key)
+    elif analysis.article_id is not None:
+        logical_key = f"article:{analysis.article_id}"
+    elif analysis.event_id is not None:
+        logical_key = f"event:{analysis.event_id}"
+    else:
+        logical_key = f"content:{content_digest(text)}"
+    scope_key = make_ledger_key("telegram:immediate", logical_key)
+    await ensure_scope_clear(ledger, scope_key)
+
     own_bot = False
     if bot is None:
         bot = Bot(
@@ -819,15 +954,41 @@ async def publish_immediate_analysis(
 
     sent: list[dict[str, Any]] = []
     try:
-        for idx, chunk in enumerate(chunks):
-            msg = await send_telegram_message_resilient(
-                bot=bot,
-                chat_id=target_channel,
-                text=chunk,
-                base_backoff=base_backoff,
+        for idx, chunk in enumerate(chunks, 1):
+            operation_id = make_ledger_key(
+                scope_key,
+                delivery_type,
+                target_fragment(target_channel),
+                f"chunk:{idx}",
             )
-            sent.append({"chat_id": target_channel, "message_id": msg.message_id, "type": delivery_type})
-            if pause > 0 and idx < len(chunks) - 1:
+            existing = await existing_published_entry(
+                ledger, operation_id, entry_type=delivery_type
+            )
+            if existing is not None:
+                sent.append(existing)
+                continue
+            msg = await execute_ledgered_telegram_send(
+                ledger=ledger,
+                operation_id=operation_id,
+                scope_key=scope_key,
+                kind="telegram_immediate",
+                path="telegram:send_message",
+                target=str(target_channel),
+                send=lambda chunk=chunk: send_telegram_message_resilient(
+                    bot=bot,
+                    chat_id=target_channel,
+                    text=chunk,
+                    base_backoff=base_backoff,
+                ),
+            )
+            sent.append(
+                {
+                    "chat_id": target_channel,
+                    "message_id": msg.message_id,
+                    "type": delivery_type,
+                }
+            )
+            if pause > 0 and idx < len(chunks):
                 await asyncio.sleep(pause)
         return sent
     finally:
@@ -963,6 +1124,8 @@ async def publish_flag_alert(
     bot: Bot | None = None,
     dry_run: bool | None = None,
     chat_id: str | int | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> list[dict[str, Any]]:
     """Send at most one admin message per run about articles parked for review.
 
@@ -971,6 +1134,9 @@ async def publish_flag_alert(
     sends nothing. Telegram failures are logged and swallowed so the batch keeps
     its normal course.
     """
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: publish_flag_alert suppressed.")
+        return []
     if not settings.flag_alert_enabled or not entries:
         return []
     total_count = total if total is not None else len(entries)
@@ -990,24 +1156,50 @@ async def publish_flag_alert(
         logger.warning("Flag alert skipped: TELEGRAM_ADMIN_CHAT_ID is not configured.")
         return []
 
-    own_bot = False
-    if bot is None:
-        bot = Bot(
-            settings.telegram_bot_token,
-            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-        )
-        own_bot = True
+    validate_attempt(attempt)
+    ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+    scope_key = flag_alert_scope_key(
+        entries, total_count, settings.flag_alert_max_per_run, target
+    )
 
+    own_bot = False
     sent: list[dict[str, Any]] = []
     try:
-        for chunk in split_text(text, limit=3900):
-            msg = await send_telegram_message_resilient(
-                bot=bot,
-                chat_id=target,
-                text=chunk,
-                link_preview_options=LinkPreviewOptions(is_disabled=True),
+        await ensure_scope_clear(ledger, scope_key)
+        if bot is None:
+            bot = Bot(
+                settings.telegram_bot_token,
+                default=DefaultBotProperties(parse_mode=ParseMode.HTML),
             )
-            sent.append({"chat_id": target, "message_id": msg.message_id, "type": "flag_alert"})
+            own_bot = True
+
+        for part_index, chunk in enumerate(split_text(text, limit=3900), 1):
+            operation_id = make_ledger_key(
+                scope_key, "chunk", f"part:{part_index}"
+            )
+            existing = await existing_published_entry(
+                ledger, operation_id, entry_type="flag_alert"
+            )
+            if existing is not None:
+                sent.append(existing)
+                continue
+            msg = await execute_ledgered_telegram_send(
+                ledger=ledger,
+                operation_id=operation_id,
+                scope_key=scope_key,
+                kind="telegram_flag_alert",
+                path="telegram:send_message",
+                target=target,
+                send=lambda chunk=chunk: send_telegram_message_resilient(
+                    bot=bot,
+                    chat_id=target,
+                    text=chunk,
+                    link_preview_options=LinkPreviewOptions(is_disabled=True),
+                ),
+            )
+            sent.append(
+                {"chat_id": target, "message_id": msg.message_id, "type": "flag_alert"}
+            )
         return sent
     except Exception:  # noqa: BLE001 - a failed alert must never break a batch
         logger.exception("Flag alert delivery failed; the batch continues.")

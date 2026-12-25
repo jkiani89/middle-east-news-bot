@@ -11,7 +11,6 @@ from app.ai.faithfulness import loses_negation
 from app.ai.number_check import MODEL_BODY_CHAR_LIMIT, extract_numbers
 from app.ai.persian_lint import (
     _normalize_for_overlap,
-    _protected_proper_nouns,
     _source_overlap_tokens,
     approved_latin_token,
     bounded_latin_tokens,
@@ -19,7 +18,9 @@ from app.ai.persian_lint import (
     detect_latin_leakage,
     empty_arabic_residue,
     is_context_exempt_arabic_token,
+    is_exact_protected_proper_noun,
     is_protected_proper_noun,
+    is_protected_proper_noun_in_context,
     latin_leakage_tokens,
 )
 from app.ai.persian_text import (
@@ -529,11 +530,6 @@ def _flagged_arabic_tokens(
     """
     signals = residue.get("signals") or {}
     phrases = signals.get("source_overlap_phrases") or []
-    normalized_text = _normalize_for_overlap(text or "")
-    protected_phrase_present = any(
-        " " in item and _normalize_for_overlap(item) in normalized_text
-        for item in _protected_proper_nouns() if " " in item
-    ) or any(is_protected_proper_noun(str(item)) and " " in str(item) for item in phrases)
     # Context exemption applies only to al_tokens, and only against the output text.
     output_text = text or ""
     raw: list[Any] = []
@@ -560,11 +556,13 @@ def _flagged_arabic_tokens(
         normalized_item = normalize_letters(item).casefold()
         if normalized_item in _PERSIAN_SAFE_MARKERS:
             continue
-        if is_protected_proper_noun(item):
-            # Protected phrases are never flagged. Their constituents are only
-            # suppressed when the full protected phrase is present.
-            if " " in item or protected_phrase_present:
-                continue
+        # Protected phrases are never flagged. Their constituents are suppressed
+        # only when every occurrence is inside a complete protected phrase.
+        if is_exact_protected_proper_noun(item) or (
+            is_protected_proper_noun(item)
+            and is_protected_proper_noun_in_context(output_text, item)
+        ):
+            continue
         result.add(normalized_item)
     return result
 def _build_language_repair_prompt(
@@ -697,7 +695,11 @@ def _has_unprotected_arabic_evidence(text: str) -> bool:
         ]
         for item in items:
             token = str(item).strip()
-            if not token or is_protected_proper_noun(token) or token in _PERSIAN_SAFE_MARKERS:
+            if (
+                not token
+                or is_protected_proper_noun_in_context(text or "", token)
+                or token in _PERSIAN_SAFE_MARKERS
+            ):
                 continue
             return True
         return False

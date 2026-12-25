@@ -1,8 +1,11 @@
 import asyncio
 import html
 import logging
+import os
 import re
+import socket
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -520,7 +523,10 @@ async def expire_stale_collected(
     would give the most-recently-collected row (age ≈ 0), which is the bug that
     caused the log to show ``oldest_age_h=0.1`` while 36-hour-old rows sat in the DB.
     """
-    moment = now or datetime.now(UTC)
+    if now is None:
+        moment = await _db_now(session)
+    else:
+        moment = now
     cutoff = freshness_cutoff(moment)
     reference = article_reference_at()
 
@@ -538,7 +544,16 @@ async def expire_stale_collected(
 
     result = await session.execute(
         update(Article)
-        .where(Article.status == "collected", reference < cutoff)
+        .where(
+            Article.status == "collected",
+            reference < cutoff,
+            # An article owned by an active processing claim is not stale queue tail:
+            # the claiming worker makes the final expiry decision under its fence.
+            or_(
+                Article.processing_lease_expires_at.is_(None),
+                Article.processing_lease_expires_at <= moment,
+            ),
+        )
         .values(status="expired")
     )
     rowcount = getattr(result, "rowcount", 0)
@@ -602,6 +617,349 @@ def build_processing_query(limit: int):
 def last_batch_stopped_by_circuit_breaker() -> bool:
     """Whether the most recent processing batch was halted by the circuit breaker."""
     return _circuit_breaker_tripped
+
+
+async def _db_now(session: AsyncSession) -> datetime:
+    """Reference time taken from PostgreSQL, not the Worker's local clock.
+
+    There is deliberately no fallback to the Worker clock: an operational session
+    that cannot provide a database timestamp must fail rather than silently use a
+    possibly-skewed local clock. Test sessions may expose a ``clock_value``
+    attribute to provide a deterministic database time without a round-trip.
+    """
+    if hasattr(session, "clock_value"):
+        value = session.clock_value
+    else:
+        try:
+            result = session.scalar(select(func.clock_timestamp()))
+            if asyncio.iscoroutine(result):
+                result = await result
+        except Exception as exc:
+            # Operational path: do NOT fall back to the Worker clock.
+            raise RuntimeError("database clock unavailable") from exc
+        value = result
+    if not isinstance(value, datetime):
+        # Fail closed: only an explicit clock_value (test injection) or a valid
+        # datetime from the database is accepted. No Worker-clock fallback.
+        raise ValueError("database clock unavailable")
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value
+
+
+@dataclass(slots=True)
+class ArticleClaim:
+    """Ownership of one Article's current processing attempt."""
+
+    article_id: int
+    token: str
+    generation: int
+    worker_id: str
+    lease_expires_at: datetime
+    lost: bool = False
+
+
+def default_worker_id() -> str:
+    """Identify this process in processing_worker_id for diagnostics."""
+    return f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+
+
+def _claim_lease_seconds(lease_seconds: int | None = None) -> int:
+    value = settings.article_claim_lease_seconds if lease_seconds is None else lease_seconds
+    return max(1, int(value))
+
+
+def build_claim_query(limit: int, *, now: datetime | None = None):
+    """Select eligible, unclaimed Articles and lock them for a short claim transaction.
+
+    The eligibility and ordering rules mirror ``build_processing_query`` exactly. Only
+    rows with no active lease (NULL or expired) are claimable; ``FOR UPDATE SKIP LOCKED``
+    lets a competing worker move on to other rows instead of waiting on this lock.
+    """
+    moment = now or datetime.now(UTC)
+    retry_cutoff = moment - timedelta(hours=settings.failed_retry_window_hours)
+    reference = article_reference_at()
+    return (
+        select(Article)
+        .where(
+            or_(
+                and_(
+                    Article.status == "collected",
+                    reference >= freshness_cutoff(moment),
+                ),
+                and_(
+                    Article.status == "failed",
+                    Article.attempt_count < settings.ai_max_attempts,
+                    Article.collected_at >= retry_cutoff,
+                ),
+            ),
+            or_(
+                Article.processing_lease_expires_at.is_(None),
+                Article.processing_lease_expires_at <= moment,
+            ),
+        )
+        .order_by(
+            case((Article.status == "failed", 0), else_=1).asc(),
+            Article.collected_at.desc(),
+            Article.id.desc(),
+        )
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+
+
+async def claim_processing_articles(
+    session: AsyncSession,
+    limit: int,
+    *,
+    worker_id: str | None = None,
+    now: datetime | None = None,
+    lease_seconds: int | None = None,
+) -> list[tuple[Article, ArticleClaim]]:
+    """Atomically claim up to ``limit`` articles with a lease and fencing generation.
+
+    The SELECT locks candidate rows with ``FOR UPDATE SKIP LOCKED`` and commits the
+    claim fields immediately, before any model or network work starts. Claiming does
+    not increment ``attempt_count``; that remains the count of processing attempts.
+    """
+    lease_seconds_value = _claim_lease_seconds(lease_seconds)
+    operational = now is None
+    if operational:
+        moment = await _db_now(session)
+    else:
+        moment = now
+    expiry = moment + timedelta(seconds=lease_seconds_value)
+    res = await session.scalars(build_claim_query(limit, now=moment))
+    rows = res.all() if hasattr(res, "all") else list(res)
+    if asyncio.iscoroutine(rows):
+        rows = await rows
+    articles = list(rows)
+    if not articles:
+        return []
+
+    owner = worker_id or default_worker_id()
+    claimed: list[tuple[Article, ArticleClaim]] = []
+    for article in articles:
+        token = uuid.uuid4().hex
+        generation = int(getattr(article, "processing_generation", 0) or 0) + 1
+        article.processing_claim_token = token
+        article.processing_generation = generation
+        article.processing_worker_id = owner
+        if operational:
+            # Compute lease boundaries in PostgreSQL, not from a possibly stale moment.
+            article.processing_claimed_at = func.clock_timestamp()
+            article.processing_lease_expires_at = func.clock_timestamp() + timedelta(
+                seconds=lease_seconds_value
+            )
+        else:
+            article.processing_claimed_at = moment
+            article.processing_lease_expires_at = expiry
+        claimed.append(
+            (
+                article,
+                ArticleClaim(
+                    article_id=article.id,
+                    token=token,
+                    generation=generation,
+                    worker_id=owner,
+                    lease_expires_at=expiry,
+                ),
+            )
+        )
+    await session.commit()
+    return claimed
+
+
+async def renew_article_claim(
+    session: AsyncSession,
+    article_id: int,
+    token: str,
+    generation: int,
+    *,
+    now: datetime | None = None,
+    lease_seconds: int | None = None,
+) -> bool:
+    """Extend a live claim only if the exact token/generation still owns it.
+
+    An already expired claim is not revived: another worker may take it over as soon as
+    the lease ends, so renewal must fail once the lease is no longer valid.
+
+    In production (``now is None``) the lease validity and the new expiry are evaluated
+    by PostgreSQL at statement execution time, so a row-lock wait cannot revive an
+    expired lease. Tests may inject ``now`` for deterministic arithmetic.
+    """
+    lease = _claim_lease_seconds(lease_seconds)
+    if now is None:
+        # Acquire the row lock first so the expiry check below runs after any lock wait.
+        await session.execute(
+            select(Article.id)
+            .where(Article.id == article_id)
+            .with_for_update()
+        )
+        stmt = (
+            update(Article)
+            .where(
+                Article.id == article_id,
+                Article.processing_claim_token == token,
+                Article.processing_generation == generation,
+                Article.processing_lease_expires_at.is_not(None),
+                Article.processing_lease_expires_at > func.clock_timestamp(),
+            )
+            .values(processing_lease_expires_at=func.clock_timestamp() + timedelta(seconds=lease))
+            .returning(Article.id)
+            .execution_options(synchronize_session=False)
+        )
+    else:
+        moment = now
+        new_expiry = moment + timedelta(seconds=lease)
+        stmt = (
+            update(Article)
+            .where(
+                Article.id == article_id,
+                Article.processing_claim_token == token,
+                Article.processing_generation == generation,
+                Article.processing_lease_expires_at.is_not(None),
+                Article.processing_lease_expires_at > moment,
+            )
+            .values(processing_lease_expires_at=new_expiry)
+            .returning(Article.id)
+            .execution_options(synchronize_session=False)
+        )
+    result = await session.execute(stmt)
+    rows = result.all() if hasattr(result, "all") else list(result)
+    if asyncio.iscoroutine(rows):
+        rows = await rows
+    return bool(rows)
+
+
+async def verify_and_lock_claim(
+    session: AsyncSession,
+    article: Article,
+    claim: ArticleClaim,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Lock the Article row only while the exact claim is still valid.
+
+    The statement both verifies token, generation and unexpired lease and takes the row
+    lock held through finalization commit, so a takeover cannot happen between the check
+    and the Article/Event/Summary writes.
+
+    In production (``now is None``) the lease is checked against PostgreSQL time at
+    statement execution, so a stale worker cannot pass after its lease expired.
+    """
+    if now is None:
+        await session.execute(
+            select(Article.id)
+            .where(Article.id == claim.article_id)
+            .with_for_update()
+        )
+        lease_condition = Article.processing_lease_expires_at > func.clock_timestamp()
+    else:
+        lease_condition = Article.processing_lease_expires_at > now
+    stmt = (
+        update(Article)
+        .where(
+            Article.id == claim.article_id,
+            Article.processing_claim_token == claim.token,
+            Article.processing_generation == claim.generation,
+            Article.processing_lease_expires_at.is_not(None),
+            lease_condition,
+        )
+        .values(processing_lease_expires_at=Article.processing_lease_expires_at)
+        .returning(Article.id)
+        .execution_options(synchronize_session=False)
+    )
+    result = await session.execute(stmt)
+    rows = result.all() if hasattr(result, "all") else list(result)
+    if asyncio.iscoroutine(rows):
+        rows = await rows
+    return bool(rows)
+
+
+def release_claim_fields(article: Article) -> None:
+    """Clear ownership columns on the ORM row; generation is kept as fence history."""
+    article.processing_claim_token = None
+    article.processing_claimed_at = None
+    article.processing_lease_expires_at = None
+    article.processing_worker_id = None
+
+
+class _ClaimLeaseKeeper:
+    """Lightweight heartbeat that renews active claims on a separate session."""
+
+    def __init__(self, claims: list[ArticleClaim], *, session_factory, lease_seconds: int) -> None:
+        self._claims = {claim.token: claim for claim in claims}
+        self._session_factory = session_factory
+        self._lease_seconds = max(1, int(lease_seconds))
+        self._stop = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+
+    def discard(self, claim: ArticleClaim) -> None:
+        self._claims.pop(claim.token, None)
+
+    def is_active(self, claim: ArticleClaim) -> bool:
+        return claim.token in self._claims and not claim.lost
+
+    def active_claims(self) -> list[ArticleClaim]:
+        return [claim for claim in self._claims.values() if not claim.lost]
+
+    def start(self) -> None:
+        if self._claims and self._task is None:
+            self._task = asyncio.create_task(self._run(), name="article-claim-heartbeat")
+
+    async def _run(self) -> None:
+        interval = max(1.0, self._lease_seconds / 3)
+        while True:
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=interval)
+                return
+            except TimeoutError:
+                pass
+            await self._renew_once()
+
+    async def _renew_once(self) -> None:
+        active = self.active_claims()
+        if not active:
+            return
+        try:
+            async with self._session_factory() as hb_session:
+                for claim in active:
+                    renewed = await renew_article_claim(
+                        hb_session,
+                        claim.article_id,
+                        claim.token,
+                        claim.generation,
+                        lease_seconds=self._lease_seconds,
+                    )
+                    if not renewed:
+                        claim.lost = True
+                        self.discard(claim)
+                        logger.warning(
+                            "Lost article processing claim for article ID %d (token=%s, generation=%d); "
+                            "the stale worker will not finalize.",
+                            claim.article_id,
+                            claim.token[:8],
+                            claim.generation,
+                        )
+                await hb_session.commit()
+        except Exception:
+            logger.warning(
+                "Article claim lease renewal failed; leases will expire unless the next heartbeat succeeds.",
+                exc_info=True,
+            )
+
+    async def stop(self) -> None:
+        task = self._task
+        if task is None:
+            return
+        self._task = None
+        self._stop.set()
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
 
 
 async def is_duplicate_article(
@@ -932,6 +1290,49 @@ class _ConcurrentAnalysis:
             await asyncio.gather(*pending, return_exceptions=True)
 
 
+async def _finalize_claim_commit(
+    session: AsyncSession,
+    article: Article,
+    claim: ArticleClaim,
+    lease_keeper: _ClaimLeaseKeeper,
+) -> None:
+    """Release the claim and commit the article's final writes in one transaction."""
+    release_claim_fields(article)
+    await session.commit()
+    lease_keeper.discard(claim)
+
+
+async def _release_unprocessed_claims(
+    session: AsyncSession,
+    claimed: list[tuple[Article, ArticleClaim]],
+    lease_keeper: _ClaimLeaseKeeper,
+) -> None:
+    """Release claims for articles the batch did not finalize (e.g. breaker stopped)."""
+    pending = [claim for _article, claim in claimed if lease_keeper.is_active(claim)]
+    if not pending:
+        return
+    for claim in pending:
+        stmt = (
+            update(Article)
+            .where(
+                Article.id == claim.article_id,
+                Article.processing_claim_token == claim.token,
+                Article.processing_generation == claim.generation,
+            )
+            .values(
+                processing_claim_token=None,
+                processing_claimed_at=None,
+                processing_lease_expires_at=None,
+                processing_worker_id=None,
+            )
+            .returning(Article.id)
+            .execution_options(synchronize_session=False)
+        )
+        await session.execute(stmt)
+        lease_keeper.discard(claim)
+    await session.commit()
+
+
 async def process_collected_articles(
     session: AsyncSession,
     limit: int = 50,
@@ -976,19 +1377,16 @@ async def process_collected_articles(
             settings.article_max_age_hours,
         )
 
-    res = await session.scalars(build_processing_query(limit))
-    articles_list = res.all() if hasattr(res, "all") else list(res)
-    if asyncio.iscoroutine(articles_list):
-        articles_list = await articles_list
-
-    if not articles_list:
+    # Phase A: atomically claim eligible Articles before any model or network work.
+    # The claim transaction commits immediately; only the winning worker may call the
+    # model or finalize the article. A competing worker receives no claim for that row.
+    claimed = await claim_processing_articles(session, limit)
+    if not claimed:
         logger.info("No unanalyzed articles found. Skipping AI processing (Gemini calls = 0).")
         return 0
-
-    # Close the initial read transaction before any network work (full-text fetch /
-    # model calls) starts, so no database transaction stays "idle in transaction"
-    # while we wait on the network.
-    await session.commit()
+    articles_list = [article for article, _claim in claimed]
+    claims_by_object = {id(article): claim for article, claim in claimed}
+    lease_keeper: _ClaimLeaseKeeper | None = None
 
     ai_provider = provider or get_ai_provider()
     _created_provider = provider is None
@@ -1007,6 +1405,12 @@ async def process_collected_articles(
     sources_map = dict(s_rows)
 
     try:
+        lease_keeper = _ClaimLeaseKeeper(
+            [claim for _article, claim in claimed],
+            session_factory=SessionLocal,
+            lease_seconds=_claim_lease_seconds(),
+        )
+        lease_keeper.start()
         analysis = _ConcurrentAnalysis(articles_list, ai_provider, sources_map)
         for _ in range(len(articles_list)):
             attempt = await analysis.next_attempt()
@@ -1015,6 +1419,35 @@ async def process_collected_articles(
 
             article = attempt.article
             source_name = attempt.source_name
+            claim = claims_by_object.get(id(article))
+            if claim is None or claim.lost:
+                logger.warning(
+                    "Discarding result for article ID %s: processing claim is missing or lost.",
+                    article.id,
+                )
+                if claim is not None:
+                    lease_keeper.discard(claim)
+                rollback = getattr(session, "rollback", None)
+                if rollback is not None:
+                    await rollback()
+                continue
+            # Fence: verify the exact token/generation and take the row lock that stays
+            # held until this article's final commit. A stale worker fails here before
+            # any Article, Event, ArticleEvent or Summary write and before publication.
+            if not await verify_and_lock_claim(session, article, claim):
+                claim.lost = True
+                lease_keeper.discard(claim)
+                logger.warning(
+                    "Stale article processing claim rejected for article ID %s "
+                    "(token=%s, generation=%d); discarding result without finalizing.",
+                    article.id,
+                    claim.token[:8],
+                    claim.generation,
+                )
+                rollback = getattr(session, "rollback", None)
+                if rollback is not None:
+                    await rollback()
+                continue
             # Hydration results are applied only here, in the serial consumer, never by
             # a concurrent worker mutating an ORM object during another commit/flush.
             if attempt.hydrated_text is not None:
@@ -1037,7 +1470,7 @@ async def process_collected_articles(
                     "note": "no source body; re-queue after the full text is available",
                 }
                 processed_count += 1
-                await session.commit()
+                await _finalize_claim_commit(session, article, claim, lease_keeper)
                 continue
 
             if attempt.skipped_widget_only:
@@ -1049,7 +1482,7 @@ async def process_collected_articles(
                     "policy": "widget_markup_gate",
                 }
                 processed_count += 1
-                await session.commit()
+                await _finalize_claim_commit(session, article, claim, lease_keeper)
                 continue
 
             immediate_analysis: ImmediateAnalysis | None = None
@@ -1073,7 +1506,7 @@ async def process_collected_articles(
                         settings.ai_max_attempts,
                         exc,
                     )
-                    await session.commit()
+                    await _finalize_claim_commit(session, article, claim, lease_keeper)
                     if consecutive_failures >= settings.ai_max_consecutive_failures:
                         _circuit_breaker_tripped = True
                         logger.error(
@@ -1087,7 +1520,7 @@ async def process_collected_articles(
                 logger.error("AI analysis failed for article ID %d (%s): %s", article.id, article.title, exc)
                 article.status = "failed"
                 processed_count += 1
-                await session.commit()
+                await _finalize_claim_commit(session, article, claim, lease_keeper)
                 continue
 
             result = attempt.result
@@ -1097,7 +1530,7 @@ async def process_collected_articles(
                 logger.error("Analysis of article ID %d produced no result; marking it failed.", article.id)
                 article.status = "failed"
                 processed_count += 1
-                await session.commit()
+                await _finalize_claim_commit(session, article, claim, lease_keeper)
                 continue
 
             # Phase Y-11 prefilter, computed by the worker over exactly the text the model saw.
@@ -1301,7 +1734,7 @@ async def process_collected_articles(
             # Event/Summary is written; reports and Telegraph only see linked rows.
             if expire_stale_retry(article):
                 processed_count += 1
-                await session.commit()
+                await _finalize_claim_commit(session, article, claim, lease_keeper)
                 continue
 
             # P4 (F4 + F5): every signal the approved precedence reads is available
@@ -1599,6 +2032,8 @@ async def process_collected_articles(
                     immediate_analysis = ImmediateAnalysis.from_analysis_result(
                         result, source_name, article.original_url
                     )
+                    immediate_analysis.article_id = article.id
+                    immediate_analysis.event_id = match_res.event_id
                     immediate_analysis.verification_status = verification_status
                     if content_quality:
                         immediate_analysis.content_quality = content_quality.get("status", "full_text")
@@ -1622,7 +2057,7 @@ async def process_collected_articles(
 
             processed_count += 1
             commit_started = time.monotonic()
-            await session.commit()
+            await _finalize_claim_commit(session, article, claim, lease_keeper)
             commit_elapsed = time.monotonic() - commit_started
             if commit_elapsed > SLOW_COMMIT_WARNING_SECONDS:
                 logger.warning(
@@ -1656,6 +2091,9 @@ async def process_collected_articles(
                     )
 
         await analysis.aclose()
+        if lease_keeper is not None:
+            await lease_keeper.stop()
+            await _release_unprocessed_claims(session, claimed, lease_keeper)
 
         if flag_alerts:
             try:
@@ -1666,6 +2104,8 @@ async def process_collected_articles(
         logger.info("Successfully processed %d articles via %s.", processed_count, ai_provider.model_name)
         return processed_count
     finally:
+        if lease_keeper is not None:
+            await lease_keeper.stop()
         if _created_provider:
             try:
                 ai_provider.close()

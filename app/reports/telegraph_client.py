@@ -39,6 +39,29 @@ class TelegraphError(RuntimeError):
     """Any failure talking to the Telegraph API."""
 
 
+class TelegraphAmbiguousError(TelegraphError):
+    """The outcome is unknown: transport, 5xx, 408/429 or unreadable response.
+
+    Timeouts, connection resets, DNS/network failures, HTTP 5xx, HTTP 408/429, a 4xx
+    response without a readable ``ok=false`` Telegraph body, non-2xx redirects,
+    non-JSON or malformed JSON, and a success response with missing fields all leave
+    the outcome unknown. The request may have reached Telegraph and taken effect.
+    The Ledger records these failures as ``unknown`` and blocks the scope; they are
+    never treated as a clean rejection.
+    """
+
+
+class TelegraphRejectedError(TelegraphError):
+    """Telegraph explicitly rejected the request before applying any change.
+
+    This covers an explicit ``ok=false`` JSON response, including one carried by an
+    HTTP 4xx response, and HTTP 4xx other than 408/429 whose body is a valid Telegraph
+    ``ok=false`` object with a non-empty string ``error``. A 4xx from a proxy, gateway
+    or any other layer without that body stays ambiguous. Only these failures may
+    become a confirmed Ledger ``failed`` outcome.
+    """
+
+
 class TelegraphContentTooLargeError(TelegraphError):
     """A page cannot fit its content inside Telegraph's 64 KB limit.
 
@@ -129,17 +152,82 @@ class TelegraphClient:
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.post(url, json=payload)
-                response.raise_for_status()
-                body = response.json()
         except httpx.HTTPError as exc:
-            raise TelegraphError(f"Telegraph {method} request failed: {exc}") from exc
-        except ValueError as exc:
-            raise TelegraphError(f"Telegraph {method} returned a non-JSON body") from exc
+            # Timeout, connection reset, DNS and other transport failures leave the
+            # outcome unknown: the request may have reached the API.
+            raise TelegraphAmbiguousError(
+                f"Telegraph {method} request failed: {exc}"
+            ) from exc
 
-        if not isinstance(body, dict) or not body.get("ok"):
-            error = body.get("error") if isinstance(body, dict) else body
-            raise TelegraphError(f"Telegraph {method} rejected the request: {error}")
-        return body.get("result")
+        status_code = response.status_code
+        if status_code >= 500:
+            raise TelegraphAmbiguousError(
+                f"Telegraph {method} request failed: HTTP {status_code}"
+            )
+        # 408 (request timeout) and 429 (rate limited) are transient rejections whose
+        # processing outcome is not proven; treat them as ambiguous like 5xx.
+        if status_code in (408, 429):
+            raise TelegraphAmbiguousError(
+                f"Telegraph {method} outcome is unknown: HTTP {status_code}"
+            )
+        try:
+            body = response.json()
+        except ValueError as exc:
+            if 400 <= status_code < 500:
+                # A 4xx without a Telegraph JSON body may come from a proxy, gateway or
+                # other edge layer; it does not prove the request was not applied.
+                raise TelegraphAmbiguousError(
+                    f"Telegraph {method} returned HTTP {status_code} without a readable "
+                    "Telegraph error body"
+                ) from exc
+            raise TelegraphAmbiguousError(
+                f"Telegraph {method} returned a non-JSON body"
+            ) from exc
+
+        # Only a valid Telegraph ``ok=false`` object with a non-empty string ``error``
+        # proves a rejection. A 4xx with any other body (edge page, ok=true, missing or
+        # malformed error, unreadable JSON) stays ambiguous.
+        if 400 <= status_code < 500:
+            error = body.get("error") if isinstance(body, dict) else None
+            if (
+                isinstance(body, dict)
+                and body.get("ok") is False
+                and isinstance(error, str)
+                and error.strip()
+            ):
+                raise TelegraphRejectedError(
+                    f"Telegraph {method} rejected the request: HTTP {status_code}: {error}"
+                )
+            raise TelegraphAmbiguousError(
+                f"Telegraph {method} returned HTTP {status_code} without a Telegraph "
+                "ok=false error body"
+            )
+        if not 200 <= status_code < 300:
+            raise TelegraphAmbiguousError(
+                f"Telegraph {method} returned an unexpected status: HTTP {status_code}"
+            )
+
+        if not isinstance(body, dict):
+            raise TelegraphAmbiguousError(
+                f"Telegraph {method} returned an unreadable response"
+            )
+        ok = body.get("ok")
+        if ok is True:
+            # A success response without ``result`` cannot prove what was created or
+            # changed, so the outcome stays ambiguous.
+            if "result" not in body:
+                raise TelegraphAmbiguousError(
+                    f"Telegraph {method} returned a successful response without result"
+                )
+            return body.get("result")
+        if ok is False:
+            error = body.get("error")
+            raise TelegraphRejectedError(
+                f"Telegraph {method} rejected the request: {error}"
+            )
+        raise TelegraphAmbiguousError(
+            f"Telegraph {method} returned an unreadable response"
+        )
 
     async def create_account(self, short_name: str | None = None) -> str:
         """Create a Telegraph account and remember its token for this client."""
@@ -151,20 +239,30 @@ class TelegraphClient:
         )
         token = (result or {}).get("access_token") if isinstance(result, dict) else None
         if not token:
-            raise TelegraphError("Telegraph createAccount returned no access_token")
+            raise TelegraphAmbiguousError(
+                "Telegraph createAccount returned no access_token"
+            )
         self.access_token = str(token)
+        # Never log the token value: credentials must stay out of logs and errors.
         logger.warning(
-            "Created a temporary Telegraph account. Persist TELEGRAPH_ACCESS_TOKEN=%s to stop "
-            "creating a new account on every run; pages made by a throwaway account cannot be "
-            "edited later.",
-            self.access_token,
+            "Created a temporary Telegraph account. Persist TELEGRAPH_ACCESS_TOKEN to "
+            "stop creating a new account on every run; pages made by a throwaway account "
+            "cannot be edited later."
         )
         return self.access_token
 
     async def ensure_token(self) -> str:
+        """Return the configured token, or fail closed.
+
+        Publication never creates an account automatically: a throwaway account cannot
+        edit earlier pages and has no stable event identity in the Ledger. Account
+        creation is a manual, out-of-band operation.
+        """
         if self.access_token:
             return self.access_token
-        return await self.create_account()
+        raise TelegraphNotConfiguredError(
+            "TELEGRAPH_ACCESS_TOKEN is not configured; refusing to create an account"
+        )
 
     async def create_page(
         self,
@@ -183,7 +281,14 @@ class TelegraphClient:
             content=build_content(content),
             return_content=False,
         )
-        return _page_from_result(result, title)
+        page = _page_from_result(result, title)
+        # createPage must identify the new page: without a path the caller cannot
+        # know what exists online, so the outcome is ambiguous rather than success.
+        if not page.path:
+            raise TelegraphAmbiguousError(
+                "Telegraph createPage returned a successful response without a page path"
+            )
+        return page
 
     async def edit_page(
         self,
@@ -203,9 +308,14 @@ class TelegraphClient:
             return_content=False,
         )
         page = _page_from_result(result, title)
-        # editPage may omit the path/url when only the title changed; keep the caller's path.
+        # editPage may omit the path/url when only the title changed; keep the caller's
+        # path and derive the URL from it rather than returning an empty link.
         if not page.path:
-            return TelegraphPage(path=path, url=page.url, title=page.title)
+            return TelegraphPage(
+                path=path,
+                url=page.url or f"https://telegra.ph/{path}",
+                title=page.title,
+            )
         return page
 
     async def get_page(self, path: str, return_content: bool = False) -> dict[str, Any]:
@@ -368,7 +478,7 @@ class TelegraphClient:
 
 def _page_from_result(result: Any, fallback_title: str) -> TelegraphPage:
     if not isinstance(result, dict):
-        raise TelegraphError("Telegraph returned an unexpected page payload")
+        raise TelegraphAmbiguousError("Telegraph returned an unexpected page payload")
     path = str(result.get("path") or "")
     url = str(result.get("url") or (f"https://telegra.ph/{path}" if path else ""))
     return TelegraphPage(path=path, url=url, title=str(result.get("title") or fallback_title))

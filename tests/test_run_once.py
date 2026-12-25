@@ -12,6 +12,7 @@ from app.config import settings
 from app.database.models import DailyReport
 from app.reports.daily_report import latest_slot_start, report_window, slot_report_date
 from scripts.run_once import run_batch_pipeline, should_run_daily_report
+from tests.publication_ledger_fake import FakePublicationLedger
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +24,10 @@ def slot_table(monkeypatch):
         return rows.get((report_date, slot_hour))
 
     monkeypatch.setattr("scripts.run_once.slot_status", _slot_status)
+    monkeypatch.setattr(
+        "scripts.run_once.PublicationLedgerAdapter",
+        lambda: FakePublicationLedger(),
+    )
     return rows
 
 

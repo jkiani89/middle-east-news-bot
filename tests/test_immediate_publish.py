@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -18,6 +19,7 @@ from app.telegram.publisher import (
     format_immediate_analysis,
     publish_immediate_analysis,
 )
+from tests.publication_ledger_fake import FakePublicationLedger
 
 ANALYSIS = ImmediateAnalysis(
     event_title="Regional meeting",
@@ -58,6 +60,7 @@ class _Result:
 class FakeSession:
     def __init__(self, articles: list[Article]):
         self.articles = articles
+        self.clock_value = datetime.now(UTC)
         self.commit_count = 0
         self.added: list[Any] = []
 
@@ -215,7 +218,12 @@ async def test_real_publish_sends_message_with_delay(monkeypatch):
     monkeypatch.setattr(settings, "telegram_channel_id", "-100123")
     bot = _FakeBot()
 
-    sent = await publish_immediate_analysis(ANALYSIS, bot=bot, dry_run=False)
+    sent = await publish_immediate_analysis(
+        ANALYSIS,
+        bot=bot,
+        dry_run=False,
+        ledger=FakePublicationLedger(),
+    )
 
     assert bot.send_message.call_count == 1
     kwargs = bot.send_message.call_args.kwargs

@@ -1,0 +1,12 @@
+Output format is unaligned.
+Field separator is "|".
+EXTENSION|plpgsql|plpgsql 1.0|fbd725248e6facd8ede35ef395|
+SCHEMA|public|public|pg_database_owner|{pg_database_owner=UC/pg_database_owner,=U/pg_database_owner}
+COUNTS
+schemas|1
+relations|0
+functions|0
+types|0
+constraints|0
+triggers|0
+extensions|1

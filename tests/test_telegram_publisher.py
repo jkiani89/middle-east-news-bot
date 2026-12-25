@@ -5,12 +5,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.config import settings
+from app.publication_operations import STATUS_PUBLISHED, STATUS_UNKNOWN
 from app.telegram.publisher import (
     MockPublishRefusedError,
     esc,
     publish_report,
     split_text,
 )
+from tests.publication_ledger_fake import FakePublicationLedger
 
 
 def test_esc_sanitizes_html_characters():
@@ -136,6 +138,7 @@ async def test_publish_report_allows_mock_in_test_environment():
                 report_date="2026-11-10",
                 items=[{"headline": "Test Item", "summary": "Test Summary", "source": "Test", "url": "http://x"}],
                 content_quality="mock",
+                ledger=FakePublicationLedger(),
             )
             assert len(sent) > 0
             assert mock_bot.send_message.called
@@ -156,6 +159,7 @@ async def test_publish_report_allows_real_in_development():
                 report_date="2026-11-10",
                 items=[{"headline": "Real Headline", "summary": "Real Summary", "source": "Reuters", "url": "http://r"}],
                 content_quality="real",
+                ledger=FakePublicationLedger(),
             )
             assert len(sent) > 0
             assert mock_bot.send_message.called
@@ -185,6 +189,7 @@ async def test_publish_report_dual_destination_real_4_calls():
         bot=mock_bot,
         channel_id="@middle_east_channel",
         admin_chat_id="987654321",
+        ledger=FakePublicationLedger(),
     )
 
     assert mock_bot.send_message.call_count == 4
@@ -207,74 +212,66 @@ async def test_publish_report_dual_destination_real_4_calls():
 
 
 @pytest.mark.asyncio
-async def test_publish_report_flood_wait_retry():
-    """Test TelegramRetryAfter triggers backoff sleep and retries successfully."""
+async def test_publish_report_flood_wait_is_not_retried_and_records_unknown():
+    """FloodWait is ambiguous for the Ledger: no retry, chunk 1 stays published, chunk 2 unknown."""
     from aiogram.exceptions import TelegramRetryAfter
 
-    # Create exactly 3 chunks
     report_text = "\n".join([f"<b>Item {i}</b>: " + "analysis content " * 15 for i in range(36)])
     assert len(split_text(report_text, limit=3900)) == 3
 
+    ledger = FakePublicationLedger()
     mock_bot = AsyncMock()
     retry_exc = TelegramRetryAfter(method=MagicMock(), message="Flood wait", retry_after=0.001)
-
-    # Chunk 1 succeeds (101), Chunk 2 fails once with FloodWait then succeeds (102), Chunk 3 succeeds (103), Admin succeeds (104)
-    mock_bot.send_message.side_effect = [
-        MagicMock(message_id=101),
-        retry_exc,
-        MagicMock(message_id=102),
-        MagicMock(message_id=103),
-        MagicMock(message_id=104),
-    ]
+    mock_bot.send_message.side_effect = [MagicMock(message_id=101), retry_exc]
     mock_bot.session.close = AsyncMock()
 
-    sent = await publish_report(
-        report_date="2026-11-10",
-        content_quality="real",
-        report_text=report_text,
-        bot=mock_bot,
-        channel_id="@channel",
-        admin_chat_id="12345",
-        base_backoff=0.001,
-    )
+    with pytest.raises(TelegramRetryAfter):
+        await publish_report(
+            report_date="2026-11-10",
+            content_quality="real",
+            report_text=report_text,
+            bot=mock_bot,
+            channel_id="@channel",
+            admin_chat_id="12345",
+            base_backoff=0.001,
+            ledger=ledger,
+        )
 
-    assert mock_bot.send_message.call_count == 5
-    assert len(sent) == 4
-    assert [s["message_id"] for s in sent] == [101, 102, 103, 104]
+    assert mock_bot.send_message.call_count == 2
+    statuses = sorted(op.status for op in ledger.operations.values())
+    assert statuses == [STATUS_PUBLISHED, STATUS_UNKNOWN]
 
 
 @pytest.mark.asyncio
-async def test_publish_report_network_error_retry():
-    """Test TelegramNetworkError retries with exponential backoff and succeeds."""
+async def test_publish_report_network_error_is_not_retried():
+    """TelegramNetworkError leaves the current operation unknown and stops the run."""
     from aiogram.exceptions import TelegramNetworkError
 
+    ledger = FakePublicationLedger()
     mock_bot = AsyncMock()
     net_exc = TelegramNetworkError(method=MagicMock(), message="Connection reset by peer")
-
-    mock_bot.send_message.side_effect = [
-        net_exc,
-        MagicMock(message_id=201),
-        MagicMock(message_id=202),
-    ]
+    mock_bot.send_message.side_effect = net_exc
     mock_bot.session.close = AsyncMock()
 
-    sent = await publish_report(
-        report_date="2026-11-10",
-        content_quality="real",
-        report_text="<b>Single short report</b>",
-        bot=mock_bot,
-        channel_id="@channel",
-        admin_chat_id="12345",
-        base_backoff=0.001,
-    )
+    with pytest.raises(TelegramNetworkError):
+        await publish_report(
+            report_date="2026-11-10",
+            content_quality="real",
+            report_text="<b>Single short report</b>",
+            bot=mock_bot,
+            channel_id="@channel",
+            admin_chat_id="12345",
+            base_backoff=0.001,
+            ledger=ledger,
+        )
 
-    assert mock_bot.send_message.call_count == 3
-    assert len(sent) == 2
+    assert mock_bot.send_message.call_count == 1
+    assert [op.status for op in ledger.operations.values()] == [STATUS_UNKNOWN]
 
 
 @pytest.mark.asyncio
-async def test_publish_report_permanent_failure_saves_partial_progress():
-    """Test permanent failure marks DailyReport status='failed' and preserves partial message_ids."""
+async def test_publish_report_ambiguous_failure_does_not_mark_daily_report_failed():
+    """Partial delivery keeps chunk 1 published, chunk 2 unknown, and leaves DailyReport unchanged."""
     from aiogram.exceptions import TelegramNetworkError
 
     chunk_block = "<b>Headline</b>\n" + ("Content text " * 120) + "\n\n"
@@ -286,17 +283,10 @@ async def test_publish_report_permanent_failure_saves_partial_progress():
 
     mock_session = AsyncMock()
     mock_session.scalar.return_value = mock_db_report
-
+    ledger = FakePublicationLedger()
     mock_bot = AsyncMock()
     net_exc = TelegramNetworkError(method=MagicMock(), message="Server Down")
-
-    # Chunk 1 succeeds (101), Chunk 2 exhausts 3 retries
-    mock_bot.send_message.side_effect = [
-        MagicMock(message_id=101),
-        net_exc,
-        net_exc,
-        net_exc,
-    ]
+    mock_bot.send_message.side_effect = [MagicMock(message_id=101), net_exc]
     mock_bot.session.close = AsyncMock()
 
     with pytest.raises(TelegramNetworkError):
@@ -309,12 +299,15 @@ async def test_publish_report_permanent_failure_saves_partial_progress():
             channel_id="@channel",
             admin_chat_id="12345",
             base_backoff=0.001,
+            ledger=ledger,
         )
 
-    # Verify partial delivery state saved to database
-    assert mock_db_report.status == "failed"
-    assert mock_db_report.telegram_message_ids == [101]
-    assert mock_session.commit.called
+    assert mock_bot.send_message.call_count == 2
+    assert mock_db_report.status == "generated"
+    assert mock_db_report.telegram_message_ids == []
+    assert not mock_session.commit.called
+    statuses = sorted(op.status for op in ledger.operations.values())
+    assert statuses == [STATUS_PUBLISHED, STATUS_UNKNOWN]
 
 
 @pytest.mark.asyncio
@@ -365,83 +358,95 @@ async def test_resilient_send_permanent_api_error_fails_immediately():
 # ==============================================================================
 
 @pytest.mark.asyncio
-async def test_publish_skips_already_sent_chunks():
-    """Verify that retrying after partial failure skips already delivered chunks (Idempotency)."""
-    # 3-chunk report
+async def test_publish_after_unknown_does_not_resend_published_chunk():
+    """A retry after an ambiguous chunk is blocked before chunk 1 can be resent."""
+    from aiogram.exceptions import TelegramNetworkError
+
+    from app.publication_operations import ScopeBlockedError
+
     report_text = "\n".join([f"<b>Item {i}</b>: " + "analysis content " * 15 for i in range(36)])
     assert len(split_text(report_text, limit=3900)) == 3
+    ledger = FakePublicationLedger()
 
-    # Simulate existing DB state where chunk 1 was sent (message_id=101) but chunk 2 failed
-    mock_db_report = MagicMock()
-    mock_db_report.telegram_message_ids = [101]
-    mock_db_report.status = "failed"
+    first_bot = AsyncMock()
+    net_exc = TelegramNetworkError(method=MagicMock(), message="Connection reset")
+    first_bot.send_message.side_effect = [MagicMock(message_id=101), net_exc]
+    first_bot.session.close = AsyncMock()
+    with pytest.raises(TelegramNetworkError):
+        await publish_report(
+            report_date="2026-11-10",
+            content_quality="real",
+            report_text=report_text,
+            bot=first_bot,
+            channel_id="@channel",
+            admin_chat_id="12345",
+            ledger=ledger,
+        )
+    assert first_bot.send_message.call_count == 2
 
-    mock_session = AsyncMock()
-    mock_session.scalar.return_value = mock_db_report
+    second_bot = AsyncMock()
+    second_bot.session.close = AsyncMock()
+    with pytest.raises(ScopeBlockedError):
+        await publish_report(
+            report_date="2026-11-10",
+            content_quality="real",
+            report_text=report_text,
+            bot=second_bot,
+            channel_id="@channel",
+            admin_chat_id="12345",
+            attempt=2,
+            ledger=ledger,
+        )
+    second_bot.send_message.assert_not_called()
+    published = [
+        op for op in ledger.operations.values() if op.status == STATUS_PUBLISHED
+    ]
+    assert len(published) == 1
+    assert published[0].result_ref == '{"chat_id": "@channel", "message_id": 101}'
 
-    mock_bot = AsyncMock()
-    # On retry, mock responses for remaining chunks: chunk 2 (102), chunk 3 (103), admin (104)
-    mock_bot.send_message.side_effect = [
+
+@pytest.mark.asyncio
+async def test_publish_all_operations_published_skips_all_sends():
+    """When the Ledger already proves every operation published, no API call is made."""
+    report_text = "\n".join([f"<b>Item {i}</b>: " + "analysis content " * 15 for i in range(36)])
+    assert len(split_text(report_text, limit=3900)) == 3
+    ledger = FakePublicationLedger()
+
+    first_bot = AsyncMock()
+    first_bot.send_message.side_effect = [
+        MagicMock(message_id=101),
         MagicMock(message_id=102),
         MagicMock(message_id=103),
         MagicMock(message_id=104),
     ]
-    mock_bot.session.close = AsyncMock()
-
-    sent = await publish_report(
+    first_bot.session.close = AsyncMock()
+    first_sent = await publish_report(
         report_date="2026-11-10",
         content_quality="real",
         report_text=report_text,
-        bot=mock_bot,
-        session=mock_session,
+        bot=first_bot,
         channel_id="@channel",
         admin_chat_id="12345",
+        ledger=ledger,
     )
+    assert first_bot.send_message.call_count == 4
 
-    # Crucial assertion: send_message was called 3 times (chunk 2, chunk 3, admin), NOT 4!
-    # Chunk 1 was NEVER re-sent!
-    assert mock_bot.send_message.call_count == 3
-
-    # First call must be chunk 2, NOT chunk 1
-    chunk_2_call_text = mock_bot.send_message.call_args_list[0].kwargs["text"]
-    assert "Item 0" not in chunk_2_call_text  # Item 0 was in chunk 1
-
-    # Sent array and database records contain all 4 message IDs
-    assert [s["message_id"] for s in sent] == [101, 102, 103, 104]
-    assert mock_db_report.telegram_message_ids == [101, 102, 103, 104]
-    assert mock_db_report.status == "published"
-
-
-@pytest.mark.asyncio
-async def test_publish_all_chunks_already_sent_skips_channel():
-    """Verify that when all chunks are already sent, channel delivery is completely bypassed."""
-    report_text = "\n".join([f"<b>Item {i}</b>: " + "analysis content " * 15 for i in range(36)])
-    assert len(split_text(report_text, limit=3900)) == 3
-
-    mock_db_report = MagicMock()
-    mock_db_report.telegram_message_ids = [101, 102, 103]
-    mock_db_report.status = "failed"
-
-    mock_session = AsyncMock()
-    mock_session.scalar.return_value = mock_db_report
-
-    mock_bot = AsyncMock()
-    mock_bot.send_message.return_value = MagicMock(message_id=104)
-
-    await publish_report(
+    second_bot = AsyncMock()
+    second_bot.session.close = AsyncMock()
+    second_sent = await publish_report(
         report_date="2026-11-10",
         content_quality="real",
         report_text=report_text,
-        bot=mock_bot,
-        session=mock_session,
+        bot=second_bot,
         channel_id="@channel",
         admin_chat_id="12345",
+        attempt=2,
+        ledger=ledger,
     )
 
-    # Only 1 call made: to admin chat! Zero channel calls!
-    assert mock_bot.send_message.call_count == 1
-    assert mock_bot.send_message.call_args.kwargs["chat_id"] == "12345"
-    assert mock_db_report.status == "published"
+    second_bot.send_message.assert_not_called()
+    assert [entry["message_id"] for entry in second_sent] == [101, 102, 103, 104]
+    assert [entry["message_id"] for entry in first_sent] == [101, 102, 103, 104]
 
 
 @pytest.mark.asyncio
@@ -472,13 +477,14 @@ def test_split_text_edge_cases():
 
 
 @pytest.mark.asyncio
-async def test_publish_report_flood_wait_exhausts_retries():
-    """Verify TelegramRetryAfter raises exception when max_retries is reached."""
+async def test_publish_report_flood_wait_is_single_attempt():
+    """Verify TelegramRetryAfter is not retried and the operation stays ambiguous."""
     from aiogram.exceptions import TelegramRetryAfter
 
+    ledger = FakePublicationLedger()
     mock_bot = AsyncMock()
     retry_exc = TelegramRetryAfter(method=MagicMock(), message="Flood", retry_after=0.001)
-    mock_bot.send_message.side_effect = [retry_exc, retry_exc, retry_exc]
+    mock_bot.send_message.side_effect = retry_exc
 
     with pytest.raises(TelegramRetryAfter):
         await publish_report(
@@ -488,7 +494,11 @@ async def test_publish_report_flood_wait_exhausts_retries():
             bot=mock_bot,
             channel_id="@channel",
             base_backoff=0.001,
+            ledger=ledger,
         )
+
+    assert mock_bot.send_message.call_count == 1
+    assert [op.status for op in ledger.operations.values()] == [STATUS_UNKNOWN]
 
 
 @pytest.mark.asyncio
@@ -513,6 +523,7 @@ async def test_publish_report_successful_db_status_update():
         session=mock_session,
         channel_id="@channel",
         admin_chat_id="123",
+        ledger=FakePublicationLedger(),
     )
 
     assert mock_db_report.status == "published"
@@ -535,6 +546,7 @@ async def test_publish_report_empty_report_text():
             report_text=None,
             bot=mock_bot,
             channel_id="@channel",
+            ledger=FakePublicationLedger(),
         )
         assert len(sent) > 0
         channel_text = mock_bot.send_message.call_args_list[0].kwargs["text"]

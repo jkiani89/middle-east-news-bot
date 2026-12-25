@@ -10,6 +10,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -19,6 +20,15 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.database.connection import SessionLocal
 from app.database.models import Article, JobLog
+from app.publication_integration import (
+    PublicationLedgerAdapter,
+    admin_alert_scope_key,
+    ensure_scope_clear,
+    execute_ledgered_telegram_send,
+    existing_published_entry,
+    make_ledger_key,
+    validate_attempt,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -84,13 +94,9 @@ def format_admin_alert(
     )
 
 
-async def _send_telegram_message(text: str) -> None:
-    """Send one message to the admin chat with a hard 5s ceiling."""
+async def _post_telegram_message(text: str, chat_id: str) -> Any:
+    """Direct Telegram HTTP call used only inside the Ledgered alert sender."""
     token = settings.telegram_bot_token
-    chat_id = settings.telegram_admin_chat_id
-    if not token or not chat_id:
-        logger.warning("Admin alert skipped: Telegram bot token or admin chat id is not configured.")
-        return
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     async with httpx.AsyncClient(timeout=TELEGRAM_TIMEOUT_SECONDS) as client:
         response = await asyncio.wait_for(
@@ -98,6 +104,75 @@ async def _send_telegram_message(text: str) -> None:
             timeout=TELEGRAM_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
+        payload = response.json()
+    result = (payload or {}).get("result") or {}
+    message_id = result.get("message_id")
+    if isinstance(message_id, bool) or not isinstance(message_id, int):
+        raise RuntimeError("Telegram sendMessage response did not include message_id")
+    return SimpleNamespace(message_id=message_id)
+
+
+async def _send_ledgered_alert(
+    text: str,
+    *,
+    alert_type: str,
+    event_id: str,
+    target: str,
+    ledger: Any,
+    attempt: int,
+    send: Callable[[str], Awaitable[Any]],
+) -> Any:
+    validate_attempt(attempt)
+    scope_key = admin_alert_scope_key(alert_type, event_id, target)
+    operation_id = make_ledger_key(scope_key, "message")
+    existing = await existing_published_entry(
+        ledger, operation_id, entry_type="admin_alert"
+    )
+    if existing is not None:
+        return SimpleNamespace(message_id=existing["message_id"])
+    return await execute_ledgered_telegram_send(
+        ledger=ledger,
+        operation_id=operation_id,
+        scope_key=scope_key,
+        kind="telegram_admin_alert",
+        path="telegram:http_send_message",
+        target=target,
+        send=lambda: send(text),
+    )
+
+
+async def _send_telegram_message(
+    text: str,
+    *,
+    alert_type: str = "admin_alert",
+    event_id: str | None = None,
+    target: str | int | None = None,
+    ledger: Any = None,
+    attempt: int = 1,
+) -> Any:
+    """Send one admin alert message with a committed Ledger marker and 5s ceiling."""
+    token = settings.telegram_bot_token
+    chat_id = str(target or settings.telegram_admin_chat_id or "")
+    if not token or not chat_id:
+        logger.warning("Admin alert skipped: Telegram bot token or admin chat id is not configured.")
+        return None
+    if event_id is None or not str(event_id).strip():
+        logger.error("Admin alert skipped: no stable event identity was provided.")
+        return None
+    validate_attempt(attempt)
+    ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+    await ensure_scope_clear(
+        ledger, admin_alert_scope_key(alert_type, str(event_id), chat_id)
+    )
+    return await _send_ledgered_alert(
+        text,
+        alert_type=alert_type,
+        event_id=str(event_id),
+        target=chat_id,
+        ledger=ledger,
+        attempt=attempt,
+        send=lambda value: _post_telegram_message(value, chat_id),
+    )
 
 
 async def _latest_hourly_job(session: Any) -> JobLog | None:
@@ -155,6 +230,9 @@ async def maybe_send_admin_alert(
     session_factory: Any = None,
     send_func: Callable[[str], Awaitable[Any]] | None = None,
     recent_alert_exists: bool | None = None,
+    event_id: str | int | None = None,
+    ledger: Any = None,
+    attempt: int = 1,
 ) -> list[str]:
     """Evaluate alert conditions and send admin Telegram alerts (fail-safe).
 
@@ -173,6 +251,7 @@ async def maybe_send_admin_alert(
             active_session = factory()
             owns_session = True
 
+        latest = None
         # Resolve missing state from the database when the caller did not provide it.
         if status is None or collected_count is None or duration_seconds is None:
             latest = await _latest_hourly_job(active_session)
@@ -188,7 +267,19 @@ async def maybe_send_admin_alert(
         if not alert_types:
             return sent
 
-        sender = send_func if send_func is not None else _send_telegram_message
+        if event_id is not None and str(event_id).strip():
+            resolved_event_id = str(event_id)
+        elif latest is not None and getattr(latest, "id", None) is not None:
+            resolved_event_id = f"hourly_job:{latest.id}"
+        else:
+            logger.warning(
+                "Admin alert skipped: no stable event identity is available "
+                "(event_id missing and no hourly job record)."
+            )
+            return sent
+
+        ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+        target = str(settings.telegram_admin_chat_id or "")
 
         for alert_type in alert_types:
             if recent_alert_exists is True:
@@ -202,7 +293,39 @@ async def maybe_send_admin_alert(
 
             text = format_admin_alert(alert_type, collected_count, duration_seconds, now_utc)
             try:
-                await asyncio.wait_for(sender(text), timeout=TELEGRAM_TIMEOUT_SECONDS)
+                if send_func is None:
+                    result = await _send_telegram_message(
+                        text,
+                        alert_type=alert_type,
+                        event_id=resolved_event_id,
+                        target=target,
+                        ledger=ledger,
+                        attempt=attempt,
+                    )
+                else:
+                    async def _custom_send(value: str, _send_func=send_func) -> Any:
+                        response = await asyncio.wait_for(
+                            _send_func(value), timeout=TELEGRAM_TIMEOUT_SECONDS
+                        )
+                        message_id = getattr(response, "message_id", None)
+                        if isinstance(message_id, bool) or not isinstance(message_id, int):
+                            raise RuntimeError(
+                                "admin alert sender returned no valid message_id"
+                            )
+                        return SimpleNamespace(message_id=message_id)
+
+                    result = await _send_ledgered_alert(
+                        text,
+                        alert_type=alert_type,
+                        event_id=resolved_event_id,
+                        target=target,
+                        ledger=ledger,
+                        attempt=attempt,
+                        send=_custom_send,
+                    )
+                if result is None:
+                    logger.warning("Admin alert not sent; continuing.")
+                    continue
             except Exception:  # noqa: BLE001 - a failed alert must never break a run
                 logger.exception("Admin alert delivery failed; continuing.")
                 continue

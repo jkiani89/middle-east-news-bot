@@ -17,6 +17,7 @@ from app.database.models import Article
 from app.processors import pipeline
 from app.telegram import publisher
 from app.telegram.publisher import _defang_host, format_flag_alert, publish_flag_alert
+from tests.publication_ledger_fake import FakePublicationLedger
 
 
 def _entry(index: int, *, reason: str = "number_mismatch", headline: str = "تیتر نمونه", numbers=None) -> dict:
@@ -85,7 +86,9 @@ async def test_telegram_failure_is_swallowed(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(
         publisher, "send_telegram_message_resilient", AsyncMock(side_effect=RuntimeError("telegram down"))
     )
-    sent = await publish_flag_alert([_entry(1)], dry_run=False, chat_id=987654321)
+    sent = await publish_flag_alert(
+        [_entry(1)], dry_run=False, chat_id=987654321, ledger=FakePublicationLedger()
+    )
     assert sent == []  # nothing raised, nothing recorded as delivered
 
 
@@ -133,7 +136,9 @@ async def test_alert_disables_link_previews(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(settings, "flag_alert_enabled", True)
     send = AsyncMock(return_value=SimpleNamespace(message_id=9))
     monkeypatch.setattr(publisher, "send_telegram_message_resilient", send)
-    await publish_flag_alert([_entry(1)], dry_run=False, chat_id=555)
+    await publish_flag_alert(
+        [_entry(1)], dry_run=False, chat_id=555, ledger=FakePublicationLedger()
+    )
     options = send.await_args.kwargs["link_preview_options"]
     assert options.is_disabled is True
 
@@ -165,7 +170,9 @@ async def test_alert_goes_to_the_admin_chat_only(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(settings, "telegram_admin_chat_id", 555)
     send = AsyncMock(return_value=SimpleNamespace(message_id=9))
     monkeypatch.setattr(publisher, "send_telegram_message_resilient", send)
-    sent = await publish_flag_alert([_entry(1)], dry_run=False)
+    sent = await publish_flag_alert(
+        [_entry(1)], dry_run=False, ledger=FakePublicationLedger()
+    )
     assert sent and sent[0]["chat_id"] == "555"
     assert send.await_args.kwargs["chat_id"] == "555"
 
@@ -184,6 +191,7 @@ class _Result:
 class FakeSession:
     def __init__(self, articles: list[Article], events: list[str] | None = None):
         self.articles = articles
+        self.clock_value = datetime.now(UTC)
         self.added: list[Any] = []
         self.events: list[str] = events if events is not None else []
 

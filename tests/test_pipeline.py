@@ -1,5 +1,6 @@
 """Unit tests for Phase 3 pipeline processing and deduplication logic."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -11,6 +12,7 @@ from app.processors.pipeline import is_duplicate_article, process_collected_arti
 @pytest.mark.asyncio
 async def test_is_duplicate_article_matches_canonical_url():
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     # Mock database finding a match (returns existing article ID)
     session.scalar.return_value = 42
 
@@ -25,6 +27,7 @@ async def test_is_duplicate_article_matches_canonical_url():
 @pytest.mark.asyncio
 async def test_is_duplicate_article_matches_content_hash():
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.scalar.return_value = 99
 
     canonical = "https://www.aljazeera.com/news/2026/11/reprint-story"
@@ -38,6 +41,7 @@ async def test_is_duplicate_article_matches_content_hash():
 @pytest.mark.asyncio
 async def test_is_duplicate_article_returns_false_when_no_match():
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.scalar.return_value = None
 
     canonical = "https://news.un.org/en/story/2026/11/brand-new-event"
@@ -78,6 +82,7 @@ def test_scenario_b_different_url_same_hash_computation():
 async def test_process_collected_articles_zero_calls_when_no_collected_articles():
     """Verify that when no 'collected' articles exist, AI provider is never called (0 calls)."""
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     scalars_mock = MagicMock()
     scalars_mock.all.return_value = []
     session.scalars.return_value = scalars_mock
@@ -106,6 +111,7 @@ async def test_process_collected_articles_flags_injection_for_review():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -157,6 +163,7 @@ async def test_process_collected_articles_rejects_irrelevant_news():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -208,6 +215,7 @@ async def test_process_collected_articles_summarizes_valid_news():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -249,6 +257,7 @@ async def test_pipeline_idempotency_after_merge():
     processes exactly 0 articles, creates 0 events, and raises 0 IntegrityErrors.
     """
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     # The database query filters WHERE Article.status == 'collected'
     # Since previous articles transitioned to 'summarized', the query returns an empty list
@@ -292,6 +301,7 @@ async def test_refresh_event_perspectives_runs_after_article_commit(monkeypatch)
     class _TrackingSession:
         def __init__(self) -> None:
             self.added: list[object] = []
+            self.clock_value = datetime.now(UTC)
 
         def add(self, obj: object) -> None:
             self.added.append(obj)
@@ -379,6 +389,7 @@ async def test_process_collected_articles_clears_summary_of_irrelevant_news():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -434,6 +445,7 @@ async def test_process_collected_articles_keeps_the_text_of_a_flagged_injection(
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -494,6 +506,7 @@ async def test_a_topic_match_cannot_publish_the_summary_of_an_irrelevant_story(m
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -580,6 +593,7 @@ async def test_arabic_residue_block_parks_the_article_and_raises_one_alert(monke
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     articles_result = MagicMock()
     articles_result.all.return_value = [article]
@@ -650,6 +664,7 @@ async def test_process_collected_articles_records_fact_status_when_flag_enabled(
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -712,6 +727,7 @@ async def test_process_collected_articles_continues_when_fact_status_runner_fail
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -751,6 +767,7 @@ async def test_process_collected_articles_continues_when_fact_status_runner_fail
 
 def _p4_session(article):
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     articles_result = MagicMock()
     articles_result.all.return_value = [article]
@@ -1140,6 +1157,7 @@ async def test_pipeline_rejects_widget_only_article():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -1184,6 +1202,7 @@ async def test_pipeline_analyzes_short_real_news():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -1235,6 +1254,7 @@ async def test_pipeline_preserves_suspicious_natural_text():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -1291,6 +1311,7 @@ async def test_pipeline_widget_gate_only_for_telegram():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -1351,6 +1372,7 @@ async def test_processing_continues_after_widget_rejection():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [a1, a2, a3]
@@ -1401,6 +1423,7 @@ async def test_rejected_widget_article_metadata():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]
@@ -1439,6 +1462,7 @@ async def test_widget_gate_does_not_modify_original_text():
     )
 
     session = AsyncMock()
+    session.clock_value = datetime.now(UTC)
     session.add = MagicMock()
     scalars_articles = MagicMock()
     scalars_articles.all.return_value = [article]

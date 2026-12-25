@@ -1,0 +1,89 @@
+Output format is unaligned.
+Field separator is "|".
+CONSTRAINT|app_schema|customers_created_at_not_null on customers|b1_owner|
+CONSTRAINT|app_schema|customers_customer_id_not_null on customers|b1_owner|
+CONSTRAINT|app_schema|customers_name_not_null on customers|b1_owner|
+CONSTRAINT|app_schema|customers_pkey on customers|b1_owner|
+CONSTRAINT|app_schema|orders_amount_not_null on orders|b1_owner|
+CONSTRAINT|app_schema|orders_customer_id_fkey on orders|b1_owner|
+CONSTRAINT|app_schema|orders_customer_id_not_null on orders|b1_owner|
+CONSTRAINT|app_schema|orders_order_id_not_null on orders|b1_owner|
+CONSTRAINT|app_schema|orders_pkey on orders|b1_owner|
+CONSTRAINT|app_schema|orders_status_not_null on orders|b1_owner|
+CONSTRAINT|app_schema|orders_updated_at_not_null on orders|b1_owner|
+CONSTRAINT|reporting_schema|daily_summary_generated_at_not_null on daily_summary|b1_owner|
+CONSTRAINT|reporting_schema|daily_summary_pkey on daily_summary|b1_owner|
+CONSTRAINT|reporting_schema|daily_summary_summary_id_not_null on daily_summary|b1_owner|
+CONSTRAINT|reporting_schema|daily_summary_total_not_null on daily_summary|b1_owner|
+EXTENSION|pgcrypto|pgcrypto 1.4|b1_owner|
+EXTENSION|plpgsql|plpgsql 1.0|fbd725248e6facd8ede35ef395|
+FUNCTION|app_schema|customer_total(p_customer_id uuid)|b1_owner|{b1_owner=X/b1_owner,b1_worker=X/b1_owner}
+FUNCTION|app_schema|touch_updated_at()|b1_owner|
+FUNCTION|public|armor(bytea)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|armor(bytea, text[], text[])|fbd725248e6facd8ede35ef395|
+FUNCTION|public|crypt(text, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|dearmor(text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|decrypt(bytea, bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|decrypt_iv(bytea, bytea, bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|digest(bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|digest(text, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|encrypt(bytea, bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|encrypt_iv(bytea, bytea, bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|fips_mode()|fbd725248e6facd8ede35ef395|
+FUNCTION|public|gen_random_bytes(integer)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|gen_random_uuid()|fbd725248e6facd8ede35ef395|
+FUNCTION|public|gen_salt(text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|gen_salt(text, integer)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|hmac(bytea, bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|hmac(text, text, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_armor_headers(text, OUT key text, OUT value text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_key_id(bytea)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_decrypt(bytea, bytea)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_decrypt(bytea, bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_decrypt(bytea, bytea, text, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_decrypt_bytea(bytea, bytea)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_decrypt_bytea(bytea, bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_decrypt_bytea(bytea, bytea, text, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_encrypt(text, bytea)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_encrypt(text, bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_encrypt_bytea(bytea, bytea)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_pub_encrypt_bytea(bytea, bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_sym_decrypt(bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_sym_decrypt(bytea, text, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_sym_decrypt_bytea(bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_sym_decrypt_bytea(bytea, text, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_sym_encrypt(text, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_sym_encrypt(text, text, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_sym_encrypt_bytea(bytea, text)|fbd725248e6facd8ede35ef395|
+FUNCTION|public|pgp_sym_encrypt_bytea(bytea, text, text)|fbd725248e6facd8ede35ef395|
+RELATION|app_schema|active_customers [v]|b1_owner|{b1_owner=arwdDxtm/b1_owner,b1_worker=r/b1_owner}
+RELATION|app_schema|customers [r]|b1_owner|{b1_owner=arwdDxtm/b1_owner,b1_worker=r/b1_owner}
+RELATION|app_schema|customers_pkey [i]|b1_owner|
+RELATION|app_schema|idx_orders_customer_id [i]|b1_owner|
+RELATION|app_schema|order_seq [S]|b1_owner|
+RELATION|app_schema|orders [r]|b1_owner|{b1_owner=arwdDxtm/b1_owner,b1_worker=r/b1_owner}
+RELATION|app_schema|orders_pkey [i]|b1_owner|
+RELATION|reporting_schema|daily_summary [r]|b1_owner|{b1_owner=arwdDxtm/b1_owner,b1_worker=r/b1_owner}
+RELATION|reporting_schema|daily_summary_pkey [i]|b1_owner|
+RELATION|reporting_schema|daily_summary_summary_id_seq [S]|b1_owner|
+SCHEMA|app_schema|app_schema|b1_owner|{b1_owner=UC/b1_owner,b1_worker=U/b1_owner}
+SCHEMA|public|public|pg_database_owner|{pg_database_owner=UC/pg_database_owner,=U/pg_database_owner}
+SCHEMA|reporting_schema|reporting_schema|b1_owner|
+TRIGGER|app_schema|orders_touch_updated_at on orders|b1_owner|
+TYPE|app_schema|active_customers|b1_owner|
+TYPE|app_schema|customers|b1_owner|
+TYPE|app_schema|order_status|b1_owner|
+TYPE|app_schema|orders|b1_owner|
+TYPE|reporting_schema|daily_summary|b1_owner|
+COUNTS
+schemas|3
+relations|10
+functions|39
+types|5
+constraints|15
+triggers|1
+extensions|2
+customers|3
+orders|5
+daily_summary|1
+order_seq_last_value|104

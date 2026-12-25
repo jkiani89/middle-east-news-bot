@@ -84,6 +84,7 @@ class _FakeSession:
 
     def __init__(self, articles: list[Article]):
         self.articles = articles
+        self.clock_value = datetime.now(UTC)
         self.added: list[object] = []
         self.commits = 0
         self.executed: list[object] = []

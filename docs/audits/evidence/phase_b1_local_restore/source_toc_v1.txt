@@ -1,0 +1,49 @@
+;
+; Archive created at 2026-12-22 07:08:52 UTC
+;     dbname: b1_restore_source_test
+;     TOC Entries: 38
+;     Compression: gzip
+;     Dump Version: 1.16-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 18.7 (Ubuntu 18.7-1.pgdg24.04+5)
+;     Dumped by pg_dump version: 18.7 (Ubuntu 18.7-1.pgdg24.04+5)
+;
+;
+; Selected TOC Entries:
+;
+8; 2615 16431 SCHEMA - app_schema b1_owner
+3504; 0 0 ACL - SCHEMA app_schema b1_owner
+7; 2615 16432 SCHEMA - reporting_schema b1_owner
+2; 3079 16393 EXTENSION - pgcrypto 
+3505; 0 0 COMMENT - EXTENSION pgcrypto 
+899; 1247 16434 TYPE app_schema order_status b1_owner
+266; 1255 16486 FUNCTION app_schema customer_total(uuid) b1_owner
+3506; 0 0 ACL app_schema FUNCTION customer_total(p_customer_id uuid) b1_owner
+265; 1255 16484 FUNCTION app_schema touch_updated_at() b1_owner
+223; 1259 16442 TABLE app_schema customers b1_owner
+3507; 0 0 ACL app_schema TABLE customers b1_owner
+224; 1259 16454 TABLE app_schema orders b1_owner
+3508; 0 0 ACL app_schema TABLE orders b1_owner
+227; 1259 16487 VIEW app_schema active_customers b1_owner
+3509; 0 0 ACL app_schema TABLE active_customers b1_owner
+222; 1259 16441 SEQUENCE app_schema order_seq b1_owner
+3510; 0 0 SEQUENCE OWNED BY app_schema order_seq b1_owner
+226; 1259 16474 TABLE reporting_schema daily_summary b1_owner
+3511; 0 0 ACL reporting_schema TABLE daily_summary b1_owner
+225; 1259 16473 SEQUENCE reporting_schema daily_summary_summary_id_seq b1_owner
+3512; 0 0 SEQUENCE OWNED BY reporting_schema daily_summary_summary_id_seq b1_owner
+3331; 2604 16457 DEFAULT app_schema orders order_id b1_owner
+3334; 2604 16477 DEFAULT reporting_schema daily_summary summary_id b1_owner
+3494; 0 16442 TABLE DATA app_schema customers b1_owner
+3495; 0 16454 TABLE DATA app_schema orders b1_owner
+3497; 0 16474 TABLE DATA reporting_schema daily_summary b1_owner
+3513; 0 0 SEQUENCE SET app_schema order_seq b1_owner
+3514; 0 0 SEQUENCE SET reporting_schema daily_summary_summary_id_seq b1_owner
+3337; 2606 16453 CONSTRAINT app_schema customers customers_pkey b1_owner
+3340; 2606 16466 CONSTRAINT app_schema orders orders_pkey b1_owner
+3342; 2606 16483 CONSTRAINT reporting_schema daily_summary daily_summary_pkey b1_owner
+3338; 1259 16472 INDEX app_schema idx_orders_customer_id b1_owner
+3344; 2620 16485 TRIGGER app_schema orders orders_touch_updated_at b1_owner
+3343; 2606 16467 FK CONSTRAINT app_schema orders orders_customer_id_fkey b1_owner

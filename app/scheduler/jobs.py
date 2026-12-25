@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Callable, Coroutine
@@ -13,7 +14,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.provider import (
@@ -28,6 +29,16 @@ from app.config import settings
 from app.database.connection import SessionLocal
 from app.database.models import Article, DailyReport, JobLog
 from app.processors.pipeline import collect_new_articles, process_collected_articles
+from app.publication_integration import (
+    PublicationLedgerAdapter,
+    admin_scope_key,
+    daily_card_scope_key,
+    ensure_scope_clear,
+    report_date_fragment,
+    report_scope_key,
+    slot_operation_key,
+    validate_attempt,
+)
 from app.reports.daily_card import fetch_top_iran_headline, render_daily_card
 from app.reports.daily_report import (
     SLOT_CLAIMED,
@@ -76,8 +87,29 @@ def utcnow() -> datetime:
 
 
 async def count_pending_articles(session: AsyncSession) -> int:
-    """Count articles waiting for AI processing (status == 'collected')."""
-    stmt = select(func.count(Article.id)).where(Article.status == "collected")
+    """Count unclaimed articles waiting for AI processing (status == 'collected')."""
+    if hasattr(session, "clock_value"):
+        value = session.clock_value
+    else:
+        try:
+            result = session.scalar(select(func.clock_timestamp()))
+            if asyncio.iscoroutine(result):
+                result = await result
+        except Exception as exc:
+            raise RuntimeError("database clock unavailable") from exc
+        value = result
+    if not isinstance(value, datetime):
+        raise ValueError("database clock unavailable")
+    moment = value
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    stmt = select(func.count(Article.id)).where(
+        Article.status == "collected",
+        or_(
+            Article.processing_lease_expires_at.is_(None),
+            Article.processing_lease_expires_at <= moment,
+        ),
+    )
     res = await session.scalar(stmt)
     return res or 0
 
@@ -356,6 +388,19 @@ def _dump_dry_run_briefing(
         logger.exception("Could not write dry-run evidence files; the run outcome is unaffected.")
 
 
+def _slot_guard_scopes(report_date: date, slot_hour: int) -> tuple[str, list[str]]:
+    operation_key = slot_operation_key(report_date, slot_hour)
+    primary_target = (
+        settings.telegram_channel_id or settings.telegram_admin_chat_id or "none"
+    )
+    scopes = [report_scope_key(operation_key, primary_target)]
+    if settings.telegram_admin_chat_id:
+        scopes.append(
+            admin_scope_key(operation_key, settings.telegram_admin_chat_id)
+        )
+    return operation_key, scopes
+
+
 async def publish_slot_briefing(
     session: AsyncSession,
     slot_hour: int,
@@ -363,6 +408,8 @@ async def publish_slot_briefing(
     dry_run: bool = False,
     report_date: date | None = None,
     force: bool = False,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> dict[str, Any]:
     """Publish one 12-hour report: Telegraph pages first, then the Telegram notification.
 
@@ -397,6 +444,28 @@ async def publish_slot_briefing(
             "skipped": "in_flight",
             "error": None,
         }
+
+    validate_attempt(attempt)
+    operation_key, guard_scopes = _slot_guard_scopes(rep_date, slot_hour)
+    if not dry_run:
+        ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+        try:
+            for scope_key in guard_scopes:
+                await ensure_scope_clear(ledger, scope_key)
+        except Exception as exc:  # noqa: BLE001 - Ledger is fail-closed for publication
+            logger.warning(
+                "Briefing %s for %s blocked by Publication Ledger: %s",
+                label,
+                rep_date,
+                exc,
+            )
+            return {
+                "messages": 0,
+                "telegram_status": "blocked",
+                "telegraph_status": None,
+                "skipped": "ledger_blocked",
+                "error": str(exc),
+            }
 
     rep_date, sections, text, metadata = await generate_slot_bulletins(
         report_date=rep_date, slot_hour=slot_hour
@@ -536,6 +605,9 @@ async def publish_slot_briefing(
                 # The admin already receives the dedicated full report below; skip the
                 # generic operational summary so it is never sent twice.
                 send_admin_summary=False,
+                operation_key=operation_key,
+                attempt=attempt,
+                ledger=ledger,
             )
             message_ids = [entry["message_id"] for entry in sent if entry.get("message_id")]
             messages = len(sent)
@@ -554,7 +626,14 @@ async def publish_slot_briefing(
     admin_messages = 0
     admin_error: str | None = None
     try:
-        admin_sent = await publish_admin_report(admin_text, bot=bot, dry_run=dry_run)
+        admin_sent = await publish_admin_report(
+            admin_text,
+            bot=bot,
+            dry_run=dry_run,
+            operation_key=operation_key,
+            attempt=attempt,
+            ledger=ledger,
+        )
         admin_messages = len(admin_sent)
     except Exception as exc:
         admin_error = str(exc)
@@ -656,6 +735,8 @@ async def daily_report(
     dry_run: bool = False,
     slot_hour: int | None = None,
     report_date: date | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> JobLog:
     """Daily report generation and publishing.
 
@@ -664,6 +745,13 @@ async def daily_report(
     is what recovery needs for a slot that was missed. Without ``slot_hour`` the legacy
     24-hour text report is produced unchanged.
     """
+    from app.safe_mode import is_worker_safe_mode
+
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: daily_report suppressed.")
+        job_log = JobLog(job_name="daily_report", started_at=utcnow(), status="skipped_safe_mode", processed_count=0)
+        job_log.finished_at = utcnow()
+        return job_log
     async with SessionLocal() as session:
         job_log = JobLog(
             job_name="daily_report",
@@ -683,6 +771,8 @@ async def daily_report(
                     bot=bot,
                     dry_run=dry_run,
                     report_date=report_date,
+                    attempt=attempt,
+                    ledger=ledger,
                 )
                 job_log.processed_count = int(outcome.get("messages") or 0)
                 if outcome.get("telegram_status") == TELEGRAM_FAILED:
@@ -709,6 +799,9 @@ async def daily_report(
                 bot=bot,
                 dry_run=dry_run,
                 session=session,
+                operation_key=f"daily:{report_date_fragment(rep_date)}",
+                attempt=attempt,
+                ledger=ledger,
             )
             job_log.processed_count = len(sent) if sent else 0
             job_log.status = "success"
@@ -733,8 +826,17 @@ async def daily_card_job(
     dry_run: bool = False,
     target_date: date | None = None,
     target: str | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> JobLog:
     """Render and send the 07:00 seasonal daily card with yesterday's top Iran headline."""
+    from app.safe_mode import is_worker_safe_mode
+
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: daily_card_job suppressed.")
+        job_log = JobLog(job_name="daily_card", started_at=utcnow(), status="skipped_safe_mode", processed_count=0)
+        job_log.finished_at = utcnow()
+        return job_log
     tz = ZoneInfo(settings.timezone)
     today = target_date or datetime.now(tz).date()
 
@@ -750,6 +852,13 @@ async def daily_card_job(
         await session.refresh(job_log)
 
         try:
+            validate_attempt(attempt)
+            operation_key = f"daily_card:{today.isoformat()}"
+            if not dry_run:
+                ledger = ledger if ledger is not None else PublicationLedgerAdapter()
+                await ensure_scope_clear(
+                    ledger, daily_card_scope_key(operation_key)
+                )
             headline = await fetch_top_iran_headline(session, today, settings.timezone)
             image_bytes = render_daily_card(today, headline)
             caption = f"📅 {format_jalali_long(today)}"
@@ -760,6 +869,9 @@ async def daily_card_job(
                 target=target,
                 bot=bot,
                 dry_run=dry_run,
+                operation_key=operation_key,
+                attempt=attempt,
+                ledger=ledger,
             )
             job_log.processed_count = len(sent)
             job_log.status = "success"
@@ -892,6 +1004,8 @@ async def recover_missed_briefings(
     bot: Any | None = None,
     dry_run: bool = False,
     exclude: set[tuple[date, int]] | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> list[dict[str, Any]]:
     """Publish slots that a dropped scheduled run never delivered.
 
@@ -905,6 +1019,12 @@ async def recover_missed_briefings(
     recovered: list[dict[str, Any]] = []
     if budget == 0:
         return recovered
+    validate_attempt(attempt)
+    ledger_adapter = (
+        ledger
+        if ledger is not None
+        else (PublicationLedgerAdapter() if not dry_run else None)
+    )
 
     for rep_date, slot_hour in slot_candidates(now=now):
         if budget == 0:
@@ -916,6 +1036,19 @@ async def recover_missed_briefings(
         status = state.get("status")
         if status in (SLOT_PUBLISHED, SLOT_IN_FLIGHT):
             continue
+        if not dry_run and ledger_adapter is not None:
+            _op_key, guard_scopes = _slot_guard_scopes(rep_date, slot_hour)
+            try:
+                for scope_key in guard_scopes:
+                    await ensure_scope_clear(ledger_adapter, scope_key)
+            except Exception as exc:  # noqa: BLE001 - Ledger is fail-closed
+                logger.warning(
+                    "Skipping recovery of %s for %s; Publication Ledger guard: %s",
+                    slot_label(slot_hour),
+                    rep_date,
+                    exc,
+                )
+                continue
         logger.warning(
             "Recovering missed briefing %s for %s (slot status: %s).",
             slot_label(slot_hour),
@@ -923,7 +1056,12 @@ async def recover_missed_briefings(
             status or "missing",
         )
         job_log = await daily_report(
-            slot_hour=slot_hour, report_date=rep_date, bot=bot, dry_run=dry_run
+            slot_hour=slot_hour,
+            report_date=rep_date,
+            bot=bot,
+            dry_run=dry_run,
+            attempt=attempt,
+            ledger=ledger_adapter,
         )
         recovered.append(
             {
@@ -941,6 +1079,8 @@ async def run_scheduled_briefings(
     bot: Any | None = None,
     dry_run: bool = False,
     now: datetime | None = None,
+    attempt: int = 1,
+    ledger: Any = None,
 ) -> list[JobLog]:
     """Publish the slot that just came due, then recover any older missed slot.
 
@@ -955,12 +1095,24 @@ async def run_scheduled_briefings(
         rep_date, slot_hour = due
         logs.append(
             await daily_report(
-                slot_hour=slot_hour, report_date=rep_date, bot=bot, dry_run=dry_run
+                slot_hour=slot_hour,
+                report_date=rep_date,
+                bot=bot,
+                dry_run=dry_run,
+                attempt=attempt,
+                ledger=ledger,
             )
         )
     else:
         logger.info("No briefing slot is currently inside its catch-up window.")
-    await recover_missed_briefings(now=moment, bot=bot, dry_run=dry_run, exclude={due} if due else set())
+    await recover_missed_briefings(
+        now=moment,
+        bot=bot,
+        dry_run=dry_run,
+        exclude={due} if due else set(),
+        attempt=attempt,
+        ledger=ledger,
+    )
     return logs
 
 
@@ -972,6 +1124,12 @@ async def _scheduled_briefing() -> list[JobLog]:
 def build_scheduler() -> AsyncIOScheduler:
     """Build and configure APScheduler instance."""
     scheduler = AsyncIOScheduler(timezone=ZoneInfo(settings.timezone))
+    # Safe-test mode: no collection, publication, alert, or cleanup jobs.
+    from app.safe_mode import is_worker_safe_mode
+
+    if is_worker_safe_mode():
+        logger.warning("Worker safe mode active: scheduler started with an empty job registry.")
+        return scheduler
     scheduler.add_job(
         hourly_collection,
         trigger=IntervalTrigger(minutes=settings.collection_interval_minutes),

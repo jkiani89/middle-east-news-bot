@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
+    branches: [master, main, phase-2h-migration-reconciliation]
   pull_request:
     branches: [master, main]
   workflow_dispatch:
