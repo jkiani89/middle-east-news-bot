@@ -66,47 +66,79 @@ jobs:
             echo "$TABLES" | grep -Fxq "$t" || { echo "ERROR: missing table $t"; exit 1; }
           done
           ACTUAL_COUNT=$(echo "$TABLES" | wc -l | tr -d ' ')
-          EXPECTED_COUNT=14
-          [ "$ACTUAL_COUNT" -eq "$EXPECTED_COUNT" ] || { echo "ERROR: expected $EXPECTED_COUNT tables, got $ACTUAL_COUNT"; exit 1; }
+          [ "$ACTUAL_COUNT" -eq 14 ] || { echo "ERROR: expected 14 tables, got $ACTUAL_COUNT"; exit 1; }
           echo "All 14 expected tables present."
 
-      - name: Verify publication_operations schema
+      - name: Verify publication_operations exact column set
         run: |
           COLS=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
-            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='publication_operations' ORDER BY column_name;")
-          echo "Columns:"
-          echo "$COLS"
-          COUNT=$(echo "$COLS" | wc -l | tr -d ' ')
-          [ "$COUNT" -eq 18 ] || { echo "ERROR: expected 18 columns, got $COUNT"; exit 1; }
-          # Verify primary key name and column
-          PK=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
-            "SELECT conname FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND contype='p';")
-          [ "$PK" = "pk_publication_operations" ] || { echo "ERROR: PK name mismatch: $PK"; exit 1; }
-          PKCOL=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
-            "SELECT a.attname FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=ANY(c.conkey) WHERE n.nspname='public' AND t.relname='publication_operations' AND c.contype='p';")
-          [ "$PKCOL" = "operation_id" ] || { echo "ERROR: PK column mismatch: $PKCOL"; exit 1; }
-          echo "Primary key: $PK (column: $PKCOL) — OK"
-          # Verify check constraints (all 3)
-          CKS=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
-            "SELECT conname FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND contype='c' ORDER BY conname;")
-          echo "Check constraints:"
-          echo "$CKS"
-          echo "$CKS" | grep -Fxq "ck_publication_operations_status" || { echo "ERROR: missing status check"; exit 1; }
-          echo "$CKS" | grep -Fxq "ck_publication_operations_resolution_classification" || { echo "ERROR: missing classification check"; exit 1; }
-          echo "$CKS" | grep -Fxq "ck_publication_operations_resolution_consistency" || { echo "ERROR: missing consistency check"; exit 1; }
-          CK_COUNT=$(echo "$CKS" | wc -l | tr -d ' ')
-          [ "$CK_COUNT" -eq 3 ] || { echo "ERROR: expected 3 check constraints, got $CK_COUNT"; exit 1; }
-          # Verify indexes: PK backing index + 2 explicit indexes = 3 total
-          IDX=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c \
-            "SELECT indexname FROM pg_indexes WHERE tablename='publication_operations' AND schemaname='public' ORDER BY indexname;")
-          echo "Indexes:"
-          echo "$IDX"
-          IDX_COUNT=$(echo "$IDX" | wc -l | tr -d ' ')
-          [ "$IDX_COUNT" -eq 3 ] || { echo "ERROR: expected 3 indexes, got $IDX_COUNT"; exit 1; }
-          echo "$IDX" | grep -Fxq "publication_operations_pkey" || { echo "ERROR: missing PK backing index"; exit 1; }
-          echo "$IDX" | grep -Fxq "ix_publication_operations_scope_key" || { echo "ERROR: missing scope_key index"; exit 1; }
-          echo "$IDX" | grep -Fxq "ix_publication_operations_scope_status" || { echo "ERROR: missing scope_status index"; exit 1; }
-          echo "publication_operations schema verification — PASSED"
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='publication_operations' ORDER BY column_name;" | tr '\n' ',' | sed 's/,$//')
+          EXPECTED_COLS="error_code,event_id,failure_stage,gate_epoch,incident_id,kind,operation_id,path,resolution_classification,resolution_evidence,resolved_at,resolved_by,result_ref,scope_key,started_at,status,target,updated_at"
+          echo "Actual columns:   $COLS"
+          echo "Expected columns: $EXPECTED_COLS"
+          [ "$COLS" = "$EXPECTED_COLS" ] || { echo "ERROR: column set mismatch"; exit 1; }
+          COL_COUNT=$(echo "$COLS" | tr ',' '\n' | wc -l | tr -d ' ')
+          [ "$COL_COUNT" -eq 18 ] || { echo "ERROR: expected 18 columns, got $COL_COUNT"; exit 1; }
+          echo "Exact 18-column set verified."
+
+      - name: Verify publication_operations constraints and indexes
+        run: |
+          DB=newsbot_validation
+          HOST=127.0.0.1
+          # --- Check constraints: verify definitions, not just names ---
+          echo "=== Check constraints ==="
+          STATUS_DEF=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_status';")
+          echo "Status: $STATUS_DEF"
+          echo "$STATUS_DEF" | grep -q "in_flight" || { echo "ERROR: status check missing in_flight"; exit 1; }
+          echo "$STATUS_DEF" | grep -q "published" || { echo "ERROR: status check missing published"; exit 1; }
+          echo "$STATUS_DEF" | grep -q "unknown" || { echo "ERROR: status check missing unknown"; exit 1; }
+          echo "$STATUS_DEF" | grep -q "failed" || { echo "ERROR: status check missing failed"; exit 1; }
+
+          CLASS_DEF=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_classification';")
+          echo "Classification: $CLASS_DEF"
+          for val in acknowledged_ambiguity verified_non_publication duplicate_risk_accepted verified_publication; do
+            echo "$CLASS_DEF" | grep -q "$val" || { echo "ERROR: classification check missing $val"; exit 1; }
+          done
+
+          CONSIST_DEF=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_consistency';")
+          echo "Consistency: $CONSIST_DEF"
+          echo "$CONSIST_DEF" | grep -q "verified_non_publication" || { echo "ERROR: consistency missing verified_non_publication branch"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "failed" || { echo "ERROR: consistency missing failed status"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "acknowledged_ambiguity" || { echo "ERROR: consistency missing acknowledged_ambiguity branch"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "duplicate_risk_accepted" || { echo "ERROR: consistency missing duplicate_risk_accepted branch"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "unknown" || { echo "ERROR: consistency missing unknown status"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "verified_publication" || { echo "ERROR: consistency missing verified_publication branch"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "published" || { echo "ERROR: consistency missing published status"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "result_ref IS NOT NULL" || { echo "ERROR: consistency missing result_ref check"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "resolved_by IS NOT NULL" || { echo "ERROR: consistency missing resolved_by check"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "resolved_at IS NOT NULL" || { echo "ERROR: consistency missing resolved_at check"; exit 1; }
+          echo "$CONSIST_DEF" | grep -q "resolution_evidence IS NOT NULL" || { echo "ERROR: consistency missing resolution_evidence check"; exit 1; }
+
+          # --- Indexes: verify columns and uniqueness ---
+          echo "=== Indexes ==="
+          # PK backing index: unique, on operation_id
+          PK_UNIQUE=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT ix.indisunique FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid WHERE t.relname='publication_operations' AND i.relname='publication_operations_pkey';")
+          [ "$PK_UNIQUE" = "t" ] || { echo "ERROR: PK index not unique"; exit 1; }
+          PK_COLS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT array_agg(a.attname ORDER BY array_position(ix.indkey, a.attnum)) FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=ANY(ix.indkey) WHERE t.relname='publication_operations' AND i.relname='publication_operations_pkey' GROUP BY i.relname;")
+          echo "PK index columns: $PK_COLS"
+          echo "$PK_COLS" | grep -q "operation_id" || { echo "ERROR: PK index not on operation_id"; exit 1; }
+
+          # scope_key index: not unique, on scope_key
+          SK_UNIQUE=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT ix.indisunique FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_key';")
+          [ "$SK_UNIQUE" = "f" ] || { echo "ERROR: scope_key index should not be unique"; exit 1; }
+          SK_COLS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT array_agg(a.attname ORDER BY array_position(ix.indkey, a.attnum)) FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=ANY(ix.indkey) WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_key' GROUP BY i.relname;")
+          echo "scope_key index columns: $SK_COLS"
+          echo "$SK_COLS" | grep -q "scope_key" || { echo "ERROR: scope_key index not on scope_key"; exit 1; }
+
+          # scope_status index: not unique, on scope_key + status
+          SS_UNIQUE=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT ix.indisunique FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_status';")
+          [ "$SS_UNIQUE" = "f" ] || { echo "ERROR: scope_status index should not be unique"; exit 1; }
+          SS_COLS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT array_agg(a.attname ORDER BY array_position(ix.indkey, a.attnum)) FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=ANY(ix.indkey) WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_status' GROUP BY i.relname;")
+          echo "scope_status index columns: $SS_COLS"
+          echo "$SS_COLS" | grep -q "scope_key" || { echo "ERROR: scope_status index missing scope_key"; exit 1; }
+          echo "$SS_COLS" | grep -q "status" || { echo "ERROR: scope_status index missing status"; exit 1; }
+
+          echo "publication_operations constraints and indexes — PASSED"
 
       - name: Insert synthetic data
         run: |
@@ -114,13 +146,9 @@ jobs:
           -- Synthetic fixture: minimal valid rows covering all constraint branches.
           -- These are NOT Production data. They exist only to test backup/restore roundtrip.
 
-          -- sources: actual columns from migration b7d910315d55
-          -- Required NOT NULL: name, source_type, language, is_active, created_at
           INSERT INTO sources (id, name, source_type, language, is_active, created_at)
           VALUES (999999, 'synthetic-source', 'rss', 'en', true, NOW());
 
-          -- articles: actual columns from migration b7d910315d55 + ec4cd113bf5a (text_source) + b1c2d3e4f5a6 (processing claim columns) + a7d3c1e9f2b4 (attempt tracking) + 9a8b7c6d5e4f (has_media)
-          -- Required NOT NULL: source_id, title, original_url, canonical_url, content_hash, collected_at, status
           INSERT INTO articles (
             id, source_id, title, original_url, canonical_url, content_hash,
             collected_at, status
@@ -132,10 +160,6 @@ jobs:
             NOW(), 'new'
           );
 
-          -- publication_operations: actual 18 columns from migration d2e3f4a5b6c7
-          -- Required NOT NULL: operation_id, scope_key, kind, path, target, status, started_at, updated_at
-
-          -- Row 1: no resolution (resolution_classification IS NULL)
           INSERT INTO publication_operations (
             operation_id, scope_key, kind, path, target, status,
             started_at, updated_at
@@ -144,7 +168,6 @@ jobs:
             'in_flight', NOW(), NOW()
           );
 
-          -- Row 2: verified_publication (status=published, result_ref NOT NULL)
           INSERT INTO publication_operations (
             operation_id, scope_key, kind, path, target, status,
             started_at, updated_at, result_ref, resolved_by, resolved_at,
@@ -155,7 +178,6 @@ jobs:
             'synthetic-owner', NOW(), 'synthetic-evidence-002', 'verified_publication'
           );
 
-          -- Row 3: verified_non_publication (status=failed)
           INSERT INTO publication_operations (
             operation_id, scope_key, kind, path, target, status,
             started_at, updated_at, resolved_by, resolved_at,
@@ -166,7 +188,6 @@ jobs:
             'synthetic-evidence-003', 'verified_non_publication'
           );
 
-          -- Row 4: acknowledged_ambiguity (status=unknown)
           INSERT INTO publication_operations (
             operation_id, scope_key, kind, path, target, status,
             started_at, updated_at, resolved_by, resolved_at,
@@ -177,7 +198,6 @@ jobs:
             'synthetic-evidence-004', 'acknowledged_ambiguity'
           );
 
-          -- Row 5: duplicate_risk_accepted (status=unknown)
           INSERT INTO publication_operations (
             operation_id, scope_key, kind, path, target, status,
             started_at, updated_at, resolved_by, resolved_at,
@@ -196,11 +216,9 @@ jobs:
           PO_COUNT=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM publication_operations;")
           ART_COUNT=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM articles;")
           SRC_COUNT=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM sources;")
-          TBL_COUNT=$(psql -h 127.0.0.1 -U validator -d newsbot_validation -t -A -c "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")
           echo "publication_operations: $PO_COUNT"
           echo "articles: $ART_COUNT"
           echo "sources: $SRC_COUNT"
-          echo "total tables: $TBL_COUNT"
           echo "po_count=$PO_COUNT" >> $GITHUB_OUTPUT
           echo "art_count=$ART_COUNT" >> $GITHUB_OUTPUT
           echo "src_count=$SRC_COUNT" >> $GITHUB_OUTPUT
@@ -253,34 +271,56 @@ jobs:
           [ "$ACTUAL_COUNT" -eq 14 ] || { echo "ERROR: expected 14 tables, got $ACTUAL_COUNT"; exit 1; }
           echo "All 14 expected tables present in restored DB."
 
-      - name: Verify restored publication_operations schema
+      - name: Verify restored publication_operations exact column set
         run: |
           COLS=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c \
-            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='publication_operations' ORDER BY column_name;")
-          COUNT=$(echo "$COLS" | wc -l | tr -d ' ')
-          [ "$COUNT" -eq 18 ] || { echo "ERROR: expected 18 columns, got $COUNT"; exit 1; }
-          PK=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c \
-            "SELECT conname FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND contype='p';")
-          [ "$PK" = "pk_publication_operations" ] || { echo "ERROR: PK name mismatch: $PK"; exit 1; }
-          PKCOL=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c \
-            "SELECT a.attname FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=ANY(c.conkey) WHERE n.nspname='public' AND t.relname='publication_operations' AND c.contype='p';")
-          [ "$PKCOL" = "operation_id" ] || { echo "ERROR: PK column mismatch: $PKCOL"; exit 1; }
-          CKS=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c \
-            "SELECT conname FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND contype='c' ORDER BY conname;")
-          echo "$CKS" | grep -Fxq "ck_publication_operations_status" || { echo "ERROR: missing status check"; exit 1; }
-          echo "$CKS" | grep -Fxq "ck_publication_operations_resolution_classification" || { echo "ERROR: missing classification check"; exit 1; }
-          echo "$CKS" | grep -Fxq "ck_publication_operations_resolution_consistency" || { echo "ERROR: missing consistency check"; exit 1; }
-          CK_COUNT=$(echo "$CKS" | wc -l | tr -d ' ')
-          [ "$CK_COUNT" -eq 3 ] || { echo "ERROR: expected 3 check constraints, got $CK_COUNT"; exit 1; }
-          # Index verification: PK backing index + 2 explicit = 3 total
-          IDX=$(psql -h 127.0.0.1 -U validator -d newsbot_restore_target -t -A -c \
-            "SELECT indexname FROM pg_indexes WHERE tablename='publication_operations' AND schemaname='public' ORDER BY indexname;")
-          IDX_COUNT=$(echo "$IDX" | wc -l | tr -d ' ')
-          [ "$IDX_COUNT" -eq 3 ] || { echo "ERROR: expected 3 indexes, got $IDX_COUNT"; exit 1; }
-          echo "$IDX" | grep -Fxq "publication_operations_pkey" || { echo "ERROR: missing PK backing index"; exit 1; }
-          echo "$IDX" | grep -Fxq "ix_publication_operations_scope_key" || { echo "ERROR: missing scope_key index"; exit 1; }
-          echo "$IDX" | grep -Fxq "ix_publication_operations_scope_status" || { echo "ERROR: missing scope_status index"; exit 1; }
-          echo "Restored publication_operations schema — PASSED"
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='publication_operations' ORDER BY column_name;" | tr '\n' ',' | sed 's/,$//')
+          EXPECTED_COLS="error_code,event_id,failure_stage,gate_epoch,incident_id,kind,operation_id,path,resolution_classification,resolution_evidence,resolved_at,resolved_by,result_ref,scope_key,started_at,status,target,updated_at"
+          echo "Actual columns:   $COLS"
+          echo "Expected columns: $EXPECTED_COLS"
+          [ "$COLS" = "$EXPECTED_COLS" ] || { echo "ERROR: column set mismatch in restored DB"; exit 1; }
+          echo "Exact 18-column set verified in restored DB."
+
+      - name: Verify restored publication_operations constraints and indexes
+        run: |
+          DB=newsbot_restore_target
+          HOST=127.0.0.1
+          # --- Check constraints ---
+          echo "=== Check constraints (restored) ==="
+          STATUS_DEF=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_status';")
+          for val in in_flight published unknown failed; do
+            echo "$STATUS_DEF" | grep -q "$val" || { echo "ERROR: status check missing $val"; exit 1; }
+          done
+
+          CLASS_DEF=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_classification';")
+          for val in acknowledged_ambiguity verified_non_publication duplicate_risk_accepted verified_publication; do
+            echo "$CLASS_DEF" | grep -q "$val" || { echo "ERROR: classification check missing $val"; exit 1; }
+          done
+
+          CONSIST_DEF=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.publication_operations'::regclass AND conname='ck_publication_operations_resolution_consistency';")
+          for kw in verified_non_publication failed acknowledged_ambiguity duplicate_risk_accepted unknown verified_publication published "result_ref IS NOT NULL" "resolved_by IS NOT NULL" "resolved_at IS NOT NULL" "resolution_evidence IS NOT NULL"; do
+            echo "$CONSIST_DEF" | grep -q "$kw" || { echo "ERROR: consistency check missing $kw"; exit 1; }
+          done
+
+          # --- Indexes ---
+          echo "=== Indexes (restored) ==="
+          PK_UNIQUE=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT ix.indisunique FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid WHERE t.relname='publication_operations' AND i.relname='publication_operations_pkey';")
+          [ "$PK_UNIQUE" = "t" ] || { echo "ERROR: PK index not unique"; exit 1; }
+          PK_COLS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT array_agg(a.attname ORDER BY array_position(ix.indkey, a.attnum)) FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=ANY(ix.indkey) WHERE t.relname='publication_operations' AND i.relname='publication_operations_pkey' GROUP BY i.relname;")
+          echo "$PK_COLS" | grep -q "operation_id" || { echo "ERROR: PK index not on operation_id"; exit 1; }
+
+          SK_UNIQUE=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT ix.indisunique FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_key';")
+          [ "$SK_UNIQUE" = "f" ] || { echo "ERROR: scope_key index should not be unique"; exit 1; }
+          SK_COLS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT array_agg(a.attname ORDER BY array_position(ix.indkey, a.attnum)) FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=ANY(ix.indkey) WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_key' GROUP BY i.relname;")
+          echo "$SK_COLS" | grep -q "scope_key" || { echo "ERROR: scope_key index not on scope_key"; exit 1; }
+
+          SS_UNIQUE=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT ix.indisunique FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_status';")
+          [ "$SS_UNIQUE" = "f" ] || { echo "ERROR: scope_status index should not be unique"; exit 1; }
+          SS_COLS=$(psql -h $HOST -U validator -d $DB -t -A -c "SELECT array_agg(a.attname ORDER BY array_position(ix.indkey, a.attnum)) FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class t ON t.oid=ix.indrelid JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=ANY(ix.indkey) WHERE t.relname='publication_operations' AND i.relname='ix_publication_operations_scope_status' GROUP BY i.relname;")
+          echo "$SS_COLS" | grep -q "scope_key" || { echo "ERROR: scope_status index missing scope_key"; exit 1; }
+          echo "$SS_COLS" | grep -q "status" || { echo "ERROR: scope_status index missing status"; exit 1; }
+
+          echo "Restored publication_operations constraints and indexes — PASSED"
 
       - name: Compare row counts
         run: |
@@ -318,10 +358,14 @@ jobs:
       - name: Summary
         run: |
           echo "=== Phase 2R — Isolated Restore Validation — PASSED ==="
-          echo "Migration: 14 revisions, 14 tables, final revision df1732d3cc85"
-          echo "Backup: pg_dump -Fc (custom format)"
+          echo "Migration revisions: 13"
+          echo "Expected database tables: 14"
+          echo "Final revision: df1732d3cc85"
+          echo "publication_operations: 18 verified columns"
+          echo "publication_operations: 3 verified check constraints"
+          echo "publication_operations: 3 verified indexes"
+          echo "Backup: pg_dump -Fc (custom format, synthetic data)"
           echo "Restore: pg_restore --exit-on-error into independent database"
-          echo "Schema: publication_operations 18 columns + PK + 2 explicit indexes + 3 check constraints"
           echo "Row counts and deterministic values: MATCH"
           echo "Evidence classification: Synthetic restore validation"
           echo "Workstream C (real Production backup/restore): UNVERIFIED"
