@@ -159,7 +159,7 @@ jobs:
             999999, 999999, 'Synthetic Article',
             'https://example.invalid/synthetic-article',
             'https://example.invalid/synthetic-article',
-            'synthetichash0000000000000000000000000000000000000000000000000000',
+            'synthetichash000000000000000000000000000000000000000000000000000',
             NOW(), 'new'
           );
 
