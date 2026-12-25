@@ -27,6 +27,7 @@ from app.publication_integration import (
     PublicationLedgerAdapter,
     classify_telegraph_failure,
     telegraph_content_hash,
+    telegraph_index_operation_id,
     telegraph_scope_key,
     telegraph_topic_create_operation_id,
 )
@@ -46,7 +47,6 @@ from app.reports.telegraph_client import (
     TelegraphPage,
     TelegraphRejectedError,
 )
-from app.reports.telegraph_pagination import part_layout_hash
 from app.reports.telegraph_report import (
     TELEGRAPH_COMPLETED,
     TELEGRAPH_PARTIAL,
@@ -705,10 +705,7 @@ async def test_published_ledger_path_without_existing_page_is_trusted(ledger_db)
     await _publish(session, FakeTelegraphClient(), items, ledger)
     published_path = session.row.topic_pages["ir"]["path"]
 
-    # Build the exact create identity for the same slot/topic/part/layout.
-    from app.reports.telegraph_pagination import plan_topic_parts
-    from app.reports.telegraph_report import build_item_block
-
+    # Build the stable create identity for the same slot/topic/part.
     title, nodes = build_topic_part(
         "ایران و آمریکا",
         REPORT_DATE,
@@ -718,14 +715,8 @@ async def test_published_ledger_path_without_existing_page_is_trusted(ledger_db)
         session.row.window_end,
         topic_key="ir",
     )
-    parts = plan_topic_parts(
-        items,
-        block_builder=build_item_block,
-        overhead_bytes=900,
-        topic="ایران و آمریکا",
-    )
     create_id = telegraph_topic_create_operation_id(
-        REPORT_DATE, SLOT_HOUR, "ir", 1, part_layout_hash(parts[0].items)
+        REPORT_DATE, SLOT_HOUR, "ir", 1
     )
     row = next(
         entry for entry in await _rows(ledger_db) if entry.operation_id == create_id
@@ -734,6 +725,63 @@ async def test_published_ledger_path_without_existing_page_is_trusted(ledger_db)
     assert json.loads(row.result_ref or "")["path"] == published_path
     assert json.loads(row.result_ref or "")["content_hash"] == telegraph_content_hash(
         title, nodes
+    )
+
+
+@pytest.mark.asyncio
+async def test_changed_content_after_lost_path_recovers_create_and_never_recreates(
+    ledger_db,
+):
+    """A published create stays the same identity when content changes.
+
+    The report row has lost the topic and index paths. The rerun must recover both
+    paths from the Ledger, edit the topic page for the new content, and send no new
+    create request.
+    """
+    ledger = _adapter(ledger_db)
+    session = _Session()
+    first_items = [_item(1, headline="خبر نخست")]
+    await _publish(session, FakeTelegraphClient(), first_items, ledger)
+    topic_path = session.row.topic_pages["ir"]["path"]
+    index_path = session.row.index_path
+
+    # The report row lost both paths after the API succeeded.
+    session.row.status = "telegraph_in_progress"
+    session.row.index_path = None
+    session.row.index_url = None
+    session.row.topic_pages["ir"]["parts"][0].update({"path": "", "url": ""})
+    session.row.topic_pages["ir"].update({"path": "", "url": ""})
+
+    # The report content changes, so layout and content hashes change too.
+    changed_items = first_items + [_item(2, headline="خبر دوم")]
+    retry = FakeTelegraphClient()
+    result = await _publish(session, retry, changed_items, ledger)
+
+    assert result["status"] == TELEGRAPH_COMPLETED
+    assert retry.created == []
+    assert [kind for kind, _target in retry.calls] == ["edit", "edit"]
+    assert [path for path, _title in retry.edited] == [topic_path, index_path]
+    assert session.row.topic_pages["ir"]["path"] == topic_path
+    assert session.row.index_path == index_path
+
+    rows = await _rows(ledger_db)
+    topic_creates = [
+        row
+        for row in rows
+        if row.kind == "telegraph_topic_create"
+    ]
+    index_creates = [
+        row
+        for row in rows
+        if row.kind == "telegraph_index_create"
+    ]
+    assert len(topic_creates) == 1
+    assert len(index_creates) == 1
+    assert topic_creates[0].operation_id == telegraph_topic_create_operation_id(
+        REPORT_DATE, SLOT_HOUR, "ir", 1
+    )
+    assert index_creates[0].operation_id == telegraph_index_operation_id(
+        REPORT_DATE, SLOT_HOUR, "create"
     )
 
 

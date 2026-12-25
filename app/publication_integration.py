@@ -324,9 +324,13 @@ def telegraph_topic_create_operation_id(
     slot_hour: int,
     topic_key: str,
     part: int,
-    layout_hash: str,
     destination: str = TELEGRAPH_DESTINATION,
 ) -> str:
+    """Stable create identity: content changes never start a second create.
+
+    The content fingerprint belongs in the published result evidence, not in the
+    identity. A lost report path must still resolve to the same Ledger operation.
+    """
     return make_ledger_key(
         "telegraph",
         report_date_fragment(report_date),
@@ -335,7 +339,6 @@ def telegraph_topic_create_operation_id(
         stable_fragment(topic_key),
         f"part:{int(part)}",
         "create",
-        stable_fragment(layout_hash, max_length=64),
         target_fragment(destination or TELEGRAPH_DESTINATION),
     )
 
@@ -370,20 +373,29 @@ def telegraph_index_operation_id(
     slot_hour: int,
     action: str,
     *,
-    content_hash: str,
+    content_hash: str | None = None,
     destination: str = TELEGRAPH_DESTINATION,
 ) -> str:
+    """Index create identity is stable per slot; edit identity tracks content.
+
+    ``content_hash`` is required for edits only. For creates it is evidence stored in
+    the result reference, never part of the operation identity.
+    """
     if action not in ("create", "edit"):
         raise ValueError(f"unknown Telegraph index action {action!r}")
-    return make_ledger_key(
+    if action == "edit" and not content_hash:
+        raise ValueError("Telegraph index edit requires content_hash")
+    parts: list[Any] = [
         "telegraph",
         report_date_fragment(report_date),
         f"{int(slot_hour):02d}",
         "index",
         action,
-        stable_fragment(content_hash, max_length=64),
-        target_fragment(destination or TELEGRAPH_DESTINATION),
-    )
+    ]
+    if action == "edit":
+        parts.append(stable_fragment(content_hash, max_length=64))
+    parts.append(target_fragment(destination or TELEGRAPH_DESTINATION))
+    return make_ledger_key(*parts)
 
 
 def telegraph_result_ref(

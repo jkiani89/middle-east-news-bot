@@ -1714,8 +1714,7 @@ async def publish_telegraph_report(
                         slot_hour,
                         key,
                         plan.part,
-                        part_hash,
-                        destination,
+                        destination=destination,
                     )
                     existing_create = await ledger.get_operation(create_operation_id)
                     if existing_create is not None and existing_create.status != STATUS_PUBLISHED:
@@ -2165,7 +2164,6 @@ async def publish_telegraph_report(
             rep_date,
             slot_hour,
             "create",
-            content_hash=index_hash,
             destination=destination,
         )
         index_edit_id = telegraph_index_operation_id(
@@ -2177,32 +2175,53 @@ async def publish_telegraph_report(
         )
         try:
             assert effective_client is not None
-            found = await _published_candidates([index_create_id, index_edit_id])
-            if found is not None:
-                operation_id, existing = found
-                rec_path, rec_url, _hash = parse_telegraph_result_ref(
-                    existing.result_ref, operation_id
+            existing_create = await ledger.get_operation(index_create_id)
+            if existing_create is not None and existing_create.status != STATUS_PUBLISHED:
+                raise OperationConflictError(
+                    f"operation_id {index_create_id!r} already exists with status "
+                    f"{existing_create.status!r}; reuse is rejected"
+                )
+            create_applied = False
+            if existing_create is not None:
+                # A published create is the stable index identity: recover its path
+                # first, then edit only when the content changed.
+                rec_path, rec_url, rec_hash = parse_telegraph_result_ref(
+                    existing_create.result_ref, index_create_id
                 )
                 if rec_path:
                     index_path = rec_path
                 if rec_url:
                     index_url = rec_url
+                create_applied = rec_hash == index_hash
+            if create_applied:
+                pass
             elif index_path:
-                index_page = await execute_ledgered_telegraph_call(
-                    ledger=ledger,
-                    operation_id=index_edit_id,
-                    scope_key=scope_key,
-                    kind="telegraph_index_edit",
-                    path="telegraph:editPage",
-                    target=destination,
-                    call=lambda: effective_client.edit_page(
-                        path=index_path, title=index_title, content=index_nodes
-                    ),
-                    content_hash=index_hash,
-                    fallback_path=index_path,
-                )
-                index_path = index_page.path or index_path
-                index_url = index_page.url or index_url
+                found = await _published_candidates([index_edit_id])
+                if found is not None:
+                    operation_id, existing = found
+                    rec_path, rec_url, _hash = parse_telegraph_result_ref(
+                        existing.result_ref, operation_id
+                    )
+                    if rec_path:
+                        index_path = rec_path
+                    if rec_url:
+                        index_url = rec_url
+                else:
+                    index_page = await execute_ledgered_telegraph_call(
+                        ledger=ledger,
+                        operation_id=index_edit_id,
+                        scope_key=scope_key,
+                        kind="telegraph_index_edit",
+                        path="telegraph:editPage",
+                        target=destination,
+                        call=lambda: effective_client.edit_page(
+                            path=index_path, title=index_title, content=index_nodes
+                        ),
+                        content_hash=index_hash,
+                        fallback_path=index_path,
+                    )
+                    index_path = index_page.path or index_path
+                    index_url = index_page.url or index_url
             else:
                 index_page = await execute_ledgered_telegraph_call(
                     ledger=ledger,
