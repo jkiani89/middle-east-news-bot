@@ -836,11 +836,24 @@ async def test_account_token_is_never_written_to_logs(caplog):
     ("failure", "expected"),
     [
         (httpx.TimeoutException("timeout"), TelegraphAmbiguousError),
-        (httpx.ConnectError("connection reset"), TelegraphAmbiguousError),
+        (httpx.ReadTimeout("read timeout"), TelegraphAmbiguousError),
+        (httpx.ConnectTimeout("connect timeout"), TelegraphAmbiguousError),
+        (httpx.ConnectError("dns failure"), TelegraphAmbiguousError),
+        (httpx.RemoteProtocolError("connection reset"), TelegraphAmbiguousError),
+        ("http_302", TelegraphAmbiguousError),
+        ("http_400", TelegraphRejectedError),
+        ("http_401", TelegraphRejectedError),
+        ("http_403", TelegraphRejectedError),
+        ("http_404", TelegraphRejectedError),
+        ("http_408", TelegraphAmbiguousError),
+        ("http_429", TelegraphAmbiguousError),
         ("http_500", TelegraphAmbiguousError),
+        ("http_503", TelegraphAmbiguousError),
         ("non_json", TelegraphAmbiguousError),
         ("unreadable", TelegraphAmbiguousError),
-        ("http_400", TelegraphRejectedError),
+        ("missing_ok", TelegraphAmbiguousError),
+        ("ok_non_bool", TelegraphAmbiguousError),
+        ("ok_true_no_result", TelegraphAmbiguousError),
         ("ok_false", TelegraphRejectedError),
     ],
 )
@@ -876,14 +889,19 @@ async def test_telegraph_error_classification(monkeypatch, failure, expected):
     exc = None
     if isinstance(failure, Exception):
         exc = failure
-    elif failure == "http_500":
-        response = _Response(500, {"ok": False})
+    elif failure.startswith("http_"):
+        status_code = int(failure.removeprefix("http_"))
+        response = _Response(status_code, {"ok": False})
     elif failure == "non_json":
         response = _Response(200, bad_json=True)
     elif failure == "unreadable":
         response = _Response(200, ["not", "a", "dict"])
-    elif failure == "http_400":
-        response = _Response(400, {"ok": False})
+    elif failure == "missing_ok":
+        response = _Response(200, {"result": {"path": "p1"}})
+    elif failure == "ok_non_bool":
+        response = _Response(200, {"ok": "true", "result": {"path": "p1"}})
+    elif failure == "ok_true_no_result":
+        response = _Response(200, {"ok": True})
     else:  # ok_false
         response = _Response(200, {"ok": False, "error": "REJECTED"})
 
@@ -934,3 +952,60 @@ async def test_valid_api_response_returns_result(monkeypatch):
     result = await client._call("getPage", path="p1")
 
     assert result == {"path": "p1"}
+
+
+def _fake_http(monkeypatch, body):
+    class _Response:
+        status_code = 200
+
+        def json(self):
+            return body
+
+    class _HttpClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None):  # noqa: ARG002
+            return _Response()
+
+    monkeypatch.setattr(
+        telegraph_client_module.httpx,
+        "AsyncClient",
+        lambda timeout=None: _HttpClient(),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"ok": True, "result": {}},
+        {"ok": True, "result": {"url": "https://telegra.ph/p1", "title": "t"}},
+        {
+            "ok": True,
+            "result": {"path": "", "url": "https://telegra.ph/p1", "title": "t"},
+        },
+    ],
+)
+async def test_create_page_without_a_page_path_is_ambiguous(monkeypatch, body):
+    _fake_http(monkeypatch, body)
+    client = TelegraphClient(access_token="stored-token-value")
+
+    with pytest.raises(TelegraphAmbiguousError):
+        await client.create_page("t", [{"tag": "p", "children": ["x"]}])
+
+
+@pytest.mark.asyncio
+async def test_edit_page_without_a_path_in_result_keeps_the_callers_path(monkeypatch):
+    _fake_http(monkeypatch, {"ok": True, "result": {}})
+    client = TelegraphClient(access_token="stored-token-value")
+
+    page = await client.edit_page(
+        "known-path", "t", [{"tag": "p", "children": ["x"]}]
+    )
+
+    assert page.path == "known-path"
+    assert page.url == "https://telegra.ph/known-path"
