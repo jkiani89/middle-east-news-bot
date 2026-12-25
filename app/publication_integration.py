@@ -431,9 +431,9 @@ def parse_telegraph_result_ref(
 def classify_telegraph_failure(exc: Exception) -> tuple[str, str, str]:
     """Map a Telegraph exception to a Ledger outcome.
 
-    Only an explicit API rejection (HTTP 4xx or ``ok=false``) is a confirmed
-    non-publication; every other failure stays ``unknown``. When in doubt, the outcome
-    is ambiguous.
+    Only an explicit API rejection (``ok=false``, including in an HTTP 4xx response)
+    is a confirmed non-publication; a bare 4xx without that body and every other
+    failure stay ``unknown``. When in doubt, the outcome is ambiguous.
     """
     error_code = type(exc).__name__[:100]
     if isinstance(exc, TelegraphRejectedError):

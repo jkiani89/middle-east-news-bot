@@ -922,6 +922,77 @@ async def test_telegraph_error_classification(monkeypatch, failure, expected):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"ok": True, "result": {"path": "p1"}},
+        {"ok": "false", "error": "EDGE_PROBE"},
+        {"result": {"path": "p1"}},
+        ["not", "a", "dict"],
+        "<html>gateway error</html>",
+    ],
+)
+async def test_4xx_without_a_telegraph_ok_false_body_is_ambiguous(monkeypatch, body):
+    class _Response:
+        status_code = 403
+
+        def json(self):
+            return body
+
+    class _HttpClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None):  # noqa: ARG002
+            return _Response()
+
+    def _build_http(timeout=None):  # noqa: ARG001
+        return _HttpClient()
+
+    monkeypatch.setattr(telegraph_client_module.httpx, "AsyncClient", _build_http)
+    client = TelegraphClient(access_token="stored-token-value")
+
+    with pytest.raises(TelegraphAmbiguousError):
+        await client._call("createPage")
+
+
+@pytest.mark.asyncio
+async def test_4xx_with_a_non_json_body_is_ambiguous(monkeypatch):
+    class _Response:
+        status_code = 404
+
+        def json(self):
+            raise ValueError("not json")
+
+    class _HttpClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None):  # noqa: ARG002
+            return _Response()
+
+    def _build_http(timeout=None):  # noqa: ARG001
+        return _HttpClient()
+
+    monkeypatch.setattr(telegraph_client_module.httpx, "AsyncClient", _build_http)
+    client = TelegraphClient(access_token="stored-token-value")
+
+    with pytest.raises(TelegraphAmbiguousError):
+        await client._call("createPage")
+
+    outcome, _error_code, _stage = classify_telegraph_failure(
+        TelegraphAmbiguousError("x")
+    )
+    assert outcome == STATUS_UNKNOWN
+
+
+@pytest.mark.asyncio
 async def test_valid_api_response_returns_result(monkeypatch):
     class _Response:
         status_code = 200

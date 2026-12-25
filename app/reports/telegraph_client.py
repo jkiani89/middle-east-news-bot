@@ -42,19 +42,23 @@ class TelegraphError(RuntimeError):
 class TelegraphAmbiguousError(TelegraphError):
     """The outcome is unknown: transport, 5xx, 408/429 or unreadable response.
 
-    Timeouts, connection resets, DNS/network failures, HTTP 5xx, HTTP 408/429,
-    non-2xx redirects, non-JSON or malformed JSON, and a success response with missing
-    fields all leave the outcome unknown. The request may have reached Telegraph and
-    taken effect. The Ledger records these failures as ``unknown`` and blocks the
-    scope; they are never treated as a clean rejection.
+    Timeouts, connection resets, DNS/network failures, HTTP 5xx, HTTP 408/429, a 4xx
+    response without a readable ``ok=false`` Telegraph body, non-2xx redirects,
+    non-JSON or malformed JSON, and a success response with missing fields all leave
+    the outcome unknown. The request may have reached Telegraph and taken effect.
+    The Ledger records these failures as ``unknown`` and blocks the scope; they are
+    never treated as a clean rejection.
     """
 
 
 class TelegraphRejectedError(TelegraphError):
     """Telegraph explicitly rejected the request before applying any change.
 
-    This covers HTTP 4xx other than 408/429 and an explicit ``ok=false`` JSON response.
-    Only these failures may become a confirmed Ledger ``failed`` outcome.
+    This covers an explicit ``ok=false`` JSON response, including one carried by an
+    HTTP 4xx response, and HTTP 4xx other than 408/429 whose body is a valid Telegraph
+    ``ok=false`` object. A 4xx from a proxy, gateway or any other layer without that
+    body stays ambiguous. Only these failures may become a confirmed Ledger
+    ``failed`` outcome.
     """
 
 
@@ -161,26 +165,41 @@ class TelegraphClient:
                 f"Telegraph {method} request failed: HTTP {status_code}"
             )
         # 408 (request timeout) and 429 (rate limited) are transient rejections whose
-        # processing outcome is not proven; treat them as ambiguous like 5xx. Every
-        # other 4xx is an explicit rejection of the request before it was applied.
+        # processing outcome is not proven; treat them as ambiguous like 5xx.
         if status_code in (408, 429):
             raise TelegraphAmbiguousError(
                 f"Telegraph {method} outcome is unknown: HTTP {status_code}"
             )
+        try:
+            body = response.json()
+        except ValueError as exc:
+            if 400 <= status_code < 500:
+                # A 4xx without a Telegraph JSON body may come from a proxy, gateway or
+                # other edge layer; it does not prove the request was not applied.
+                raise TelegraphAmbiguousError(
+                    f"Telegraph {method} returned HTTP {status_code} without a readable "
+                    "Telegraph error body"
+                ) from exc
+            raise TelegraphAmbiguousError(
+                f"Telegraph {method} returned a non-JSON body"
+            ) from exc
+
+        # Only a valid Telegraph ``ok=false`` object proves a rejection. A 4xx with
+        # any other body (edge page, ok=true, unreadable JSON) stays ambiguous.
         if 400 <= status_code < 500:
-            raise TelegraphRejectedError(
-                f"Telegraph {method} rejected the request: HTTP {status_code}"
+            if isinstance(body, dict) and body.get("ok") is False:
+                error = body.get("error")
+                raise TelegraphRejectedError(
+                    f"Telegraph {method} rejected the request: HTTP {status_code}: {error}"
+                )
+            raise TelegraphAmbiguousError(
+                f"Telegraph {method} returned HTTP {status_code} without a Telegraph "
+                "ok=false body"
             )
         if not 200 <= status_code < 300:
             raise TelegraphAmbiguousError(
                 f"Telegraph {method} returned an unexpected status: HTTP {status_code}"
             )
-        try:
-            body = response.json()
-        except ValueError as exc:
-            raise TelegraphAmbiguousError(
-                f"Telegraph {method} returned a non-JSON body"
-            ) from exc
 
         if not isinstance(body, dict):
             raise TelegraphAmbiguousError(
