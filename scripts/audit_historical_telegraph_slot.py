@@ -401,6 +401,23 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
     return result
 
 
+def _json_default(value: Any) -> Any:
+    """Explicit JSON serialization helper for non-native values.
+
+    ``datetime`` is checked before ``date`` because ``datetime`` is a subclass of
+    ``date``. Both are emitted as ISO 8601 strings. Any other unsupported value
+    raises ``TypeError`` instead of being silently coerced.
+    """
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    raise TypeError(
+        f"Object of type {type(value).__name__!r} is not JSON serializable"
+    )
+
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Read-only audit of one historical Telegraph slot")
     parser.add_argument("--report-date", required=True)
@@ -421,7 +438,7 @@ def main(argv=None) -> int:
         return 2
 
     summary = asyncio.run(audit(report_date, slot_hour, args.check_live))
-    print(json.dumps(summary, ensure_ascii=False, sort_keys=True, indent=2))
+    print(json.dumps(summary, ensure_ascii=False, sort_keys=True, indent=2, default=_json_default))
     return 0
 
 

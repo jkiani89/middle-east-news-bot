@@ -7,7 +7,8 @@ repair path tests are written.
 
 from __future__ import annotations
 
-from datetime import date
+import json
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -821,3 +822,33 @@ async def test_check_live_different_order_is_fail_closed(patched, monkeypatch):
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, True)
     assert summary["sufficient"] is False
     assert "live_index_topic_order_mismatch" in summary["reasons"]
+
+
+# ---------------------------------------------------------------------------
+# JSON serialization helper coverage
+# ---------------------------------------------------------------------------
+
+
+def test_json_default_datetime_with_timezone():
+    value = datetime(2026, 12, 28, 18, 38, 59, tzinfo=UTC)
+    assert audit_module._json_default(value) == value.isoformat()
+
+
+def test_json_default_date():
+    value = date(2026, 12, 28)
+    assert audit_module._json_default(value) == "2026-12-28"
+
+
+def test_json_default_rejects_unsupported():
+    with pytest.raises(TypeError):
+        audit_module._json_default(object())
+
+
+def test_main_json_output_contains_claimed_at(monkeypatch, capsys):
+    claimed = datetime(2026, 12, 28, 18, 38, 59, tzinfo=UTC)
+    monkeypatch.setattr(audit_module, "audit", AsyncMock(return_value={"slot": {"claimed_at": claimed}}))
+    rc = audit_module.main(["--report-date", "2026-12-28", "--slot-hour", "20"])
+    assert rc == 0
+    captured = capsys.readouterr().out
+    data = json.loads(captured)
+    assert data["slot"]["claimed_at"] == claimed.isoformat()
