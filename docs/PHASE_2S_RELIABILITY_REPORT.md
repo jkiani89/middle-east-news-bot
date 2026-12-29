@@ -1,13 +1,14 @@
 # Phase 2S — Critical Reliability Investigation & Remediation
 
-Status: **proposal for owner review (review round 2)**. No deployment, no merge, no
+Status: **proposal for owner review (review round 3)**. No deployment, no merge, no
 production write, no production migration, no publication-gate change, no
 Telegram/Telegraph test message.
 
-Review round 2 answers the owner's three open items: a claim before a repair, no duplicate
-admin report, and wider tests for the migration gate and the database failure path. The
-full suite is green: 1536 passed, 0 skipped, 0 failed with the local PostgreSQL 16.2
-server.
+Review round 2 answered the owner's three open items: a claim before a repair, no duplicate
+admin report, and wider tests for the migration gate and the database failure path. Review
+round 3 fixed two more things: a failed read of the stored Telegraph state no longer looks
+like a complete report, and the CI trigger list now names the manual run. The full suite is
+green: 1536 passed, 0 skipped, 0 failed with the local PostgreSQL 16.2 server.
 
 ## 1. Verified baseline
 
@@ -20,6 +21,8 @@ server.
 | Code commit of this phase (round 1) | `54e6565227281add7395b992f8013009f8da329d` |
 | Code commit of this phase (round 2) | `9a7968f098c75f802f3f41175007356a3588c54a` |
 | Verified final HEAD before this documentation commit | `521c4eb01c067a7ce76a19760d08fe314060969b` |
+| Round-3 fix commit | `b90d5da00878da6080a832d4a435650a389c42bf` |
+| Pull request for this phase | #45, head `b90d5da`, base `main` |
 | Open PR #44 | head `585219ab`, base `67bb9658` (`main`) — not changed by this phase |
 | Open PR #43 | head `d1c9f475`, base `67bb9658` — not changed by this phase |
 | Open PR #42 | head `a12968fb`, base `67bb9658` — not changed by this phase |
@@ -319,9 +322,11 @@ does not run for a push to a feature branch. Its other trigger is a manual run
 
 ## 8. Remaining risks and open items
 
-1. **R-09 approvals are recorded.** On 2026-12-29 the owner approved both test changes:
-   the restore-drill helper change (approved, then not needed and reverted) and the
-   `tests/test_event_matcher.py` contract change (approved).
+1. **R-09 approval is limited to one test change.** The owner approved one change on
+   2026-12-29: the `tests/test_event_matcher.py` contract change. A temporary change to the
+   restore-drill helper was made and then reverted, because it was not needed; it was never
+   an owner-approved test change and is not counted here. No other existing test was
+   changed, skipped or removed; the round-3 tests are additions only.
 2. **The 2026-12-28 20:00 slot is still half-published in production.** The patch stops
    recurrence and can self-heal any slot that is retried, but the scheduler only looks at
    due/recent slots. Repairing that specific historical slot needs one manual run
