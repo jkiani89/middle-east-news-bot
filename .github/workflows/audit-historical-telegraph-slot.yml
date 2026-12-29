@@ -38,10 +38,8 @@ jobs:
     timeout-minutes: 20
     env:
       APP_ENV: production
-      # Read-only audit credential only. Never use the writable DATABASE_URL here.
-      DATABASE_URL: ${{ secrets.AUDIT_DATABASE_URL }}
+      # TELEGRAPH_ENABLED is a non-secret variable.
       TELEGRAPH_ENABLED: ${{ vars.TELEGRAPH_ENABLED || 'true' }}
-      TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
       TIMEZONE: 'Asia/Tehran'
       REPORT_DATE: ${{ inputs.report_date }}
       SLOT_HOUR: ${{ inputs.slot_hour }}
@@ -61,7 +59,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Check required secrets (names only)
+      - name: Run read-only audit
+        # Secrets are scoped to this step only. No other step can read them.
+        env:
+          DATABASE_URL: ${{ secrets.AUDIT_DATABASE_URL }}
+          TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "${DATABASE_URL:-}" ]; then
@@ -72,17 +74,16 @@ jobs:
             echo "::error::Missing repository secret TELEGRAPH_ACCESS_TOKEN" >&2
             exit 1
           fi
-          echo "Required secrets are present (values are never printed)."
-
-      - name: Run read-only audit
-        run: |
-          set -euo pipefail
           args=(--report-date "$REPORT_DATE" --slot-hour "$SLOT_HOUR")
           if [ "$CHECK_LIVE" = "true" ]; then
             args+=(--check-live)
           fi
-          python scripts/audit_historical_telegraph_slot.py "${args[@]}" | tee audit_result.json
+          # JSON is written only to the file; it is not printed to the log.
+          python scripts/audit_historical_telegraph_slot.py "${args[@]}" > audit_result.json
 
+      # Artifact access limitation: GitHub Actions artifacts are downloadable by anyone
+      # with read access to this repository. There is no per-artifact ACL in upload-artifact.
+      # The audit JSON contains no secret values; only audit results are uploaded.
       - name: Upload audit JSON artifact
         if: success()
         uses: actions/upload-artifact@v4
