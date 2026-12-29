@@ -634,3 +634,38 @@ async def test_a_failed_repair_restores_the_published_slot(slot_table):
     row = slot_table[key]
     assert row["status"] == "published"      # original terminal state restored
     assert row["message_ids"] == [501]
+
+
+@pytest.mark.asyncio
+async def test_repair_keeps_every_id_of_a_multi_part_notification(slot_table):
+    """A repair restores the full message_ids array, not just the first stored id."""
+    key = (date(2026, 12, 28), 20)
+    slot_table[key] = {
+        "status": "published",
+        "claimed_at": None,
+        "message_ids": [21, 22, 23],
+        "telegram_status": "sent",
+    }
+
+    from types import SimpleNamespace as _NS
+
+    import app.scheduler.jobs as jobs_module
+
+    async def _row(session, report_date, slot_hour):
+        return _NS(status="telegraph_partial", telegram_status="sent", telegram_message_id=21)
+
+    with patch.object(jobs_module, "get_report_row", _row), \
+         patch.object(jobs_module, "mark_slot_published", new_callable=AsyncMock) as mark, \
+         patch("app.scheduler.jobs.generate_slot_bulletins", new_callable=AsyncMock) as gen, \
+         patch("app.scheduler.jobs.publish_telegraph_report", new_callable=AsyncMock) as telegraph, \
+         patch("app.scheduler.jobs.publish_report", new_callable=AsyncMock) as publish:
+        gen.return_value = (date(2026, 12, 28), _sections([_item(1, "ir", "ایران و آمریکا")]), "text", {"content_quality": "real"})
+        telegraph.return_value = _telegraph_result()
+
+        outcome = await publish_slot_briefing(
+            _FakeSession(), 20, None, dry_run=False, report_date=date(2026, 12, 28)
+        )
+
+    assert outcome["telegraph_status"] == "telegraph_completed"
+    assert publish.await_count == 0
+    assert mark.await_args.args[3] == [21, 22, 23]

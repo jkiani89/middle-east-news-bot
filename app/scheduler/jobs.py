@@ -576,11 +576,13 @@ async def publish_slot_briefing(
         logger.error("Skipping the Telegram notification for %s of %s: %s", label, rep_date, error)
     elif notification_already_sent:
         telegram_status = TELEGRAM_SENT
-        stored_id = getattr(stored_report, "telegram_message_id", None)
-        if stored_id:
-            message_ids = [int(stored_id)]
-        elif state.get("message_ids"):
-            message_ids = [int(value) for value in state["message_ids"] if value]
+        # Keep the whole delivery record. Only bulletin_slots holds every id of a
+        # multi-part notification; TelegraphReport keeps the first one only.
+        message_ids = [int(value) for value in (state.get("message_ids") or []) if value]
+        if not message_ids:
+            stored_id = getattr(stored_report, "telegram_message_id", None)
+            if stored_id:
+                message_ids = [int(stored_id)]
         logger.info(
             "Telegram notification for %s of %s was already sent; not sending it again.",
             label,
