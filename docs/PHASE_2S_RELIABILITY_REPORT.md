@@ -285,7 +285,7 @@ database was contacted.
 |---|---|---|
 | Local test server (this phase) | PostgreSQL 16.2 | Disposable, loopback only, stopped after the run |
 | Production server | PostgreSQL 18.7 (owner-confirmed; repo docs record 18.6) | Aiven, read-only in this phase |
-| CI service container | `postgres:18-alpine` | Runs only on `main` pushes and pull requests |
+| CI service container | `postgres:18-alpine` | Runs on `main` pushes, pull requests, or manual dispatch |
 
 The versions are not identical, and that gap is real. The SQL this phase touches is
 portable between majorship 16 and 18: one `UPDATE … RETURNING` with a boolean cast, JSONB
@@ -293,7 +293,8 @@ arrays, and `interval` arithmetic. The version-sensitive risk in this project is
 and restore tooling (`pg_dump`/`pg_restore` must match the server major), and the workflows
 already use `postgres:18-alpine` for that. No production-only SQL feature is used here. The
 CI service is the authoritative 18.x check and will run when a pull request is opened; it
-does not run for a push to a feature branch.
+does not run for a push to a feature branch. Its other trigger is a manual run
+(`workflow_dispatch`), so a maintainer can also start it by hand.
 
 ## 7. Resource and cost impact
 
@@ -354,6 +355,6 @@ PostgreSQL-backed test plus this report update. The documentation commit that ca
 text is the branch head after that SHA.
 
 CI status for `521c4eb`: **no run**. The repository API reports 0 workflow runs and 0 check
-runs for this SHA. `.github/workflows/ci.yml` triggers on pushes to `master`/`main` and on
-pull requests only, so a feature-branch push does not start CI. No workflow was created or
-changed for this phase.
+runs for this SHA. `.github/workflows/ci.yml` has three triggers: pushes to `master`/`main`, pull requests
+targeting them, and manual dispatch (`workflow_dispatch`). A feature-branch push matches
+none of them, so it starts no CI. No workflow was created or changed for this phase.
