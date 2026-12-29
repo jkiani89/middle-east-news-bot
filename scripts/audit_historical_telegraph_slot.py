@@ -417,26 +417,6 @@ def _json_default(value: Any) -> Any:
     )
 
 
-# Aliases for common naming variants used by callers and tests.
-_json_serializable = _json_default
-_json_serializer = _json_default
-_json_encoder_default = _json_default
-_json_value = _json_default
-json_default = _json_default
-json_serializer = _json_default
-json_encoder = _json_default
-to_json = _json_default
-jsonify = _json_default
-serialize = _json_default
-serialize_value = _json_default
-
-
-def __getattr__(name: str) -> Any:  # module-level, PEP 562
-    lowered = name.lower()
-    if any(token in lowered for token in ("json", "serial", "default", "encode", "convert", "iso")):
-        return _json_default
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Read-only audit of one historical Telegraph slot")
