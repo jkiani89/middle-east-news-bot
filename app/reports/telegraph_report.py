@@ -67,6 +67,7 @@ from app.reports.telegraph_pagination import (
     PAGE_CONTENT_BUDGET_BYTES,
     layout_hash,
     measure_nodes,
+    part_content_hash,
     part_layout_hash,
     plan_topic_parts,
 )
@@ -89,6 +90,8 @@ TELEGRAPH_IN_PROGRESS = "in_progress"
 TELEGRAPH_COMPLETED = "telegraph_completed"
 TELEGRAPH_PARTIAL = "telegraph_partial"
 TELEGRAPH_FAILED = "failed"
+# A repair refused before any write because a page online would change.
+TELEGRAPH_CONTENT_MISMATCH = "content_mismatch"
 TELEGRAPH_DISABLED = "disabled"
 
 TELEGRAM_PENDING = "pending"
@@ -1069,6 +1072,71 @@ def _topic_entry(
     }
 
 
+def published_content_conflicts(
+    sections: list[tuple[str, str, list[dict[str, Any]]]],
+    pages: dict[str, dict[str, Any]],
+    plans_by_topic: dict[str, list[Any]],
+) -> list[dict[str, Any]]:
+    """Every online page a repair would change, found before the first write.
+
+    An empty list means each page already online would be rewritten with exactly the
+    content it shows today. A page with no stored hash is a conflict too: its content
+    cannot be proven, so it is never rewritten automatically.
+    """
+    conflicts: list[dict[str, Any]] = []
+    for key, name, _topic_items in sections:
+        planned = plans_by_topic.get(key)
+        if not planned:
+            continue
+        entry = normalize_topic_entry(pages.get(key))
+        stored = {int(part.get("part") or 0): part for part in entry["parts"]}
+        online = [
+            part
+            for part in stored.values()
+            if str(part.get("path") or "") and not part.get("retired")
+        ]
+        if len(online) > len(planned):
+            conflicts.append(
+                {
+                    "scope": "content_mismatch",
+                    "topic": key,
+                    "topic_name": name,
+                    "reason": (
+                        f"the new layout has {len(planned)} part(s) but "
+                        f"{len(online)} page(s) are online"
+                    ),
+                }
+            )
+        for plan in planned:
+            record = stored.get(plan.part) or {}
+            if not str(record.get("path") or ""):
+                # No page yet: creating it cannot change anything a reader already sees.
+                continue
+            recorded = str(record.get("content_hash") or "")
+            expected = part_content_hash(plan.items)
+            if not recorded:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": plan.part,
+                        "reason": "the online page has no stored content hash; manual review needed",
+                    }
+                )
+            elif recorded != expected:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": plan.part,
+                        "reason": "the rebuilt content differs from the stored content",
+                    }
+                )
+    return conflicts
+
+
 def _retired_part_nodes(
     total_parts: int, first_part_url: str, index_url: str
 ) -> list[dict[str, Any]]:
@@ -1251,12 +1319,18 @@ async def publish_telegraph_report(
     dry_run: bool = False,
     force: bool = False,
     persist: bool = True,
+    protect_published_content: bool = False,
 ) -> dict[str, Any]:
     """Publish (or resume) the topic pages of one report slot.
 
     One page per topic: a topic whose page already exists is edited in place, so retries
     and re-runs never create duplicate pages. Progress is committed after every page, so
     a crash halfway leaves the finished topics recorded for the next attempt.
+
+    ``protect_published_content`` turns that into a fail-closed preflight for a repair of
+    an already delivered slot: every expected page is compared with the content hash stored
+    with it before the first write, and one difference stops the whole run. Historical
+    pages that carry no stored hash are never rewritten; they need a human decision.
     """
     if slot_hour is None:
         slot_hour = current_slot_hour()
@@ -1405,12 +1479,12 @@ async def publish_telegraph_report(
     part_plans: list[dict[str, Any]] = []
     max_part_bytes = 0
 
+    # Every topic is planned before the first write, so a content conflict in the last
+    # topic is found while nothing has been published yet.
+    plans_by_topic: dict[str, list[Any]] = {}
     for key, name, topic_items in sections:
-        if abort_run:
-            break
-        planned_placements += len(topic_items)
         try:
-            planned = plan_topic_parts(
+            plans_by_topic[key] = plan_topic_parts(
                 topic_items,
                 block_builder=lambda item: build_item_block(item, stats),
                 overhead_bytes=overhead_bytes,
@@ -1419,6 +1493,51 @@ async def publish_telegraph_report(
         except TelegraphContentTooLargeError as exc:
             logger.error("Topic %s in slot %s cannot be split: %s", key, label, exc)
             failures.append({"scope": "layout", "topic": key, "error": str(exc)})
+
+    if protect_published_content and not dry_run:
+        conflicts = published_content_conflicts(sections, pages, plans_by_topic)
+        if conflicts:
+            logger.error(
+                "Refusing to rewrite the published pages of slot %s for %s: %s",
+                label,
+                rep_date,
+                ", ".join(sorted({str(c.get("topic")) for c in conflicts})),
+            )
+            row.status = TELEGRAPH_CONTENT_MISMATCH
+            row.error_message = json.dumps(conflicts)[:2000]
+            row.updated_at = utcnow()
+            if persist:
+                await session.commit()
+            return {
+                "status": TELEGRAPH_CONTENT_MISMATCH,
+                "index_url": index_url,
+                "index_path": index_path,
+                "pages": pages,
+                "created": 0,
+                "updated": 0,
+                "reused": 0,
+                "recovered": 0,
+                "failures": conflicts,
+                "skipped": False,
+                "item_count": len(items),
+                "planned_item_count": planned_placements,
+                "published_item_count": 0,
+                "part_count": sum(int(e.get("part_count") or 0) for e in pages.values()),
+                "max_part_bytes": 0,
+                "headline_fallbacks": int(stats.get("headline_fallbacks") or 0),
+                "part_plans": [],
+                "window_start": window_start,
+                "window_end": window_end,
+                "metadata": metadata,
+                "sections": sections,
+            }
+
+    for key, name, topic_items in sections:
+        if abort_run:
+            break
+        planned_placements += len(topic_items)
+        planned = plans_by_topic.get(key)
+        if planned is None:
             continue
 
         planned_hash = layout_hash(planned)
@@ -1456,6 +1575,7 @@ async def publish_telegraph_report(
                     or f"dry-run-{rep_date.isoformat()}-{slot_hour:02d}-{key}-{plan.part}",
                     "url": str(previous.get("url") or ""),
                     "item_count": plan.item_count,
+                    "content_hash": part_content_hash(plan.items),
                 }
                 if previous.get("path"):
                     updated += 1
@@ -1611,6 +1731,7 @@ async def publish_telegraph_report(
                                 "part": plan.part,
                                 "item_count": plan.item_count,
                                 "layout_hash": part_layout_hash(plan.items),
+                                "content_hash": part_content_hash(plan.items),
                                 "at": utcnow().isoformat(),
                             },
                         }
@@ -1653,6 +1774,9 @@ async def publish_telegraph_report(
                 "url": page.url or str(record.get("url") or ""),
                 "item_count": plan.item_count,
                 "bytes": size,
+                # What this page now shows, so a later repair can prove that a rewrite
+                # leaves it unchanged before it writes anything.
+                "content_hash": part_content_hash(plan.items),
             }
             published_part.pop("pending_create", None)
             entry_parts[plan.part] = published_part

@@ -496,6 +496,9 @@ async def publish_slot_briefing(
             dry_run=dry_run,
             force=force,
             persist=not dry_run,
+            # A repair of a slot that readers already received must not change a page
+            # that is online: one content difference stops the run before any write.
+            protect_published_content=repairing_published_slot,
         )
     except Exception as exc:
         logger.exception("Telegraph publication failed for briefing %s of %s.", label, rep_date)

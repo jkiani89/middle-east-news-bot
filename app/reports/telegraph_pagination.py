@@ -92,6 +92,45 @@ def item_identity(item: dict[str, Any]) -> str:
     return "digest:" + hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
+# Fields that reach a published page. A change in any of them changes what a reader
+# sees, so they are what a content fingerprint must cover.
+RENDERED_ITEM_FIELDS = (
+    "event_id",
+    "article_id",
+    "headline_fa",
+    "headline_alt_fa",
+    "title",
+    "summary_fa",
+    "primary_source",
+    "primary_url",
+    "countries",
+    "actors",
+    "first_seen_at",
+    "collected_at",
+)
+
+
+def item_content_fingerprint(item: dict[str, Any]) -> dict[str, str]:
+    """The rendered part of one item, as stable text for hashing."""
+    return {
+        field: "" if item.get(field) is None else str(item.get(field))
+        for field in RENDERED_ITEM_FIELDS
+    }
+
+
+def part_content_hash(items: list[dict[str, Any]] | tuple[dict[str, Any], ...]) -> str:
+    """Fingerprint of the published content of one part: which items and what they say.
+
+    ``layout_hash`` answers "same news items, same order". This answers "same page text",
+    so a rewrite that would change what readers see is detectable before it happens.
+    """
+    payload = [item_content_fingerprint(item) for item in items]
+    digest = hashlib.sha1(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    )
+    return "sha1:" + digest.hexdigest()
+
+
 def layout_hash(parts: list[TopicPart]) -> str:
     """Fingerprint of a layout: which items, in which order, on which page."""
     payload = {
