@@ -176,14 +176,127 @@ async def test_no_online_topics_is_fail_closed(patched):
 async def test_clean_stored_state_is_sufficient_without_live(patched):
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
     assert summary["sufficient"] is True
+    assert summary["sufficient_scope"] == "structural_data_only"
+    assert summary["repair_eligible"] is True
     assert summary["reasons"] == []
 
 
 @pytest.mark.asyncio
-async def test_read_only_statement_is_executed(patched):
-    await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
-    # SessionLocal() returns the same instance? It is called once; capture by patching.
-    # Re-run with a tracked session to assert the read-only statement.
+async def test_already_complete_is_not_repair_eligible(patched):
+    patched.get_row.return_value = _row(_pages("ir"), status="telegraph_completed")
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is True
+    assert summary["repair_eligible"] is False
+
+
+@pytest.mark.asyncio
+async def test_strict_part_number_rejects_non_int(patched):
+    for bad in (True, 1.0, "1", 0, -1):
+        pages = {
+            "ir": {
+                "name_fa": "ir",
+                "url": "https://telegra.ph/ir",
+                "parts": [{"part": bad, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"}],
+            }
+        }
+        patched.get_row.return_value = _row(pages)
+        summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+        assert summary["sufficient"] is False, bad
+        assert "topic_pages_with_invalid_part_number" in summary["reasons"], bad
+
+
+@pytest.mark.asyncio
+async def test_duplicate_part_number_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-path-1", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path-2", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_part_number" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_one_healthy_part_does_not_hide_missing_path(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-path-1", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 2, "path": "", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_without_path" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_invalid_part_url_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [{"part": 1, "path": "ir-path", "url": "not-a-url", "content_hash": "sha1:abc"}],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_part_url" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_invalid_entry_url_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "ftp://bad",
+            "parts": [{"part": 1, "path": "ir-path", "url": "ftp://bad", "content_hash": "sha1:abc"}],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_without_url" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_empty_parts_structure_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "",
+            "parts": [],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_parts_structure" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_failed_status_is_not_repair_eligible(patched):
+    patched.get_row.return_value = _row(_pages("ir"), status="failed")
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    # failed is a known status, so structurally sufficient, but not repair-eligible.
+    assert summary["sufficient"] is True
+    assert summary["repair_eligible"] is False
+
+
+@pytest.mark.asyncio
+async def test_read_only_statement_is_executed(patched, monkeypatch):
     class _Tracked:
         def __init__(self):
             self.execute = AsyncMock(return_value=None)
@@ -195,17 +308,12 @@ async def test_read_only_statement_is_executed(patched):
             return False
 
     tracked = _Tracked()
-    patched2 = patched
-    import scripts.audit_historical_telegraph_slot as am
 
-    def factory():
-        return tracked
+    monkeypatch.setattr(audit_module, "SessionLocal", lambda: tracked)
+    monkeypatch.setattr(audit_module, "slot_status", patched.slot_status)
+    monkeypatch.setattr(audit_module, "get_report_row", patched.get_row)
 
-    patched2_slot = patched2.slot_status
-    am.SessionLocal = factory
-    am.slot_status = patched2_slot
-    am.get_report_row = patched2.get_row
-    await am._audit(REPORT_DATE, SLOT_HOUR, False)
+    await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
     assert tracked.execute.await_count >= 1
     first_call = tracked.execute.await_args_list[0]
     assert "READ ONLY" in str(first_call.args[0]).upper()

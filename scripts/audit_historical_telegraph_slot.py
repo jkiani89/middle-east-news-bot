@@ -7,6 +7,12 @@ whether the real production data is sufficient before any repair is attempted.
 
 Exit code 0 always (the result is in the JSON output); non-zero only on bad input
 or a connection failure.
+
+The ``sufficient`` field only describes structural data completeness. It is NOT a
+license to run a repair and does not prove content correctness. The separate
+``repair_eligible`` field is true only when ``sufficient`` holds AND the stored
+Telegraph status is ``telegraph_partial``. Failed, pending, in_progress and
+content_mismatch states are never treated as repair permission.
 """
 
 from __future__ import annotations
@@ -82,18 +88,26 @@ def topic_online_keys(pages: dict) -> list[str]:
 
 
 def _part_number(part: Any) -> int | None:
+    """Accept only a real positive ``int`` (never ``bool``, ``float`` or ``str``)."""
     if not isinstance(part, dict):
         return None
     raw = part.get("part")
-    if isinstance(raw, bool):
+    # ``type(...) is int`` deliberately excludes ``bool`` (a subclass of int) and
+    # rejects ``float``/``str`` even when they look numeric.
+    if type(raw) is not int:
         return None
-    try:
-        number = int(raw)
-    except (TypeError, ValueError):
+    if raw < 1:
         return None
-    if number < 1:
-        return None
-    return number
+    return raw
+
+
+def _valid_url(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    text_value = value.strip()
+    if not text_value or any(ch.isspace() for ch in text_value):
+        return False
+    return text_value.startswith("http://") or text_value.startswith("https://")
 
 
 async def _enforce_read_only(session) -> bool:
@@ -121,6 +135,8 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
                 "slot_hour": slot_hour,
                 "telegraph_row_present": False,
                 "sufficient": False,
+                "sufficient_scope": "structural_data_only",
+                "repair_eligible": False,
                 "reasons": ["database_not_read_only"],
             }
 
@@ -148,6 +164,8 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
     if row is None:
         reasons.append("no_telegraph_row")
         result["sufficient"] = False
+        result["sufficient_scope"] = "structural_data_only"
+        result["repair_eligible"] = False
         result["reasons"] = reasons
         return result
 
@@ -155,20 +173,49 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
     online_keys = topic_online_keys(pages)
 
     topics_with_invalid_part_number: list[str] = []
+    topics_with_missing_path: list[str] = []
+    topics_with_invalid_part_url: list[str] = []
+    topics_without_content_hash: list[str] = []
+    topics_with_invalid_parts_structure: list[str] = []
+
     for key, entry in pages.items():
-        parts = entry.get("parts") or []
+        parts = entry.get("parts")
+        if not isinstance(parts, list) or not parts:
+            topics_with_invalid_parts_structure.append(key)
+            parts = parts if isinstance(parts, list) else []
+
+        active_parts = [part for part in parts if isinstance(part, dict) and not part.get("retired")]
+
         numbers: list[int] = []
-        invalid = False
+        invalid_number = False
         for part in parts:
+            if not isinstance(part, dict):
+                invalid_number = True
+                continue
             number = _part_number(part)
             if number is None:
-                invalid = True
+                # Only non-retired parts require a valid number; retired parts are
+                # historical and may lack one. Still, a retired part with a number
+                # must not collide.
+                if not part.get("retired"):
+                    invalid_number = True
                 continue
             numbers.append(number)
         if len(numbers) != len(set(numbers)):
-            invalid = True
-        if invalid:
+            invalid_number = True
+        if invalid_number:
             topics_with_invalid_part_number.append(key)
+
+        if not active_parts or any(
+            not str(part.get("path") or "").strip() for part in active_parts
+        ):
+            topics_with_missing_path.append(key)
+        if any(not _valid_url(part.get("url")) for part in active_parts):
+            topics_with_invalid_part_url.append(key)
+        if any(
+            not str(part.get("content_hash") or "").strip() for part in active_parts
+        ):
+            topics_without_content_hash.append(key)
 
     result["telegraph"] = {
         "status": str(row.status or ""),
@@ -177,23 +224,14 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
         "index_path": str(row.index_path or ""),
         "topic_keys": list(pages.keys()),
         "online_topic_keys": online_keys,
-        "topics_without_content_hash": [
-            key
-            for key, entry in pages.items()
-            if any(
-                str(part.get("path") or "") and not part.get("retired") and not str(part.get("content_hash") or "")
-                for part in entry["parts"]
-            )
-        ],
+        "topics_without_content_hash": topics_without_content_hash,
         "topics_without_url": [
-            key for key, entry in pages.items() if not str(entry.get("url") or "")
+            key for key, entry in pages.items() if not _valid_url(entry.get("url"))
         ],
-        "topics_without_path": [
-            key
-            for key, entry in pages.items()
-            if not any(str(part.get("path") or "") for part in entry["parts"])
-        ],
+        "topics_without_path": topics_with_missing_path,
         "topics_with_invalid_part_number": topics_with_invalid_part_number,
+        "topics_with_invalid_part_url": topics_with_invalid_part_url,
+        "topics_with_invalid_parts_structure": topics_with_invalid_parts_structure,
     }
 
     if str(row.telegram_status or "") != TELEGRAM_SENT:
@@ -215,6 +253,10 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
         reasons.append("topic_pages_without_path")
     if topics_with_invalid_part_number:
         reasons.append("topic_pages_with_invalid_part_number")
+    if topics_with_invalid_part_url:
+        reasons.append("topic_pages_with_invalid_part_url")
+    if topics_with_invalid_parts_structure:
+        reasons.append("topic_pages_with_invalid_parts_structure")
 
     if check_live:
         live_info: dict = {"checked": True}
@@ -224,6 +266,8 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
             reasons.append("telegraph_token_missing")
             result["live_index"] = live_info
             result["sufficient"] = len(reasons) == 0
+            result["sufficient_scope"] = "structural_data_only"
+            result["repair_eligible"] = False
             result["reasons"] = reasons
             return result
 
@@ -286,6 +330,12 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
         result["live_index"] = live_info
 
     result["sufficient"] = len(reasons) == 0
+    # ``sufficient`` only describes structural data completeness. It is NOT a license
+    # to run a repair: a repair also needs a trustworthy slot/Telegram record and
+    # separate explicit authorization. Failed/pending/in_progress/content_mismatch
+    # states must never be treated as repair permission.
+    result["sufficient_scope"] = "structural_data_only"
+    result["repair_eligible"] = bool(result["sufficient"]) and str(row.status or "") == TELEGRAPH_PARTIAL
     result["reasons"] = reasons
     return result
 
