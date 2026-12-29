@@ -287,6 +287,87 @@ async def test_empty_parts_structure_is_fail_closed(patched):
 
 
 @pytest.mark.asyncio
+async def test_raw_parts_none_member_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                None,
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_parts_structure" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_raw_parts_string_member_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                "not-a-part",
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_parts_structure" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_raw_part_invalid_number_string_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [{"part": "invalid", "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"}],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_part_number" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_raw_empty_parts_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "",
+            "parts": [],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_parts_structure" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_raw_invalid_structure_does_not_crash(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [None, 42, {"part": "invalid"}],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert summary["reasons"]
+
+
+@pytest.mark.asyncio
 async def test_failed_status_is_not_repair_eligible(patched):
     patched.get_row.return_value = _row(_pages("ir"), status="failed")
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)

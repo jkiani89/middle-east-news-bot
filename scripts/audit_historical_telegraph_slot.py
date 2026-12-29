@@ -169,19 +169,65 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
         result["reasons"] = reasons
         return result
 
-    pages = {key: normalize_topic_entry(value) for key, value in (row.topic_pages or {}).items()}
+    raw_pages = row.topic_pages if isinstance(row.topic_pages, dict) else {}
+    pages: dict[str, Any] = {}
+    raw_invalid_structure: set[str] = set()
+    raw_invalid_part_number: set[str] = set()
+
+    for key, raw in raw_pages.items():
+        topic_key = str(key)
+        if not isinstance(raw, dict):
+            raw_invalid_structure.add(topic_key)
+            pages[topic_key] = {"name_fa": topic_key, "url": "", "parts": []}
+            continue
+
+        raw_parts = raw.get("parts", None)
+        invalid = False
+        if raw_parts is None:
+            # Legacy flat record: valid only when it carries a path or URL to
+            # upgrade into part 1.
+            if not (
+                str(raw.get("path") or "").strip()
+                or str(raw.get("url") or "").strip()
+            ):
+                invalid = True
+        elif not isinstance(raw_parts, list):
+            invalid = True
+        else:
+            if len(raw_parts) == 0:
+                invalid = True
+            for member in raw_parts:
+                if not isinstance(member, dict):
+                    invalid = True
+                    break
+                if not member.get("retired"):
+                    if _part_number(member) is None:
+                        invalid = True
+                        raw_invalid_part_number.add(topic_key)
+                        break
+
+        if invalid:
+            # Non-dict members, empty/non-list structures and legacy records with no
+            # path/URL are structural problems, not part-number problems.
+            if topic_key not in raw_invalid_part_number:
+                raw_invalid_structure.add(topic_key)
+            pages[topic_key] = {"name_fa": topic_key, "url": "", "parts": []}
+        else:
+            pages[topic_key] = normalize_topic_entry(raw)
+
     online_keys = topic_online_keys(pages)
 
-    topics_with_invalid_part_number: list[str] = []
     topics_with_missing_path: list[str] = []
     topics_with_invalid_part_url: list[str] = []
     topics_without_content_hash: list[str] = []
-    topics_with_invalid_parts_structure: list[str] = []
+    topics_with_invalid_parts_structure: list[str] = sorted(raw_invalid_structure)
+    topics_with_invalid_part_number: list[str] = sorted(raw_invalid_part_number)
 
     for key, entry in pages.items():
         parts = entry.get("parts")
         if not isinstance(parts, list) or not parts:
-            topics_with_invalid_parts_structure.append(key)
+            if key not in topics_with_invalid_parts_structure:
+                topics_with_invalid_parts_structure.append(key)
             parts = parts if isinstance(parts, list) else []
 
         active_parts = [part for part in parts if isinstance(part, dict) and not part.get("retired")]
@@ -203,7 +249,7 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
             numbers.append(number)
         if len(numbers) != len(set(numbers)):
             invalid_number = True
-        if invalid_number:
+        if invalid_number and key not in topics_with_invalid_part_number:
             topics_with_invalid_part_number.append(key)
 
         if not active_parts or any(
