@@ -545,6 +545,51 @@ async def test_completed_slot_with_a_stored_row_is_still_protected(slot_table):
 
 
 @pytest.mark.asyncio
+async def test_a_read_failure_never_treats_a_published_slot_as_complete(slot_table):
+    """A failed state read must surface, not look like "the report is complete"."""
+    key = (date(2026, 12, 28), 20)
+    slot_table[key] = {"status": "published", "claimed_at": None, "message_ids": [501], "telegram_status": "sent"}
+
+    import app.scheduler.jobs as jobs_module
+
+    async def _row(session, report_date, slot_hour):
+        raise RuntimeError("connection lost")
+
+    with patch.object(jobs_module, "get_report_row", _row), \
+         patch("app.scheduler.jobs.generate_slot_bulletins", new_callable=AsyncMock) as gen, \
+         patch("app.scheduler.jobs.publish_telegraph_report", new_callable=AsyncMock) as telegraph:
+        with pytest.raises(RuntimeError, match="connection lost"):
+            await publish_slot_briefing(
+                _FakeSession(), 20, None, dry_run=False, report_date=date(2026, 12, 28)
+            )
+
+    # The slot was not skipped: nothing was generated and no channel was touched.
+    assert gen.await_count == 0
+    assert telegraph.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_missing_row_still_skips_a_published_slot(slot_table):
+    """No stored row at all keeps the old skip behaviour; only read errors propagate."""
+    key = (date(2026, 12, 28), 20)
+    slot_table[key] = {"status": "published", "claimed_at": None, "message_ids": [501], "telegram_status": "sent"}
+
+    import app.scheduler.jobs as jobs_module
+
+    async def _row(session, report_date, slot_hour):
+        return None
+
+    with patch.object(jobs_module, "get_report_row", _row), \
+         patch("app.scheduler.jobs.generate_slot_bulletins", new_callable=AsyncMock) as gen:
+        outcome = await publish_slot_briefing(
+            _FakeSession(), 20, None, dry_run=False, report_date=date(2026, 12, 28)
+        )
+
+    assert outcome["skipped"] == "published"
+    assert gen.await_count == 0
+
+
+@pytest.mark.asyncio
 async def test_a_second_repair_cannot_run_while_the_first_is_claimed(slot_table):
     """The repair of a delivered slot is claimed, so two repairs cannot overlap."""
     key = (date(2026, 12, 28), 20)

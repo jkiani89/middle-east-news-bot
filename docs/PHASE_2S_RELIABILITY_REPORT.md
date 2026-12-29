@@ -6,7 +6,7 @@ Telegram/Telegraph test message.
 
 Review round 2 answers the owner's three open items: a claim before a repair, no duplicate
 admin report, and wider tests for the migration gate and the database failure path. The
-full suite is green: 1534 passed, 0 skipped, 0 failed with the local PostgreSQL 16.2
+full suite is green: 1536 passed, 0 skipped, 0 failed with the local PostgreSQL 16.2
 server.
 
 ## 1. Verified baseline
@@ -99,6 +99,17 @@ The two channels are stored independently (`TelegraphReport.status`,
 | complete slot protected | `published` + completed still returns `skipped: published` |
 | no parallel repair | `claim_slot(allow_published=True)` + timeout; a second repair returns `in_flight` |
 | no duplicate admin report | admin send is skipped when the notification was already sent |
+
+### Round-3 review: a read failure is not a missing record
+
+`_stored_telegraph_row` used to catch every read error and return `None`. Both call sites
+read `None` as "no record", and the published-slot guard turned that into "already
+delivered, skip". A database error therefore removed the broken slot from the repair path
+at the moment the repair was most needed. The helper now propagates the error. `None` again
+means only one thing: no row exists, and that keeps the old skip. The job wrapper already
+catches exceptions and records `failed` in `JobLog`, so the error is visible, not lost.
+Two tests cover both cases: `test_a_read_failure_never_treats_a_published_slot_as_complete`
+and `test_a_missing_row_still_skips_a_published_slot`.
 
 ## 3. Issue B — PostgreSQL transaction/session reliability
 
@@ -209,7 +220,7 @@ was replaced by the gate's own `exit 1`.
 ```bash
 python -m pytest tests/test_slot_bulletin.py tests/test_phase2s_reliability.py \
                  tests/test_migration_backup_gate.py -q
-# 52 passed, 1 warning in 17.19s
+# 54 passed, 1 warning in 13.68s
 
 python -m pytest -q tests/test_pipeline.py tests/test_pipeline_integration.py \
     tests/test_pipeline_resilience.py tests/test_event_matcher.py \
@@ -219,15 +230,15 @@ python -m pytest -q tests/test_pipeline.py tests/test_pipeline_integration.py \
 # 188 passed, 9 warnings in 16.09s
 
 python -m pytest -q            # foreground run
-# 1534 passed, 0 skipped, 0 failed in 83.43s
+# 1536 passed, 0 skipped, 0 failed in 80.21s
 
 python -m pytest -q --cov=app --cov-report=term-missing
-# TOTAL 8754 statements, 1157 missed, 87%
+# TOTAL 8750 statements, 1154 missed, 87%
 # app/processors/event_matcher.py  290  14  95%
 # app/processors/pipeline.py       697  52  93%
 # app/reports/daily_report.py      681  96  86%
-# app/scheduler/jobs.py            434 120  72%
-# 1534 passed, 0 skipped in 111.10s
+# app/scheduler/jobs.py            430 117  73%
+# 1536 passed, 0 skipped in 108.99s
 
 ruff check app/scheduler/jobs.py app/reports/daily_report.py \
            app/processors/event_matcher.py app/processors/pipeline.py \
@@ -256,7 +267,7 @@ PostgreSQL state: **executed on a disposable local server**.
 # PostgreSQL 16.2, loopback only, database newsbot_test, user newsbot
 $ postgres -D /tmp/pg2s -p 5432 -h 127.0.0.1
 $ python -m pytest -q -rs
-# 1534 passed, 0 skipped, 0 failed in 83.43s
+# 1536 passed, 0 skipped, 0 failed in 80.21s
 
 $ python -m pytest tests/test_bulletin_slots_pg.py -v
 # test_concurrent_slot_claim PASSED
@@ -342,7 +353,7 @@ does not run for a push to a feature branch. Its other trigger is a manual run
 ## 10. Verification still needed (owner approval)
 
 1. ~~PostgreSQL-backed run of the new tests~~ — done on a disposable local PostgreSQL
-   16.2 (1534 passed, 0 skipped).
+   16.2 (1536 passed, 0 skipped).
 2. One manual repair run for the 2026-12-28 20:00 slot, in a controlled window.
 3. A live check that the migration gate prints `kind=…` on the next real failure.
 
@@ -354,7 +365,9 @@ contains the round-1 fix, the round-2 review fixes, the message-id fix, and the
 PostgreSQL-backed test plus this report update. The documentation commit that carries this
 text is the branch head after that SHA.
 
-CI status for `521c4eb`: **no run**. The repository API reports 0 workflow runs and 0 check
+CI status for `521c4eb`: **no run** (superseded by the pull request run below). The repository API reports 0 workflow runs and 0 check
 runs for this SHA. `.github/workflows/ci.yml` has three triggers: pushes to `master`/`main`, pull requests
 targeting them, and manual dispatch (`workflow_dispatch`). A feature-branch push matches
-none of them, so it starts no CI. No workflow was created or changed for this phase.
+none of them, so it starts no CI. No workflow was created or changed for this phase. The branch is now open as pull request #45 into `main`; its pull
+request run `52530189711` passed every job (ruff 3.12/3.15, pytest 3.12/3.15 against
+`postgres:18-alpine`, docs check). Opening the pull request is not permission to merge.

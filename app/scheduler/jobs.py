@@ -367,17 +367,13 @@ _TELEGRAPH_DELIVERY_COMPLETE = frozenset({TELEGRAPH_COMPLETED, TELEGRAPH_DISABLE
 async def _stored_telegraph_row(
     session: AsyncSession, report_date: date, slot_hour: int
 ) -> Any | None:
-    """The stored per-slot channel row, or None when it does not exist/is unreadable."""
-    try:
-        return await get_report_row(session, report_date, slot_hour)
-    except Exception:  # noqa: BLE001 - a read failure must not mask the send outcome
-        logger.warning(
-            "Could not read the stored Telegraph state of slot %s for %s.",
-            slot_hour,
-            report_date,
-            exc_info=True,
-        )
-        return None
+    """The stored per-slot channel row, or None when no record exists.
+
+    A read failure is not the same as a missing record, so it is never swallowed here.
+    Turning it into None would make a published slot look complete and drop it from the
+    repair path exactly when the database is unhealthy.
+    """
+    return await get_report_row(session, report_date, slot_hour)
 
 
 async def publish_slot_briefing(
