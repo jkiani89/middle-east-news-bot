@@ -1192,6 +1192,50 @@ def content_digest(nodes: list[dict[str, Any]]) -> str:
     return "sha1:" + hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
+async def _index_conflict(
+    *,
+    client: Any | None,
+    index_path: str,
+    expected_nodes: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Compare the live index page with the index this run would write.
+
+    The index body is its list of topic and part links, so it is compared as a whole.
+    """
+    if not index_path:
+        return None
+    if client is None:
+        return {
+            "scope": "content_mismatch",
+            "topic": "index",
+            "reason": "no Telegraph client is available to verify the live index page",
+        }
+    try:
+        live_page = await client.get_page(index_path, return_content=True)
+    except Exception:  # noqa: BLE001 - an unreadable index is never assumed safe
+        return {
+            "scope": "content_mismatch",
+            "topic": "index",
+            "reason": "the live Telegraph index page could not be read for verification",
+        }
+    raw_live = live_page.get("content") if isinstance(live_page, dict) else None
+    live_nodes = _canonical_page_content(raw_live)
+    if not live_nodes:
+        return {
+            "scope": "content_mismatch",
+            "topic": "index",
+            "reason": "the live Telegraph index page has no readable content to compare",
+        }
+    expected = _canonical_page_content(expected_nodes) or []
+    if content_digest(live_nodes) != content_digest(expected):
+        return {
+            "scope": "content_mismatch",
+            "topic": "index",
+            "reason": "the live Telegraph index page differs from the content this run would write",
+        }
+    return None
+
+
 async def published_content_conflicts(
     sections: list[tuple[str, str, list[dict[str, Any]]]],
     pages: dict[str, dict[str, Any]],
@@ -1203,6 +1247,8 @@ async def published_content_conflicts(
     window_start: datetime,
     window_end: datetime,
     index_url: str,
+    index_path: str = "",
+    metadata: dict[str, Any] | None = None,
     stats: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Every online page a repair would change or cannot prove, found before any write.
@@ -1214,6 +1260,7 @@ async def published_content_conflicts(
     this run would write. Anything unreadable, unproven or different is a conflict.
     """
     conflicts: list[dict[str, Any]] = []
+    online_parts = 0
     for key, name, topic_items in sections:
         planned = plans_by_topic.get(key)
         if not planned:
@@ -1225,6 +1272,7 @@ async def published_content_conflicts(
             for part in stored.values()
             if str(part.get("path") or "") and not part.get("retired")
         ]
+        online_parts += len(online)
         if len(online) > len(planned):
             conflicts.append(
                 {
@@ -1332,6 +1380,47 @@ async def published_content_conflicts(
                         "reason": "the live Telegraph page differs from the content this run would write",
                     }
                 )
+    if online_parts == 0 and not index_path:
+        # Nothing is online: there is no published state to prove, so a repair must not
+        # treat an empty or synthetic record as a healthy historical slot.
+        conflicts.append(
+            {
+                "scope": "content_mismatch",
+                "topic": "index",
+                "reason": "no published page or index exists to verify for this slot",
+            }
+        )
+        return conflicts
+
+    if index_path:
+        # The index is compared with the index the *stored* pages describe, not with the
+        # one this run is about to write: a repair may legitimately add a missing topic,
+        # and that changes the index after the checks. A live index that differs from the
+        # historical one is a content change.
+        historical_sections: list[tuple[str, str, list[dict[str, Any]]]] = []
+        for key, entry in pages.items():
+            name = str(entry.get("name_fa") or key)
+            item_count = int(entry.get("published_item_count") or entry.get("item_count") or 0)
+            historical_sections.append(
+                (key, name, [{"event_id": f"stored:{key}:{index}"} for index in range(item_count)])
+            )
+        historical_sections.sort(key=lambda section: section[0])
+        _index_title, expected_index_nodes = build_index_page(
+            rep_date,
+            slot_hour,
+            historical_sections,
+            pages,
+            window_start,
+            window_end,
+            metadata or {},
+        )
+        index_conflict = await _index_conflict(
+            client=client,
+            index_path=index_path,
+            expected_nodes=expected_index_nodes,
+        )
+        if index_conflict is not None:
+            conflicts.append(index_conflict)
     return conflicts
 
 
@@ -1576,7 +1665,14 @@ async def publish_telegraph_report(
             "sections": [],
         }
 
-    row = await _get_or_create_row(session, rep_date, slot_hour) if persist else _new_row(rep_date, slot_hour)
+    if persist:
+        row = await _get_or_create_row(session, rep_date, slot_hour)
+    else:
+        # A read-only call (a dry run) inspects the stored historical row: its pages,
+        # paths and hashes are the very thing the preflight must verify. It never creates
+        # a row and never replaces a real one with an empty one.
+        stored_row = await get_report_row(session, rep_date, slot_hour)
+        row = stored_row if stored_row is not None else _new_row(rep_date, slot_hour)
 
     # A completed report is only skipped when its stored layout is the current one; a
     # record written by the trimming code (or by a run that left a part unrecorded) is
@@ -1703,6 +1799,8 @@ async def publish_telegraph_report(
             window_start=window_start,
             window_end=window_end,
             index_url=index_url,
+            index_path=index_path,
+            metadata=metadata,
             stats=stats,
         )
         if conflicts:

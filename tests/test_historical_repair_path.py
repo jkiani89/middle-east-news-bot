@@ -19,6 +19,7 @@ from scripts.repair_historical_telegraph import (
     EXIT_INCOMPLETE,
     EXIT_NO_SLOT_RECORD,
     EXIT_OK,
+    EXIT_TELEGRAPH_NOT_CONFIGURED,
     validate_target,
 )
 
@@ -60,6 +61,13 @@ def _slot_state(**overrides):
     values = {"status": "published", "message_ids": VALID_MSG_IDS}
     values.update(overrides)
     return values
+
+
+@pytest.fixture(autouse=True)
+def _telegraph_configured(monkeypatch):
+    """Every test starts with Telegraph switched on and a (fake) token present."""
+    monkeypatch.setattr(repair_module.settings, "telegraph_enabled", True)
+    monkeypatch.setattr(repair_module.settings, "telegraph_access_token", "test-token")
 
 
 @pytest.fixture
@@ -187,6 +195,59 @@ async def test_a_refused_claim_stops_the_repair(path):
     assert summary["claim"] == "in_flight"
     path.claim.assert_awaited_once()
     assert path.claim.await_args.kwargs["allow_published"] is True
+    path.publish.assert_not_awaited()
+
+
+# --- Telegraph configuration is checked before the claim -------------------------------
+
+
+@pytest.mark.asyncio
+async def test_telegraph_disabled_stops_before_any_claim(path, monkeypatch):
+    sessions: list[str] = []
+    monkeypatch.setattr(repair_module.settings, "telegraph_enabled", False)
+    monkeypatch.setattr(repair_module, "SessionLocal", lambda: sessions.append("session"))
+
+    code, summary = await repair_module.repair(REPORT_DATE, SLOT_HOUR, dry_run=False)
+
+    assert code == EXIT_TELEGRAPH_NOT_CONFIGURED
+    assert summary["status"] == "telegraph_disabled"
+    assert sessions == []
+    path.slot_status.assert_not_awaited()
+    path.get_row.assert_not_awaited()
+    path.claim.assert_not_awaited()
+    path.publish.assert_not_awaited()
+    path.mark_published.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_token_stops_before_any_claim(path, monkeypatch):
+    for token in ("", "   ", None):
+        sessions: list[str] = []
+        monkeypatch.setattr(repair_module.settings, "telegraph_access_token", token)
+        monkeypatch.setattr(
+            repair_module, "SessionLocal", lambda box=sessions: box.append("session")
+        )
+
+        code, summary = await repair_module.repair(REPORT_DATE, SLOT_HOUR, dry_run=False)
+
+        assert code == EXIT_TELEGRAPH_NOT_CONFIGURED
+        assert summary["status"] == "telegraph_token_missing"
+        assert sessions == []
+        path.claim.assert_not_awaited()
+        path.publish.assert_not_awaited()
+        path.mark_published.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_token_also_stops_a_dry_run(path, monkeypatch):
+    sessions: list[str] = []
+    monkeypatch.setattr(repair_module.settings, "telegraph_access_token", "")
+    monkeypatch.setattr(repair_module, "SessionLocal", lambda: sessions.append("session"))
+
+    code, _summary = await repair_module.repair(REPORT_DATE, SLOT_HOUR, dry_run=True)
+
+    assert code == EXIT_TELEGRAPH_NOT_CONFIGURED
+    assert sessions == []
     path.publish.assert_not_awaited()
 
 

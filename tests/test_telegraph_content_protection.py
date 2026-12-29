@@ -50,6 +50,7 @@ def _item(
 class _Session:
     def __init__(self, row):
         self.row = row
+        self.commits = 0
 
     async def scalar(self, _stmt):
         return self.row
@@ -58,7 +59,7 @@ class _Session:
         self.row = obj
 
     async def commit(self):
-        return None
+        self.commits += 1
 
 
 class _Client:
@@ -105,7 +106,7 @@ class _Client:
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
 
 
-async def _publish(session, client, items, *, protect: bool = False):
+async def _publish(session, client, items, *, protect: bool = False, dry_run: bool = False):
     return await publish_telegraph_report(
         session,
         report_date=REPORT_DATE,
@@ -114,6 +115,8 @@ async def _publish(session, client, items, *, protect: bool = False):
         items=items,
         metadata={"content_quality": "real"},
         protect_published_content=protect,
+        dry_run=dry_run,
+        persist=not dry_run,
     )
 
 
@@ -326,3 +329,124 @@ async def test_a_live_difference_in_the_last_topic_writes_nothing_anywhere():
     assert client.create_calls == 0
     assert client.edit_calls == 0
     assert {f["topic"] for f in result["failures"]} == {"ye"}
+
+
+# --- dry run must inspect the real stored row ----------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_reads_the_stored_row_and_keeps_its_pages():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    stored_hash = session.row.topic_pages["ir"]["parts"][0]["content_hash"]
+    commits_before = session.commits
+
+    client = _repair_client(session)
+    result = await _publish(session, client, items, protect=True, dry_run=True)
+
+    assert result["status"] == TELEGRAPH_COMPLETED
+    # The stored pages, paths and hashes were read, not replaced by an empty row.
+    assert result["pages"]["ir"]["parts"][0]["content_hash"] == stored_hash
+    assert result["pages"]["ir"]["parts"][0]["path"]
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    assert session.commits == commits_before
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_detects_a_live_difference_and_writes_nothing():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    path = session.row.topic_pages["ir"]["parts"][0]["path"]
+    commits_before = session.commits
+
+    client = _repair_client(session)
+    client.contents[path].append({"tag": "p", "children": ["تغییر بیرونی"]})
+    result = await _publish(session, client, items, protect=True, dry_run=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    assert session.commits == commits_before
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_without_stored_pages_is_not_a_success():
+    """An empty or synthetic record is not a healthy historical slot."""
+    session = _Session(_new_row(REPORT_DATE, SLOT_HOUR))
+    session.row.status = TELEGRAPH_PARTIAL
+    session.published_contents = {}
+    commits_before = session.commits
+
+    result = await _publish(session, _Client(), [_item(1, "خبر", topic_key="ir")], protect=True, dry_run=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert any("no published page" in f["reason"] for f in result["failures"])
+    assert session.commits == commits_before
+
+
+# --- index protection ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_edited_index_blocks_every_write():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    index_path = session.row.index_path
+
+    client = _repair_client(session)
+    client.contents[index_path].append({"tag": "p", "children": ["سطر افزوده به ایندکس"]})
+    result = await _publish(session, client, items, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    assert [f["topic"] for f in result["failures"]] == ["index"]
+    assert any("index page differs" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_index_stops_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    client = _repair_client(session)
+    client.unreadable.add(session.row.index_path)
+
+    result = await _publish(session, client, items, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.edit_calls == 0
+    assert any("index page could not be read" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_a_missing_index_is_created_only_after_the_preflight_passes():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    session.row.index_path = None
+    session.row.index_url = None
+
+    client = _repair_client(session)
+    result = await _publish(session, client, items, protect=True)
+
+    assert result["status"] == TELEGRAPH_COMPLETED
+    assert len(client.created) == 1  # the index only; no topic page was recreated
+    assert "گزارش" in client.created[0][1]
+
+
+@pytest.mark.asyncio
+async def test_a_conflict_in_the_last_topic_leaves_the_index_untouched():
+    items = [
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye"),
+    ]
+    session = await _stored_partial_slot(items)
+    yemen_path = session.row.topic_pages["ye"]["parts"][0]["path"]
+    client = _repair_client(session)
+    client.contents[yemen_path].append({"tag": "p", "children": ["دستکاری"]})
+
+    result = await _publish(session, client, items, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0

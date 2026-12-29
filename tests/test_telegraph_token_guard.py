@@ -15,6 +15,23 @@ from app.reports.telegraph_report import (
 )
 
 
+class _EmptySession:
+    """No stored row: the read-only call works on a fresh row.
+
+    ``persist=False`` now loads the stored historical row on purpose, so these tests name
+    a session with no row instead of an ``AsyncMock`` that would return a mock row.
+    """
+
+    async def scalar(self, _stmt):
+        return None
+
+    def add(self, _obj):
+        return None
+
+    async def commit(self):
+        return None
+
+
 @pytest.mark.asyncio
 async def test_production_without_a_token_refuses_to_create_an_account(monkeypatch):
     built: list[bool] = []
@@ -52,7 +69,7 @@ async def test_production_with_a_token_is_not_blocked(monkeypatch):
     client.ensure_token.return_value = "stored-token"
 
     result = await publish_telegraph_report(
-        AsyncMock(),
+        _EmptySession(),
         report_date=date(2026, 11, 14),
         slot_hour=8,
         client=client,
@@ -74,7 +91,7 @@ async def test_development_keeps_the_temporary_account_behaviour(monkeypatch):
     client.ensure_token.return_value = "temporary-token"
 
     result = await publish_telegraph_report(
-        AsyncMock(),
+        _EmptySession(),
         report_date=date(2026, 11, 14),
         slot_hour=8,
         client=client,

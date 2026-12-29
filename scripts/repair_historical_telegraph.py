@@ -32,6 +32,7 @@ env_file = ROOT_DIR / ".env"
 if env_file.is_file():
     load_dotenv(env_file)
 
+from app.config import settings  # noqa: E402
 from app.database.connection import SessionLocal, engine  # noqa: E402
 from app.reports.daily_report import (  # noqa: E402
     claim_slot,
@@ -58,6 +59,7 @@ EXIT_AMBIGUOUS_TELEGRAM = 4
 EXIT_CONTENT_MISMATCH = 5
 EXIT_INCOMPLETE = 6
 EXIT_CLAIM_REFUSED = 7
+EXIT_TELEGRAPH_NOT_CONFIGURED = 8
 
 
 def parse_report_date(raw: str | None) -> date:
@@ -111,6 +113,14 @@ async def repair(
     report_date: date, slot_hour: int, *, dry_run: bool
 ) -> tuple[int, dict]:
     """Run the controlled repair and return an exit code with a redacted summary."""
+    # Telegraph must be switched on and hold a token before anything is claimed or
+    # written. Otherwise the run would reach "disabled" after taking the claim and change
+    # stored state for no repair. This path never creates a Telegraph account.
+    if not settings.telegraph_enabled:
+        return EXIT_TELEGRAPH_NOT_CONFIGURED, {"status": "telegraph_disabled"}
+    if not str(settings.telegraph_access_token or "").strip():
+        return EXIT_TELEGRAPH_NOT_CONFIGURED, {"status": "telegraph_token_missing"}
+
     async with SessionLocal() as session:
         state = await slot_status(session, report_date, slot_hour)
         if not state:
