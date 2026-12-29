@@ -1259,7 +1259,9 @@ async def published_content_conflicts(
     caught too). An empty list means every online page is proven to show exactly the body
     this run would write. Anything unreadable, unproven or different is a conflict.
     """
-    conflicts: list[dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = _page_inventory_conflicts(
+        sections, pages, plans_by_topic
+    )
     online_parts = 0
     for key, name, topic_items in sections:
         planned = plans_by_topic.get(key)
@@ -1405,6 +1407,32 @@ async def published_content_conflicts(
                 (key, name, [{"event_id": f"stored:{key}:{index}"} for index in range(item_count)])
             )
         historical_sections.sort(key=lambda section: section[0])
+        reconstructed_order = [
+            key for key, _name, _items in sections if plans_by_topic.get(key)
+        ]
+        stored_order = [
+            key
+            for key in sorted(pages)
+            if any(
+                str(part.get("path") or "") and not part.get("retired")
+                for part in normalize_topic_entry(pages[key])["parts"]
+            )
+        ]
+        if (
+            reconstructed_order
+            and set(reconstructed_order) == set(stored_order)
+            and reconstructed_order != stored_order
+        ):
+            conflicts.append(
+                {
+                    "scope": "content_mismatch",
+                    "topic": "index",
+                    "reason": (
+                        "the reconstruction orders the topics differently from the "
+                        "stored index, so the rewritten index would reorder history"
+                    ),
+                }
+            )
         _index_title, expected_index_nodes = build_index_page(
             rep_date,
             slot_hour,
@@ -1421,6 +1449,224 @@ async def published_content_conflicts(
         )
         if index_conflict is not None:
             conflicts.append(index_conflict)
+    return conflicts
+
+
+def _stored_int(value: Any) -> int | None:
+    """A stored count as an int, or None when it is absent or not a number."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _stored_part_number(part: dict[str, Any]) -> int:
+    """A stored part number, or 0 when it is absent or not a number."""
+    number = _stored_int(part.get("part"))
+    return number if number and number > 0 else 0
+
+
+def _page_inventory_conflicts(
+    sections: list[tuple[str, str, list[dict[str, Any]]]],
+    pages: dict[str, dict[str, Any]],
+    plans_by_topic: dict[str, list[Any]],
+) -> list[dict[str, Any]]:
+    """Compare every stored online page with the pages this run would write.
+
+    Matching part counts prove nothing: part numbers, page paths and topic identities are
+    compared one by one. A stored page that the reconstruction does not expect is a
+    conflict even when it looks unrelated, because the repair would rewrite or retire a
+    page whose live content was never checked. A new topic that shares the display name of
+    a stored topic is ambiguous, because the new index could hide the stored one.
+    """
+    conflicts: list[dict[str, Any]] = []
+    expected: dict[str, tuple[str, set[int], int]] = {}
+    for key, name, topic_items in sections:
+        planned = plans_by_topic.get(key)
+        if not planned:
+            continue
+        expected[key] = (name, {int(plan.part) for plan in planned}, len(topic_items))
+
+    for key in sorted(expected):
+        name, numbers, item_count = expected[key]
+        if key not in pages:
+            clash = next(
+                (
+                    other
+                    for other, stored in pages.items()
+                    if str((stored or {}).get("name_fa") or "") == name
+                ),
+                None,
+            )
+            if clash is not None:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "reason": (
+                            f"the topic has no stored page but reuses the display name of "
+                            f"stored topic {clash}; the two cannot be told apart"
+                        ),
+                    }
+                )
+            # A genuinely new topic has no stored page, so creating it hides no history.
+            continue
+        entry = normalize_topic_entry(pages[key])
+        stored_name = str(entry.get("name_fa") or key)
+        if stored_name != name:
+            conflicts.append(
+                {
+                    "scope": "content_mismatch",
+                    "topic": key,
+                    "topic_name": name,
+                    "reason": (
+                        f"the stored topic name {stored_name!r} differs from the "
+                        "reconstructed topic name"
+                    ),
+                }
+            )
+        stored_planned = _stored_int(entry.get("planned_item_count"))
+        if stored_planned is None:
+            if _stored_int(entry.get("published_item_count")) != item_count:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "reason": (
+                            "the stored record has no planned item count, so the "
+                            "reconstructed item count cannot be proven equal"
+                        ),
+                    }
+                )
+        elif stored_planned != item_count:
+            conflicts.append(
+                {
+                    "scope": "content_mismatch",
+                    "topic": key,
+                    "topic_name": name,
+                    "reason": (
+                        f"the stored plan has {stored_planned} item(s) but the "
+                        f"reconstruction has {item_count}"
+                    ),
+                }
+            )
+
+    for key in sorted(pages):
+        entry = normalize_topic_entry(pages[key])
+        name = str(entry.get("name_fa") or key)
+        expected_parts = expected.get(key)
+        seen_numbers: dict[int, dict[str, Any]] = {}
+        path_owners: dict[str, int] = {}
+        for part in entry["parts"]:
+            number = _stored_part_number(part)
+            path = str(part.get("path") or "")
+            url = str(part.get("url") or "")
+            retired = bool(part.get("retired"))
+            if number == 0:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "reason": "a stored part has no valid part number",
+                    }
+                )
+                continue
+            if number in seen_numbers:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": number,
+                        "reason": f"part {number} is stored more than once",
+                    }
+                )
+                continue
+            if path and path in path_owners:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": number,
+                        "reason": (
+                            f"parts {path_owners[path]} and {number} point at the same "
+                            "Telegraph page"
+                        ),
+                    }
+                )
+                continue
+            seen_numbers[number] = part
+            if path:
+                path_owners[path] = number
+            if path and not url:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": number,
+                        "reason": "the stored online page has no URL",
+                    }
+                )
+            elif url and not path:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": number,
+                        "reason": "the stored page has a URL but no path to read it by",
+                    }
+                )
+            if path and not retired and not str(part.get("content_hash") or ""):
+                if expected_parts is not None and number in expected_parts[1]:
+                    # The per-part check reports the same page with its own message.
+                    continue
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": number,
+                        "reason": (
+                            "the stored online page has no content hash, so its live "
+                            "content cannot be proven equal"
+                        ),
+                    }
+                )
+                continue
+            if expected_parts is None:
+                if (path or url) and not retired:
+                    conflicts.append(
+                        {
+                            "scope": "content_mismatch",
+                            "topic": key,
+                            "topic_name": name,
+                            "part": number,
+                            "reason": (
+                                "a stored online topic page is absent from the "
+                                "reconstruction, so the new index would omit it"
+                            ),
+                        }
+                    )
+                continue
+            if path and number not in expected_parts[1]:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": number,
+                        "reason": (
+                            f"the reconstruction has no part {number}, so this stored "
+                            "page would be retired without a content check"
+                        ),
+                    }
+                )
     return conflicts
 
 
@@ -1716,13 +1962,6 @@ async def publish_telegraph_report(
     metadata.setdefault("window_start", window_start.isoformat())
     metadata.setdefault("window_end", window_end.isoformat())
 
-    row.window_start = window_start
-    row.window_end = window_end
-    row.status = TELEGRAPH_IN_PROGRESS
-    row.error_message = None
-    if persist:
-        await session.commit()
-
     sections = group_items_by_telegraph_topic(items)
     pages: dict[str, dict[str, Any]] = {
         key: normalize_topic_entry(value) for key, value in (row.topic_pages or {}).items()
@@ -1810,11 +2049,11 @@ async def publish_telegraph_report(
                 rep_date,
                 ", ".join(sorted({str(c.get("topic")) for c in conflicts})),
             )
+            # The slot is left exactly as stored: setting the status here and committing
+            # would record a state transition for a run that wrote nothing.
             row.status = TELEGRAPH_CONTENT_MISMATCH
             row.error_message = json.dumps(conflicts)[:2000]
             row.updated_at = utcnow()
-            if persist:
-                await session.commit()
             return {
                 "status": TELEGRAPH_CONTENT_MISMATCH,
                 "index_url": index_url,
@@ -1838,6 +2077,15 @@ async def publish_telegraph_report(
                 "metadata": metadata,
                 "sections": sections,
             }
+
+    # The in-progress marker is written only after the preflight proved that everything
+    # this run will touch is safe: a refused run must leave the stored slot unchanged.
+    row.window_start = window_start
+    row.window_end = window_end
+    row.status = TELEGRAPH_IN_PROGRESS
+    row.error_message = None
+    if persist:
+        await session.commit()
 
     for key, name, topic_items in sections:
         if abort_run:

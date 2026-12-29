@@ -450,3 +450,209 @@ async def test_a_conflict_in_the_last_topic_leaves_the_index_untouched():
     assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
     assert client.create_calls == 0
     assert client.edit_calls == 0
+
+
+def _add_stored_part(session, key, number, *, path, url=None, content=None, **extra):
+    """Put one more online page into the stored row, as a later or older publish would."""
+    session.row.topic_pages[key]["parts"].append(
+        {
+            "part": number,
+            "path": path,
+            "url": url or f"https://telegra.ph/{path}",
+            "item_count": 1,
+            "content_hash": "sha1:" + "0" * 40,
+            **extra,
+        }
+    )
+    if content is not None:
+        session.published_contents[path] = content
+    return path
+
+
+async def _refused(session, items, *, dry_run=False):
+    """Run a protected repair and return the result with the commit count before it."""
+    before = session.commits
+    client = _repair_client(session)
+    result = await _publish(session, client, items, protect=True, dry_run=dry_run)
+    return result, client, before
+
+
+def _assert_no_write(result, client, session, before):
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    # A refused run records nothing: no commit, so the slot keeps its stored state.
+    assert session.commits == before
+
+
+# --- Fix A: every stored online page is preflighted ----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_stored_second_part_the_reconstruction_drops_blocks_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    _add_stored_part(session, "ir", 2, path="cextra2", content=[{"tag": "p", "children": ["بخش دوم"]}])
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+    assert any(f.get("part") == 2 and "no part 2" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_a_stored_page_with_an_unexpected_part_number_blocks_the_repair():
+    """The page counts match, but the stored page is not the part the run would write."""
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    entry = session.row.topic_pages["ir"]
+    first = entry["parts"][0]
+    page = dict(first)
+    page["part"] = 2
+    page["path"] = "cunexpected2"
+    page["url"] = "https://telegra.ph/cunexpected2"
+    session.published_contents["cunexpected2"] = [{"tag": "p", "children": ["صفحه دوم"]}]
+    entry["parts"] = [page]
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+    assert any(f.get("part") == 2 for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_duplicate_stored_page_references_block_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    first_path = session.row.topic_pages["ir"]["parts"][0]["path"]
+    _add_stored_part(session, "ir", 2, path=first_path, content=[{"tag": "p", "children": ["تکراری"]}])
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+    assert any("point at the same Telegraph page" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_an_extra_stored_page_with_unreadable_content_blocks_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    _add_stored_part(session, "ir", 2, path="cunreadable")
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+
+
+@pytest.mark.asyncio
+async def test_an_extra_stored_page_with_a_changed_body_blocks_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    _add_stored_part(session, "ir", 2, path="cchanged", content=[{"tag": "p", "children": ["دستکاری"]}])
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_part_without_a_content_hash_blocks_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    _add_stored_part(session, "ir", 2, path="cnohash", content=[{"tag": "p", "children": ["بدون هش"]}])
+    session.row.topic_pages["ir"]["parts"][1].pop("content_hash")
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+    assert any("no content hash" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_a_stored_page_without_a_url_blocks_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    session.row.topic_pages["ir"]["parts"][0]["url"] = ""
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+    assert any("no URL" in f["reason"] for f in result["failures"])
+
+
+# --- Fix B: the reconstructed index cannot omit history -------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_stored_topic_missing_from_the_reconstruction_blocks_the_repair():
+    items = [
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye"),
+    ]
+    session = await _stored_partial_slot(items)
+
+    result, client, before = await _refused(session, [items[0]])
+
+    _assert_no_write(result, client, session, before)
+    assert any(
+        f["topic"] == "ye" and "absent from the reconstruction" in f["reason"]
+        for f in result["failures"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_new_topic_that_reuses_a_stored_topic_name_is_ambiguous():
+    items = [
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye"),
+    ]
+    session = await _stored_partial_slot(items)
+    # A stored topic keeps the name the reconstruction gives to a brand-new topic.
+    session.row.topic_pages["ye"]["name_fa"] = "سایر تحولات"
+
+    result, client, before = await _refused(
+        session, [items[0], _item(3, "خبر سوم", topic_key="xx")]
+    )
+
+    _assert_no_write(result, client, session, before)
+    assert any("cannot be told apart" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_a_stored_topic_with_incomplete_page_metadata_blocks_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    session.row.topic_pages["ir"]["parts"][0]["path"] = ""
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+    assert any("no path to read it by" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_an_item_count_difference_between_stored_and_reconstructed_blocks_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+
+    result, client, before = await _refused(
+        session, items + [_item(2, "خبر تازه", topic_key="ir")]
+    )
+
+    _assert_no_write(result, client, session, before)
+    assert any("stored plan has 1 item(s)" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_one_omitted_topic_blocks_the_repair_although_every_kept_page_matches():
+    items = [
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye"),
+    ]
+    session = await _stored_partial_slot(items)
+
+    result, client, before = await _refused(session, [items[0]], dry_run=True)
+
+    _assert_no_write(result, client, session, before)
+    topics = {f["topic"] for f in result["failures"]}
+    assert "ye" in topics
