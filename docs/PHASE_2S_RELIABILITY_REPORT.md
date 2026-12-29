@@ -247,14 +247,34 @@ ignored at entry. The probe showed `SigIgn: 0000000000000007` on the drill shell
 in the foreground, the same full suite is green (1510 passed). No test was changed; the
 temporary 8-second sleep experiment was reverted.
 
-PostgreSQL state: **not executed**. This machine has no PostgreSQL server, no Docker, and
-`sudo` is blocked ("no new privileges"), so a disposable local server could not be
-started. The 22 skipped tests are the PostgreSQL-backed ones; `tests/conftest.py` skips
-them when the database is unreachable. Two new tests narrow the gap without a server: one
-checks the `allow_published` parameter of the real `claim_slot`, and one runs a real
-SQLAlchemy `AsyncSession` over asyncpg against a refused loopback port and proves the
-session can roll back and be used again (no `PendingRollbackError`). They still do not
-replace the PostgreSQL run listed below.
+PostgreSQL state: **executed on a disposable local server**.
+
+```bash
+# PostgreSQL 16.2, loopback only, database newsbot_test, user newsbot
+$ postgres -D /tmp/pg2s -p 5432 -h 127.0.0.1
+$ python -m pytest -q -rs
+# 1534 passed, 0 skipped, 0 failed in 83.43s
+
+$ python -m pytest tests/test_bulletin_slots_pg.py -v
+# test_concurrent_slot_claim PASSED
+# test_published_slot_cannot_be_claimed_again PASSED
+# test_unique_constraint_protects_the_slot PASSED
+# test_published_slot_reopens_only_with_the_repair_override PASSED
+# 4 passed
+
+$ python -m pytest tests/test_daily_report_blocked_events_pg.py \
+                     tests/test_pipeline_detector_exception_pg.py \
+                     tests/test_postgres_adapter.py -q
+# (together with the slot file) 27 passed
+```
+
+The four PostgreSQL files run against real SQL and real asyncpg. The 22 tests that were
+skipped in round 1 now run. The new test
+`test_published_slot_reopens_only_with_the_repair_override` proves the repair claim on real
+SQL: a published slot refuses a normal claim, accepts `allow_published=True` when the
+previous claim is stale, keeps `message_ids = [7, 8]`, and refuses a second repair while
+the claim is live. The local server was loopback-only and is stopped; no production
+database was contacted.
 
 ## 7. Resource and cost impact
 
@@ -301,8 +321,8 @@ replace the PostgreSQL run listed below.
 
 ## 10. Verification still needed (owner approval)
 
-1. PostgreSQL-backed run of the new tests on a disposable database; the local sandbox
-   could not start one.
+1. ~~PostgreSQL-backed run of the new tests~~ — done on a disposable local PostgreSQL
+   16.2 (1534 passed, 0 skipped).
 2. One manual repair run for the 2026-12-28 20:00 slot, in a controlled window.
 3. A live check that the migration gate prints `kind=…` on the next real failure.
 
