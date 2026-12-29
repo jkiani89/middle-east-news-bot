@@ -528,7 +528,8 @@ async def test_check_live_reads_index_and_extracts_real_order(patched, monkeypat
     monkeypatch.setattr(tr, "_canonical_page_content", lambda raw: raw)
 
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, True)
-    assert summary["sufficient"] is True
+    assert summary["sufficient"] is False
+    assert "live_index_topic_order_mismatch" in summary["reasons"]
     assert summary["live_index"]["stored_order_from_live_index"] == ["ye", "ir"]
     client.get_page.assert_awaited_once()
     # No write endpoints were touched.
@@ -771,3 +772,52 @@ def test_main_success_with_mocked_audit(monkeypatch):
     monkeypatch.setattr(audit_module, "audit", AsyncMock(return_value={"ok": True}))
     rc = audit_module.main(["--report-date", "2026-12-28", "--slot-hour", "20"])
     assert rc == 0
+
+
+@pytest.mark.asyncio
+async def test_check_live_same_order_is_sufficient(patched, monkeypatch):
+    pages = _pages("ir", "ye")
+    patched.get_row.return_value = _row(pages)
+
+    live_nodes = [
+        {"tag": "p", "children": [{"tag": "a", "attrs": {"href": "https://telegra.ph/ir"}, "children": ["ir"]}]},
+        {"tag": "p", "children": [{"tag": "a", "attrs": {"href": "https://telegra.ph/ye"}, "children": ["ye"]}]},
+    ]
+
+    client = SimpleNamespace()
+    client.get_page = AsyncMock(return_value={"content": live_nodes})
+    import app.reports.telegraph_client as tc
+
+    monkeypatch.setattr(tc, "build_client", lambda: client)
+    import app.reports.telegraph_report as tr
+
+    monkeypatch.setattr(tr, "_canonical_page_content", lambda raw: raw)
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, True)
+    assert summary["sufficient"] is True
+    assert "live_index_topic_order_mismatch" not in summary["reasons"]
+    assert summary["live_index"]["stored_order_from_live_index"] == ["ir", "ye"]
+
+
+@pytest.mark.asyncio
+async def test_check_live_different_order_is_fail_closed(patched, monkeypatch):
+    pages = _pages("ir", "ye")
+    patched.get_row.return_value = _row(pages)
+
+    live_nodes = [
+        {"tag": "p", "children": [{"tag": "a", "attrs": {"href": "https://telegra.ph/ye"}, "children": ["ye"]}]},
+        {"tag": "p", "children": [{"tag": "a", "attrs": {"href": "https://telegra.ph/ir"}, "children": ["ir"]}]},
+    ]
+
+    client = SimpleNamespace()
+    client.get_page = AsyncMock(return_value={"content": live_nodes})
+    import app.reports.telegraph_client as tc
+
+    monkeypatch.setattr(tc, "build_client", lambda: client)
+    import app.reports.telegraph_report as tr
+
+    monkeypatch.setattr(tr, "_canonical_page_content", lambda raw: raw)
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, True)
+    assert summary["sufficient"] is False
+    assert "live_index_topic_order_mismatch" in summary["reasons"]

@@ -379,6 +379,8 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
                 live_info["unknown_live_links"] = unknown_links
                 if set(stored_order) != set(online_keys):
                     reasons.append("live_index_does_not_list_every_online_topic")
+                elif stored_order != online_keys:
+                    reasons.append("live_index_topic_order_mismatch")
                 if unknown_links:
                     reasons.append("live_index_has_unknown_topic_link")
                 if canonical is None:
