@@ -19,7 +19,7 @@ REPORT_DATE = date(2026, 12, 28)
 SLOT_HOUR = 20
 
 
-def _pages(*keys, missing_hash_for=(), missing_url_for=(), missing_path_for=()):
+def _pages(*keys, missing_hash_for=(), missing_url_for=(), missing_path_for=(), bad_part_for=()):
     pages = {}
     for key in keys:
         parts = [{"part": 1, "path": f"{key}-path", "url": f"https://telegra.ph/{key}", "content_hash": "sha1:abc"}]
@@ -31,6 +31,8 @@ def _pages(*keys, missing_hash_for=(), missing_url_for=(), missing_path_for=()):
         if key in missing_url_for:
             entry["url"] = ""
             parts[0]["url"] = ""
+        if key in bad_part_for:
+            parts[0]["part"] = 0
         pages[key] = entry
     return pages
 
@@ -56,16 +58,21 @@ def patched(monkeypatch):
     mocks.get_row = AsyncMock(return_value=_row(_pages("ir", "ye")))
     monkeypatch.setattr(audit_module, "slot_status", mocks.slot_status)
     monkeypatch.setattr(audit_module, "get_report_row", mocks.get_row)
-    # SessionLocal must be callable and async-context-manageable.
+
     class _Ctx:
+        def __init__(self):
+            self.execute = AsyncMock(return_value=None)
+
         async def __aenter__(self):
-            return object()
+            return self
 
         async def __aexit__(self, *exc):
             return False
 
     monkeypatch.setattr(audit_module, "SessionLocal", lambda: _Ctx())
     mocks.build_client = None
+    # Default token present so check-live tests can run unless overridden.
+    monkeypatch.setattr(audit_module.settings, "telegraph_access_token", "token-123")
     return mocks
 
 
@@ -110,6 +117,14 @@ async def test_telegram_status_not_sent_is_fail_closed(patched):
 
 
 @pytest.mark.asyncio
+async def test_unknown_telegraph_status_is_fail_closed(patched):
+    patched.get_row.return_value = _row(_pages("ir"), status="mystery_status")
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "unknown_telegraph_status" in summary["reasons"]
+
+
+@pytest.mark.asyncio
 async def test_missing_index_path_is_fail_closed(patched):
     patched.get_row.return_value = _row(_pages("ir"), index_path="")
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
@@ -142,9 +157,15 @@ async def test_topic_without_path_is_fail_closed(patched):
 
 
 @pytest.mark.asyncio
+async def test_topic_with_invalid_part_number_is_fail_closed(patched):
+    patched.get_row.return_value = _row(_pages("ir", bad_part_for={"ir"}))
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_part_number" in summary["reasons"]
+
+
+@pytest.mark.asyncio
 async def test_no_online_topics_is_fail_closed(patched):
-    patched.get_row.return_value = _row(_pages("ir", missing_path_for={"ir"}))
-    # Force the online set to be empty by also dropping url.
     patched.get_row.return_value = _row({"ir": {"name_fa": "ir", "url": "", "parts": [{"part": 1, "path": "", "content_hash": "sha1:x"}]}})
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
     assert summary["sufficient"] is False
@@ -159,27 +180,68 @@ async def test_clean_stored_state_is_sufficient_without_live(patched):
 
 
 @pytest.mark.asyncio
+async def test_read_only_statement_is_executed(patched):
+    await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    # SessionLocal() returns the same instance? It is called once; capture by patching.
+    # Re-run with a tracked session to assert the read-only statement.
+    class _Tracked:
+        def __init__(self):
+            self.execute = AsyncMock(return_value=None)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    tracked = _Tracked()
+    patched2 = patched
+    import scripts.audit_historical_telegraph_slot as am
+
+    def factory():
+        return tracked
+
+    patched2_slot = patched2.slot_status
+    am.SessionLocal = factory
+    am.slot_status = patched2_slot
+    am.get_report_row = patched2.get_row
+    await am._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert tracked.execute.await_count >= 1
+    first_call = tracked.execute.await_args_list[0]
+    assert "READ ONLY" in str(first_call.args[0]).upper()
+
+
+@pytest.mark.asyncio
+async def test_check_live_token_missing_fails_closed(patched, monkeypatch):
+    monkeypatch.setattr(audit_module.settings, "telegraph_access_token", "")
+    import app.reports.telegraph_client as tc
+
+    build_mock = AsyncMock()
+    monkeypatch.setattr(tc, "build_client", build_mock)
+    patched.get_row.return_value = _row(_pages("ir"))
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, True)
+    assert summary["sufficient"] is False
+    assert "telegraph_token_missing" in summary["reasons"]
+    build_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_check_live_reads_index_and_extracts_real_order(patched, monkeypatch):
     pages = _pages("ir", "ye")
     patched.get_row.return_value = _row(pages)
 
-    # Live index lists topics in the order ye, ir (the reverse of insertion order).
     live_nodes = [
         {"tag": "p", "children": [{"tag": "a", "attrs": {"href": "https://telegra.ph/ye"}, "children": ["ye"]}]},
         {"tag": "p", "children": [{"tag": "a", "attrs": {"href": "https://telegra.ph/ir"}, "children": ["ir"]}]},
     ]
 
     client = SimpleNamespace()
-    client.ensure_token = AsyncMock()
     client.get_page = AsyncMock(return_value={"content": live_nodes})
-    monkeypatch.setattr(audit_module, "build_client", lambda: client, raising=False)
-
-    # build_client is imported inside _audit; patch the source module attribute.
     import app.reports.telegraph_client as tc
 
     monkeypatch.setattr(tc, "build_client", lambda: client)
 
-    # _canonical_page_content is imported inside _audit from telegraph_report.
     import app.reports.telegraph_report as tr
 
     monkeypatch.setattr(tr, "_canonical_page_content", lambda raw: raw)
@@ -188,7 +250,11 @@ async def test_check_live_reads_index_and_extracts_real_order(patched, monkeypat
     assert summary["sufficient"] is True
     assert summary["live_index"]["stored_order_from_live_index"] == ["ye", "ir"]
     client.get_page.assert_awaited_once()
-    client.ensure_token.assert_awaited_once()
+    # No write endpoints were touched.
+    assert not hasattr(client, "create_page") or client.create_page.call_count == 0
+    assert not hasattr(client, "edit_page") or client.edit_page.call_count == 0
+    assert not hasattr(client, "create_account") or client.create_account.call_count == 0
+    assert not hasattr(client, "ensure_token") or client.ensure_token.call_count == 0
 
 
 @pytest.mark.asyncio
@@ -196,13 +262,11 @@ async def test_check_live_incomplete_index_is_fail_closed(patched, monkeypatch):
     pages = _pages("ir", "ye")
     patched.get_row.return_value = _row(pages)
 
-    # Only one of the two stored topics appears in the live index.
     live_nodes = [
         {"tag": "p", "children": [{"tag": "a", "attrs": {"href": "https://telegra.ph/ir"}, "children": ["ir"]}]},
     ]
 
     client = SimpleNamespace()
-    client.ensure_token = AsyncMock()
     client.get_page = AsyncMock(return_value={"content": live_nodes})
     import app.reports.telegraph_client as tc
 
@@ -227,7 +291,6 @@ async def test_check_live_unknown_link_is_fail_closed(patched, monkeypatch):
     ]
 
     client = SimpleNamespace()
-    client.ensure_token = AsyncMock()
     client.get_page = AsyncMock(return_value={"content": live_nodes})
     import app.reports.telegraph_client as tc
 
@@ -247,7 +310,6 @@ async def test_check_live_unreadable_index_is_fail_closed(patched, monkeypatch):
     patched.get_row.return_value = _row(pages)
 
     client = SimpleNamespace()
-    client.ensure_token = AsyncMock()
     client.get_page = AsyncMock(return_value={"content": None})
     import app.reports.telegraph_client as tc
 
@@ -281,10 +343,13 @@ async def test_check_live_exception_is_fail_closed(patched, monkeypatch):
     patched.get_row.return_value = _row(pages)
 
     client = SimpleNamespace()
-    client.ensure_token = AsyncMock(side_effect=RuntimeError("boom"))
+    client.get_page = AsyncMock(side_effect=RuntimeError("boom"))
     import app.reports.telegraph_client as tc
 
     monkeypatch.setattr(tc, "build_client", lambda: client)
+    import app.reports.telegraph_report as tr
+
+    monkeypatch.setattr(tr, "_canonical_page_content", lambda raw: raw)
 
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, True)
     assert summary["sufficient"] is False
@@ -295,6 +360,5 @@ async def test_check_live_exception_is_fail_closed(patched, monkeypatch):
 async def test_already_complete_is_reported_but_still_sufficient(patched):
     patched.get_row.return_value = _row(_pages("ir"), status="telegraph_completed")
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
-    # Already complete means a repair has nothing to do; the data is still sufficient.
     assert summary.get("already_complete") is True
     assert summary["sufficient"] is True

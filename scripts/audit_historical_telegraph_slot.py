@@ -28,23 +28,47 @@ env_file = ROOT_DIR / ".env"
 if env_file.is_file():
     load_dotenv(env_file)
 
+from typing import Any  # noqa: E402
+
+from sqlalchemy import text  # noqa: E402
+
+from app.config import settings  # noqa: E402
 from app.database.connection import SessionLocal, engine  # noqa: E402
 from app.reports.daily_report import report_slot_hours, slot_status  # noqa: E402
 from app.reports.telegraph_report import (  # noqa: E402
     TELEGRAM_SENT,
+    TELEGRAPH_COMPLETED,
+    TELEGRAPH_CONTENT_MISMATCH,
+    TELEGRAPH_DISABLED,
+    TELEGRAPH_FAILED,
+    TELEGRAPH_IN_PROGRESS,
+    TELEGRAPH_PARTIAL,
+    TELEGRAPH_PENDING,
     get_report_row,
     normalize_topic_entry,
 )
 
+_KNOWN_TELEGRAPH_STATUSES = frozenset(
+    {
+        TELEGRAPH_PENDING,
+        TELEGRAPH_IN_PROGRESS,
+        TELEGRAPH_COMPLETED,
+        TELEGRAPH_PARTIAL,
+        TELEGRAPH_FAILED,
+        TELEGRAPH_CONTENT_MISMATCH,
+        TELEGRAPH_DISABLED,
+    }
+)
+
 
 def parse_report_date(raw: str) -> date:
-    text = (raw or "").strip()
+    text_value = (raw or "").strip()
     try:
-        parsed = datetime.strptime(text, "%Y-%m-%d").date()
+        parsed = datetime.strptime(text_value, "%Y-%m-%d").date()
     except ValueError as exc:
-        raise ValueError(f"invalid report date {text!r}: expected YYYY-MM-DD") from exc
-    if parsed.isoformat() != text:
-        raise ValueError(f"invalid report date {text!r}: expected YYYY-MM-DD")
+        raise ValueError(f"invalid report date {text_value!r}: expected YYYY-MM-DD") from exc
+    if parsed.isoformat() != text_value:
+        raise ValueError(f"invalid report date {text_value!r}: expected YYYY-MM-DD")
     return parsed
 
 
@@ -57,6 +81,30 @@ def topic_online_keys(pages: dict) -> list[str]:
     return keys
 
 
+def _part_number(part: Any) -> int | None:
+    if not isinstance(part, dict):
+        return None
+    raw = part.get("part")
+    if isinstance(raw, bool):
+        return None
+    try:
+        number = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if number < 1:
+        return None
+    return number
+
+
+async def _enforce_read_only(session) -> bool:
+    """Put the current transaction in read-only mode. Returns False on failure."""
+    try:
+        await session.execute(text("SET TRANSACTION READ ONLY"))
+    except Exception:  # noqa: BLE001 - audit must report, not crash
+        return False
+    return True
+
+
 async def audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
     try:
         return await _audit(report_date, slot_hour, check_live)
@@ -66,6 +114,16 @@ async def audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
 
 async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
     async with SessionLocal() as session:
+        read_only_ok = await _enforce_read_only(session)
+        if not read_only_ok:
+            return {
+                "report_date": report_date.isoformat(),
+                "slot_hour": slot_hour,
+                "telegraph_row_present": False,
+                "sufficient": False,
+                "reasons": ["database_not_read_only"],
+            }
+
         state = await slot_status(session, report_date, slot_hour)
         row = await get_report_row(session, report_date, slot_hour)
 
@@ -96,6 +154,22 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
     pages = {key: normalize_topic_entry(value) for key, value in (row.topic_pages or {}).items()}
     online_keys = topic_online_keys(pages)
 
+    topics_with_invalid_part_number: list[str] = []
+    for key, entry in pages.items():
+        parts = entry.get("parts") or []
+        numbers: list[int] = []
+        invalid = False
+        for part in parts:
+            number = _part_number(part)
+            if number is None:
+                invalid = True
+                continue
+            numbers.append(number)
+        if len(numbers) != len(set(numbers)):
+            invalid = True
+        if invalid:
+            topics_with_invalid_part_number.append(key)
+
     result["telegraph"] = {
         "status": str(row.status or ""),
         "telegram_status": str(row.telegram_status or ""),
@@ -119,11 +193,14 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
             for key, entry in pages.items()
             if not any(str(part.get("path") or "") for part in entry["parts"])
         ],
+        "topics_with_invalid_part_number": topics_with_invalid_part_number,
     }
 
     if str(row.telegram_status or "") != TELEGRAM_SENT:
         reasons.append("telegram_status_not_sent")
-    if str(row.status or "") == "telegraph_completed":
+    if str(row.status or "") not in _KNOWN_TELEGRAPH_STATUSES:
+        reasons.append("unknown_telegraph_status")
+    if str(row.status or "") == TELEGRAPH_COMPLETED:
         # Already complete: a repair has nothing to do.
         result["already_complete"] = True
     if not str(row.index_path or "").strip():
@@ -136,9 +213,20 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
         reasons.append("topic_pages_without_url")
     if result["telegraph"]["topics_without_path"]:
         reasons.append("topic_pages_without_path")
+    if topics_with_invalid_part_number:
+        reasons.append("topic_pages_with_invalid_part_number")
 
     if check_live:
         live_info: dict = {"checked": True}
+        token = str(getattr(settings, "telegraph_access_token", "") or "").strip()
+        if not token:
+            live_info["error"] = "telegraph_token_missing"
+            reasons.append("telegraph_token_missing")
+            result["live_index"] = live_info
+            result["sufficient"] = len(reasons) == 0
+            result["reasons"] = reasons
+            return result
+
         try:
             from app.reports.telegraph_client import build_client
 
@@ -147,7 +235,6 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
                 live_info["error"] = "telegraph_client_unavailable"
                 reasons.append("live_client_unavailable")
             else:
-                await client.ensure_token()
                 live_page = await client.get_page(str(row.index_path), return_content=True)
                 raw_live = live_page.get("content") if isinstance(live_page, dict) else None
                 live_nodes = raw_live
