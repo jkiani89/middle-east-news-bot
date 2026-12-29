@@ -1,7 +1,12 @@
 # Phase 2S — Critical Reliability Investigation & Remediation
 
-Status: **proposal for owner review**. No deployment, no merge, no production write, no
-production migration, no publication-gate change, no Telegram/Telegraph test message.
+Status: **proposal for owner review (review round 2)**. No deployment, no merge, no
+production write, no production migration, no publication-gate change, no
+Telegram/Telegraph test message.
+
+Review round 2 answers the owner's three open items: a claim before a repair, no duplicate
+admin report, and wider tests for the migration gate and the database failure path. The
+full suite is green (1510 passed).
 
 ## 1. Verified baseline
 
@@ -11,7 +16,8 @@ production migration, no publication-gate change, no Telegram/Telegraph test mes
 | Working branch at the start | `freebuff/d89c05101413d32b0786bc4d` |
 | HEAD at the start | `bd4d5e9` (same as `main`) |
 | Delivery branch | `phase-2s-reliability-remediation` |
-| Code commit of this phase | `54e6565227281add7395b992f8013009f8da329d` |
+| Code commit of this phase (round 1) | `54e6565227281add7395b992f8013009f8da329d` |
+| Code commit of this phase (round 2) | `9a7968f098c75f802f3f41175007356a3588c54a` |
 | Open PR #44 | head `585219ab`, base `67bb9658` (`main`) — not changed by this phase |
 | Open PR #43 | head `d1c9f475`, base `67bb9658` — not changed by this phase |
 | Open PR #42 | head `a12968fb`, base `67bb9658` — not changed by this phase |
@@ -69,10 +75,13 @@ The two channels are stored independently (`TelegraphReport.status`,
   switch). A partial report records `telegram_status=sent`, releases the claim, and logs
   `published/planned` counts.
 - The repair run reads `TelegraphReport.telegram_status`; when it is `sent` no second
-  notification is posted, and the original `message_ids` are kept.
+  notification is posted, the original `message_ids` are kept, and the admin report is not
+  sent again.
 - A slot already recorded `published` while its Telegraph row is `telegraph_partial` is
-  resumed instead of skipped. It is not claimed (a delivered slot has no live owner), and
-  `publish_telegraph_report` repairs pages in place, so existing pages are reused.
+  resumed instead of skipped, and **claimed** first: `claim_slot(allow_published=True)`
+  reopens a delivered slot only for a repair, under the same 15-minute timeout. Two
+  repairs of one slot therefore cannot run at the same time. If the repair fails, the
+  slot is put back to `published` with its original ids, never left `in_flight`.
 - No new table, column, outbox or state model.
 
 ### Required-behaviour check
@@ -86,6 +95,8 @@ The two channels are stored independently (`TelegraphReport.status`,
 | retries keep idempotency | same per-page commit/reuse path |
 | notification success cannot block recovery | new gate and stored-send check |
 | complete slot protected | `published` + completed still returns `skipped: published` |
+| no parallel repair | `claim_slot(allow_published=True)` + timeout; a second repair returns `in_flight` |
+| no duplicate admin report | admin send is skipped when the notification was already sent |
 
 ## 3. Issue B — PostgreSQL transaction/session reliability
 
@@ -180,7 +191,8 @@ was replaced by the gate's own `exit 1`.
 
 | File | One-line change |
 |---|---|
-| `app/scheduler/jobs.py` | publish only on notification **and** complete Telegraph; skip a duplicate notification; resume a published-but-partial slot |
+| `app/reports/daily_report.py` | `claim_slot(allow_published=…)` reopens a delivered slot for one repair under the existing timeout |
+| `app/scheduler/jobs.py` | publish only on notification **and** complete Telegraph; claim the repair; skip a duplicate notification and admin report; resume a published-but-partial slot |
 | `app/processors/event_matcher.py` | stop swallowing database errors in `_fetch_candidate_summaries` |
 | `app/processors/pipeline.py` | roll back before reuse and never mask the original batch error |
 | `scripts/run_once.py` | isolate maintenance failures from the batch outcome |
@@ -193,50 +205,56 @@ was replaced by the gate's own `exit 1`.
 ## 6. Test commands and results (raw counts)
 
 ```bash
-python -m pytest tests/test_migration_backup_gate.py tests/test_slot_bulletin.py \
-                 tests/test_phase2s_reliability.py tests/test_run_once.py -q
-# 64 passed, 1 warning in 11.88s
+python -m pytest tests/test_slot_bulletin.py tests/test_phase2s_reliability.py \
+                 tests/test_migration_backup_gate.py -q
+# 51 passed, 1 warning in 10.62s
 
-python -m pytest tests/test_pipeline.py tests/test_pipeline_integration.py \
+python -m pytest -q tests/test_pipeline.py tests/test_pipeline_integration.py \
     tests/test_pipeline_resilience.py tests/test_event_matcher.py \
-    tests/test_event_matcher_phase_r.py tests/test_telegraph_report.py \
-    tests/test_telegraph_multipart.py tests/test_bulletin_integrity.py \
-    tests/test_scheduler_contracts.py tests/test_deployment_workflows.py -q
-# 193 passed, 9 warnings in 13.60s
+    tests/test_telegraph_report.py tests/test_telegraph_multipart.py \
+    tests/test_bulletin_integrity.py tests/test_scheduler_contracts.py \
+    tests/test_bulletin_slots_pg.py
+# 184 passed, 3 skipped, 9 warnings in 11.63s
 
-python -m pytest -q
-# 1 failed, 1500 passed, 22 skipped, 12 warnings in 79.73s
-# failed: tests/test_restore_drill.py::test_sigint_exits_non_zero_and_cleans_up
-#   - passes alone on this branch (1 passed)
-#   - passes alone on baseline bd4d5e9 (1 passed)
-#   - passes as a whole file (32 passed)
-#   - order-dependent flake in the full run; tests/test_restore_drill.py is not touched here
+python -m pytest -q            # foreground run
+# 1510 passed, 22 skipped, 12 warnings in 81.32s
 
-ruff check app/scheduler/jobs.py app/processors/event_matcher.py \
-           app/processors/pipeline.py scripts/run_once.py \
-           tests/test_phase2s_reliability.py tests/test_slot_bulletin.py \
-           tests/test_migration_backup_gate.py
+python -m pytest -q --cov=app --cov-report=term-missing
+# TOTAL 8754 statements, 1253 missed, 86%
+# app/processors/event_matcher.py  290  14  95%
+# app/processors/pipeline.py       697  52  93%
+# app/reports/daily_report.py      681 105  85%
+# app/scheduler/jobs.py            434 122  72%
+# 1510 passed, 22 skipped in 135.53s
+
+ruff check app/scheduler/jobs.py app/reports/daily_report.py \
+           app/processors/event_matcher.py app/processors/pipeline.py \
+           scripts/run_once.py tests/test_phase2s_reliability.py \
+           tests/test_slot_bulletin.py tests/test_migration_backup_gate.py \
+           tests/test_event_matcher.py
 # All checks passed!
 
 bash -n scripts/migrate_with_backup.sh
 # no output (syntax OK)
 ```
 
-```bash
-python -m pytest -q --cov=app --cov-report=term-missing
-# TOTAL 8751 statements, 1263 missed, 86%
-# app/processors/event_matcher.py  290  14  95%
-# app/processors/pipeline.py       697  52  93%
-# app/scheduler/jobs.py           431 124  71%
-# same single order-dependent failure as above; 1500 passed, 22 skipped
-```
+### The earlier `test_sigint_exits_non_zero_and_cleans_up` failure — cause found
+
+Round 1 reported it as an order-dependent flake. That was wrong. The real cause is how the
+suite was started: a shell background job (`nohup … &`) starts the process with SIGINT
+ignored, the drill's `bash` inherits SIG_IGN, and bash cannot trap a signal that was
+ignored at entry. The probe showed `SigIgn: 0000000000000007` on the drill shell. Started
+in the foreground, the same full suite is green (1510 passed). No test was changed; the
+temporary 8-second sleep experiment was reverted.
 
 PostgreSQL state: **not executed**. This machine has no PostgreSQL server, no Docker, and
 `sudo` is blocked ("no new privileges"), so a disposable local server could not be
 started. The 22 skipped tests are the PostgreSQL-backed ones; `tests/conftest.py` skips
-them when the database is unreachable. The new session/rollback tests use a session double
-that fails exactly like the real one on these paths; they are not a substitute for the
-PostgreSQL run listed below.
+them when the database is unreachable. Two new tests narrow the gap without a server: one
+checks the `allow_published` parameter of the real `claim_slot`, and one runs a real
+SQLAlchemy `AsyncSession` over asyncpg against a refused loopback port and proves the
+session can roll back and be used again (no `PendingRollbackError`). They still do not
+replace the PostgreSQL run listed below.
 
 ## 7. Resource and cost impact
 
@@ -250,25 +268,26 @@ PostgreSQL run listed below.
 
 ## 8. Remaining risks and open items
 
-1. **Test-contract change needs owner approval (R-09).**
-   `tests/test_event_matcher.py::test_fetch_candidate_summaries_empty_and_db_error_logs_warning`
-   asserted the old behaviour (swallow the database error). It is renamed and now asserts
-   that the error is logged and raised. Keeping the old assertion would keep the defect.
+1. **R-09 approvals are recorded.** On 2026-12-29 the owner approved both test changes:
+   the restore-drill helper change (approved, then not needed and reverted) and the
+   `tests/test_event_matcher.py` contract change (approved).
 2. **The 2026-12-28 20:00 slot is still half-published in production.** The patch stops
    recurrence and can self-heal any slot that is retried, but the scheduler only looks at
    due/recent slots. Repairing that specific historical slot needs one manual run
    (`--slot-hour 20` for 2026-12-28) after owner approval. No production write was made.
-3. **The repair of a published-but-partial slot is not claimed.** Two simultaneous runs
-   could both repair it. `publish_telegraph_report` is idempotent (stable title prefix,
-   page identity line, `layout_hash`), so the risk is duplicate work, not duplicate pages.
-   A single-operator cron makes this acceptable; a claim for that path would need a SQL
-   change to `_CLAIM_UPDATE`, deliberately out of scope.
-4. **Connection instability itself is not fixed.** The patch makes a database failure
+3. **A failed admin delivery is not retried.** The admin report is skipped on a repair
+   because it went out with the first notification. If that first admin send failed, the
+   repair does not retry it. This matches the existing rule that an admin failure never
+   affects the public channel; a retry would need its own stored state.
+4. **A repair holds a 15-minute claim.** If a repair process dies mid-way, the slot stays
+   `in_flight` until the claim times out, exactly like a normal delivery run. The next run
+   after that resumes it.
+5. **Connection instability itself is not fixed.** The patch makes a database failure
    clean and diagnosable, but Aiven connect/statement timeouts can still interrupt a run.
    The next hourly run retries; commits are per article, so finished work is kept.
-5. **The notification is not repeated after a repair.** The Telegram message links the
+6. **The notification is not repeated after a repair.** The Telegram message links the
    index page, which serves the repaired parts, so a second message adds no information.
-6. **`cleanup_heavy_columns` still exceeds 60 s on a large backlog.** Its timeout is now
+7. **`cleanup_heavy_columns` still exceeds 60 s on a large backlog.** Its timeout is now
    explicitly isolated. Making it finish faster (smaller batches, resume marker) is a
    separate change.
 
@@ -289,5 +308,6 @@ PostgreSQL run listed below.
 
 ## 11. Resulting HEAD
 
-Code commit: `54e6565227281add7395b992f8013009f8da329d` (branch
+Round-1 code commit: `54e6565227281add7395b992f8013009f8da329d`.
+Round-2 code commit: `9a7968f098c75f802f3f41175007356a3588c54a` (branch
 `phase-2s-reliability-remediation`). The report commit is the branch head after it.
