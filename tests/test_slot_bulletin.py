@@ -515,6 +515,8 @@ async def test_published_slot_with_partial_telegraph_is_resumed(slot_table):
     # The repair is claimed, so a second repair cannot run at the same time.
     assert claim.await_count == 1
     assert claim.await_args.kwargs["allow_published"] is True
+    # A repair of a delivered slot protects every page that is already online.
+    assert telegraph.await_args.kwargs["protect_published_content"] is True
     assert outcome["telegraph_status"] == "telegraph_completed"
     assert slot_table[key]["status"] == "published"
     assert slot_table[key]["message_ids"] == [501]
@@ -542,6 +544,21 @@ async def test_completed_slot_with_a_stored_row_is_still_protected(slot_table):
     assert outcome["skipped"] == "published"
     assert gen.await_count == 0
     assert telegraph.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_publication_does_not_use_the_history_guard(slot_table):
+    """Only a repair is protected; a normal first publication keeps editing in place."""
+    with patch("app.scheduler.jobs.generate_slot_bulletins", new_callable=AsyncMock) as gen, \
+         patch("app.scheduler.jobs.publish_telegraph_report", new_callable=AsyncMock) as telegraph, \
+         patch("app.scheduler.jobs.publish_report", new_callable=AsyncMock):
+        gen.return_value = (date(2026, 12, 29), _sections([_item(1, "ir", "ایران و آمریکا")]), "text", {"content_quality": "real"})
+        telegraph.return_value = _telegraph_result()
+        await publish_slot_briefing(
+            _FakeSession(), 20, None, dry_run=False, report_date=date(2026, 12, 29)
+        )
+
+    assert telegraph.await_args.kwargs["protect_published_content"] is False
 
 
 @pytest.mark.asyncio

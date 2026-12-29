@@ -1,0 +1,259 @@
+"""Content protection for a Telegraph repair of an already delivered slot.
+
+With ``protect_published_content=True`` every expected page is compared with the content
+hash stored with it before the first write. One difference, or one online page without a
+stored hash, stops the whole run with status ``content_mismatch`` and no create/edit call.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from app.reports.telegraph_client import TelegraphError, TelegraphPage
+from app.reports.telegraph_report import (
+    TELEGRAPH_COMPLETED,
+    TELEGRAPH_CONTENT_MISMATCH,
+    TELEGRAPH_PARTIAL,
+    _new_row,
+    publish_telegraph_report,
+)
+
+REPORT_DATE = date(2026, 12, 28)
+SLOT_HOUR = 20
+
+
+def _item(
+    event_id: int,
+    headline: str,
+    *,
+    topic_key: str,
+    summary: str = "خلاصه تولیدشده برای این رویداد.",
+) -> dict:
+    return {
+        "event_id": event_id,
+        "topic_key": topic_key,
+        "topic_fa": "ایران و آمریکا" if topic_key == "ir" else "سایر تحولات",
+        "headline_fa": headline,
+        "summary_fa": summary,
+        "primary_source": "IRNA",
+        "primary_url": f"https://irna.ir/news/{event_id}",
+        "first_seen_at": "2026-12-28T17:10:00+00:00",
+        "verification_status": "unconfirmed",
+        "verification_status_fa": "❓ تأییدنشده (تک‌منبعی)",
+        "additional_sources": [],
+    }
+
+
+class _Session:
+    def __init__(self, row):
+        self.row = row
+
+    async def scalar(self, _stmt):
+        return self.row
+
+    def add(self, obj):
+        self.row = obj
+
+    async def commit(self):
+        return None
+
+
+class _Client:
+    """Records every write attempt; never touches the network."""
+
+    def __init__(self, fail_titles: set[str] | None = None):
+        self.created: list[tuple[str, str]] = []
+        self.edited: list[tuple[str, str]] = []
+        self.fail_titles = fail_titles or set()
+        self.create_calls = 0
+        self.edit_calls = 0
+
+    async def ensure_token(self) -> str:
+        return "token"
+
+    async def list_pages(self, offset: int = 0, limit: int = 200):
+        return []
+
+    async def list_pages_until_end(self):
+        return [], True
+
+    async def get_page(self, path: str, return_content: bool = False):
+        raise TelegraphError(f"page {path} not found")
+
+    async def create_page(self, title, content, author_name=None, author_url=None):
+        self.create_calls += 1
+        if title in self.fail_titles:
+            raise TelegraphError(f"create failed for {title}")
+        path = f"c{len(self.created) + 1}"
+        self.created.append((path, title))
+        return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
+
+    async def edit_page(self, path, title, content, author_name=None, author_url=None):
+        self.edit_calls += 1
+        if title in self.fail_titles:
+            raise TelegraphError(f"edit failed for {title}")
+        self.edited.append((path, title))
+        return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
+
+
+async def _publish(session, client, items, *, protect: bool = False):
+    return await publish_telegraph_report(
+        session,
+        report_date=REPORT_DATE,
+        slot_hour=SLOT_HOUR,
+        client=client,
+        items=items,
+        metadata={"content_quality": "real"},
+        protect_published_content=protect,
+    )
+
+
+async def _stored_partial_slot(items, *, fail_second_topic: bool = False):
+    """First run leaves the slot partial with every page that did get written."""
+    session = _Session(_new_row(REPORT_DATE, SLOT_HOUR))
+    first = _Client()
+    result = await _publish(session, first, items)
+    if not fail_second_topic:
+        assert result["status"] == TELEGRAPH_COMPLETED
+        session.row.status = TELEGRAPH_PARTIAL
+    else:
+        assert result["status"] == TELEGRAPH_PARTIAL
+    assert session.row.index_path
+    return session
+
+
+@pytest.mark.asyncio
+async def test_equal_hashes_let_the_repair_proceed():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    stored_hash = session.row.topic_pages["ir"]["parts"][0]["content_hash"]
+    assert stored_hash.startswith("sha1:")
+
+    client = _Client()
+    result = await _publish(session, client, items, protect=True)
+
+    assert result["status"] == TELEGRAPH_COMPLETED
+    assert client.create_calls == 0
+    assert client.edit_calls >= 1  # the index page is rewritten
+
+
+@pytest.mark.asyncio
+async def test_one_different_hash_blocks_every_write():
+    items = [_item(1, "خبر نخست", topic_key="ir", summary="خلاصه قدیمی")]
+    session = await _stored_partial_slot(items)
+    changed = [_item(1, "خبر نخست", topic_key="ir", summary="خلاصه تازه‌تر که منتشر نشده")]
+
+    client = _Client()
+    result = await _publish(session, client, changed, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    assert client.created == [] and client.edited == []
+    assert session.row.status == TELEGRAPH_CONTENT_MISMATCH
+    assert any(f["topic"] == "ir" and "differs" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_a_page_without_a_stored_hash_stops_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    part = session.row.topic_pages["ir"]["parts"][0]
+    part.pop("content_hash", None)
+
+    client = _Client()
+    result = await _publish(session, client, items, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    assert any("content hash" in f["reason"] for f in result["failures"])
+    assert "manual review" in result["failures"][0]["reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_new_topic_without_a_page_is_created_normally():
+    first_items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(first_items)
+    yemen_title = session.row.topic_pages["ir"].get("name_fa")
+
+    more = first_items + [_item(2, "خبر دوم", topic_key="ye")]
+    client = _Client()
+    result = await _publish(session, client, more, protect=True)
+
+    assert result["status"] == TELEGRAPH_COMPLETED
+    assert len(client.created) == 1
+    assert client.created[0][1] != yemen_title
+    assert set(session.row.topic_pages) == {"ir", "ye"}
+    assert session.row.topic_pages["ye"]["parts"][0]["content_hash"].startswith("sha1:")
+
+
+@pytest.mark.asyncio
+async def test_a_conflict_in_the_last_topic_is_found_before_the_first_write():
+    items = [
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye"),
+    ]
+    session = await _stored_partial_slot(items)
+    changed = [
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye", summary="متن دوم عوض شده"),
+    ]
+
+    client = _Client()
+    result = await _publish(session, client, changed, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    topics = {f["topic"] for f in result["failures"]}
+    assert topics == {"ye"}
+    assert [f["topic"] for f in result["failures"]] == ["ye"]
+
+
+@pytest.mark.asyncio
+async def test_a_lost_page_still_conflicting_topic_blocks_the_repair_of_the_missing_one():
+    """One broken page stops the repair of the others too: nothing is written at all."""
+    first_items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(first_items)
+    session.row.topic_pages["ir"]["parts"][0]["content_hash"] = "sha1:not-the-stored-content"
+
+    more = first_items + [_item(2, "خبر دوم", topic_key="ye")]
+    client = _Client()
+    result = await _publish(session, client, more, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_a_normal_publish_without_the_flag_keeps_editing_in_place():
+    """Same-day retries (flag off) still edit their own page; only a repair is protected."""
+    items = [_item(1, "خبر نخست", topic_key="ir", summary="خلاصه اول")]
+    session = await _stored_partial_slot(items)
+    more = items + [_item(2, "خبر تازه", topic_key="ir")]
+
+    client = _Client()
+    result = await _publish(session, client, more, protect=False)
+
+    assert result["status"] == TELEGRAPH_COMPLETED
+    assert client.create_calls == 0
+    assert client.edit_calls >= 1
+
+
+@pytest.mark.asyncio
+async def test_a_completed_record_with_a_changed_body_reports_the_topic_name():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    changed = [_item(1, "تیتر دیگر", topic_key="ir")]
+
+    result = await _publish(session, _Client(), changed, protect=True)
+
+    conflict = result["failures"][0]
+    assert conflict["topic"] == "ir"
+    assert conflict["topic_name"]
+    assert conflict["part"] == 1
+    assert "summary_fa" not in str(conflict) and "primary_url" not in str(conflict)
