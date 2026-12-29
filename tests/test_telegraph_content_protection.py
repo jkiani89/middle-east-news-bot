@@ -720,3 +720,55 @@ async def test_a_new_topic_keeps_the_old_topic_order():
 
     assert result["status"] == TELEGRAPH_COMPLETED
     assert client.create_calls >= 1
+
+
+# --- Incomplete or unknown historical index links -----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_incomplete_live_index_blocks_the_repair():
+    """A live index that omits a stored topic is not a trustworthy order."""
+    items = [
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye"),
+    ]
+    session = await _stored_partial_slot(items)
+
+    client = _repair_client(session)
+    index_path = session.row.index_path
+    content = client.contents[index_path]
+    urls = {
+        session.row.topic_pages["ir"]["url"],
+        session.row.topic_pages["ye"]["url"],
+    }
+    topic_positions = [
+        i
+        for i, node in enumerate(content)
+        if isinstance(node, dict) and any(url in json.dumps(node) for url in urls)
+    ]
+    assert len(topic_positions) == 2
+    # Drop one of the two topic links from the live index.
+    del content[topic_positions[0]]
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+    assert any(f["topic"] == "index" for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_link_in_the_live_index_blocks_the_repair():
+    """An index carrying a link to an unknown page cannot be adopted as history."""
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+
+    client = _repair_client(session)
+    index_path = session.row.index_path
+    client.contents[index_path].append(
+        {"tag": "p", "children": [{"tag": "a", "attrs": {"href": "https://telegra.ph/unknown"}, "children": ["نامشخص"]}]}
+    )
+
+    result, client, before = await _refused(session, items)
+
+    _assert_no_write(result, client, session, before)
+    assert any(f["topic"] == "index" for f in result["failures"])

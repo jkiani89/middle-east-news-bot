@@ -1443,17 +1443,33 @@ async def published_content_conflicts(
 
             _collect_topic_order(live_nodes)
 
+        online_keys = {
+            key
+            for key, raw in pages.items()
+            if any(
+                str(part.get("path") or "") and not part.get("retired")
+                for part in normalize_topic_entry(raw)["parts"]
+            )
+        }
+
         # Fall back to the stored key set when the live index cannot be read; the index
         # conflict below then reports the unreadable page.
         if not stored_order:
-            stored_order = [
-                key
-                for key in pages
-                if any(
-                    str(part.get("path") or "") and not part.get("retired")
-                    for part in normalize_topic_entry(pages[key])["parts"]
-                )
-            ]
+            stored_order = [key for key in pages if key in online_keys]
+
+        # A partial list of links is not a trustworthy historical order: every topic that
+        # is online must appear in the live index before its order can be compared.
+        if live_nodes is not None and set(stored_order) != online_keys:
+            conflicts.append(
+                {
+                    "scope": "content_mismatch",
+                    "topic": "index",
+                    "reason": (
+                        "the live index does not list every stored topic page, so its "
+                        "topic order cannot be trusted"
+                    ),
+                }
+            )
 
         historical_keys = stored_order + [
             key for key in pages if key not in stored_order
