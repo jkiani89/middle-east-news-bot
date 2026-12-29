@@ -1418,11 +1418,16 @@ async def published_content_conflicts(
                 for part in normalize_topic_entry(pages[key])["parts"]
             )
         ]
-        if (
-            reconstructed_order
-            and set(reconstructed_order) == set(stored_order)
-            and reconstructed_order != stored_order
-        ):
+        # The order of topics already published must survive the addition of a new
+        # topic: only the topics both runs share are compared, and a change in their
+        # relative order is a content change even when new topics are appended.
+        reconstructed_common = [
+            key for key in reconstructed_order if key in set(stored_order)
+        ]
+        stored_common = [
+            key for key in stored_order if key in set(reconstructed_order)
+        ]
+        if reconstructed_common and reconstructed_common != stored_common:
             conflicts.append(
                 {
                     "scope": "content_mismatch",

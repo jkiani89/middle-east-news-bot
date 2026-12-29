@@ -656,3 +656,48 @@ async def test_one_omitted_topic_blocks_the_repair_although_every_kept_page_matc
     _assert_no_write(result, client, session, before)
     topics = {f["topic"] for f in result["failures"]}
     assert "ye" in topics
+
+
+# --- Ordering of topics survives the addition of a new one ---------------------------
+
+
+@pytest.mark.asyncio
+async def test_reordering_old_topics_is_not_masked_by_a_new_topic():
+    """A new topic must not hide a reordering of the topics already published."""
+    items = [
+        _item(1, "خبر نخست", topic_key="ru-ua"),
+        _item(2, "خبر دوم", topic_key="ir"),
+    ]
+    session = await _stored_partial_slot(items)
+
+    result, client, before = await _refused(
+        session,
+        items + [_item(3, "خبر سوم", topic_key="us")],
+    )
+
+    _assert_no_write(result, client, session, before)
+    assert any(
+        f["topic"] == "index" and "reorder history" in f["reason"]
+        for f in result["failures"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_new_topic_keeps_the_old_topic_order():
+    """Adding a topic is allowed when the published topics keep their relative order."""
+    items = [
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye"),
+    ]
+    session = await _stored_partial_slot(items)
+
+    client = _repair_client(session)
+    result = await _publish(
+        session,
+        client,
+        items + [_item(3, "خبر سوم", topic_key="us")],
+        protect=True,
+    )
+
+    assert result["status"] == TELEGRAPH_COMPLETED
+    assert client.create_calls >= 1
