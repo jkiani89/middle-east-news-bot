@@ -753,18 +753,22 @@ async def test_match_or_create_event_batches_summary_queries_no_n_plus_1():
 
 
 @pytest.mark.asyncio
-async def test_fetch_candidate_summaries_empty_and_db_error_logs_warning(caplog):
-    """Empty candidate list skips DB query; DB error logs a warning and degrades cleanly."""
+async def test_fetch_candidate_summaries_empty_and_db_error_is_raised(caplog):
+    """Empty candidate list skips DB query; a DB error surfaces for the batch boundary.
+
+    Phase 2S: swallowing this error left the session in a failed transaction, and the
+    next statement raised PendingRollbackError (run 52337352351).
+    """
     session = AsyncMock()
     assert await _fetch_candidate_summaries(session, []) == {}
     assert await _fetch_candidate_summaries(session, [Event(id=None, title="No ID")]) == {}
     assert session.execute.await_count == 0
 
     session.execute.side_effect = RuntimeError("db timeout")
-    with caplog.at_level("WARNING"):
-        res = await _fetch_candidate_summaries(session, [Event(id=42, title="Candidate")])
+    with caplog.at_level("ERROR"):
+        with pytest.raises(RuntimeError, match="db timeout"):
+            await _fetch_candidate_summaries(session, [Event(id=42, title="Candidate")])
 
-    assert res == {}
     assert session.execute.await_count == 1
-    assert "Failed to batch-fetch candidate summaries" in caplog.text
+    assert "Candidate summary lookup failed (RuntimeError)" in caplog.text
 

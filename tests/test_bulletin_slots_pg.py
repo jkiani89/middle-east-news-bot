@@ -104,3 +104,39 @@ async def test_unique_constraint_protects_the_slot(pg_sessions):
         async with pg_sessions() as session:
             await session.execute(insert, {"d": TEST_DATE})
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_published_slot_reopens_only_with_the_repair_override(pg_sessions):
+    """Real SQL: only a repair may claim a delivered slot, and it keeps the ids."""
+    async with pg_sessions() as session:
+        assert await claim_slot(session, TEST_DATE, 20) == SLOT_CLAIMED
+        await session.execute(
+            text(
+                """
+                UPDATE bulletin_slots
+                   SET status = 'published',
+                       message_ids = '[7, 8]'::jsonb,
+                       claimed_at = now() - interval '2 hours'
+                 WHERE report_date = :d AND slot_hour = 20
+                """
+            ),
+            {"d": TEST_DATE},
+        )
+        await session.commit()
+
+    async with pg_sessions() as session:
+        assert await claim_slot(session, TEST_DATE, 20) == SLOT_PUBLISHED
+        assert (
+            await claim_slot(session, TEST_DATE, 20, allow_published=True)
+            == SLOT_CLAIMED
+        )
+        state = await slot_status(session, TEST_DATE, 20)
+        assert state is not None
+        assert state["status"] == "in_flight"
+        assert state["message_ids"] == [7, 8]
+        # The repair holds a live claim, so a second repair cannot start.
+        assert (
+            await claim_slot(session, TEST_DATE, 20, allow_published=True)
+            == SLOT_IN_FLIGHT
+        )

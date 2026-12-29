@@ -318,8 +318,19 @@ async def _fetch_candidate_summaries(
                 summaries[event_id] = details_fa
         return summaries
     except Exception as exc:
-        logger.warning("Failed to batch-fetch candidate summaries: %s", exc)
-        return {}
+        # Never swallow a database error here. The session is then left in a failed
+        # transaction, and the next statement on it raises PendingRollbackError far
+        # from the real cause (run 52337352351, 2026-12-28 16:39). Rolling back inside
+        # this best-effort helper would silently discard the caller's pending article
+        # changes, so the error is raised and ``collect_and_process`` rolls the batch
+        # back once, at its boundary.
+        logger.error(
+            "Candidate summary lookup failed (%s): %r",
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
+        raise
 
 
 @dataclass

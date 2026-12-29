@@ -1783,10 +1783,20 @@ async def collect_and_process(provider: BaseAIProvider | None = None):
             log.finished_at = datetime.now(UTC)
             await session.commit()
         except Exception as exc:
-            await session.rollback()
-            log.status, log.error_message = "failed", str(exc)[:3000]
-            log.finished_at = datetime.now(UTC)
-            session.add(log)
-            await session.commit()
+            # A DB error can leave the transaction invalid; the session must be rolled
+            # back before it is used again. The failure record is written best-effort so
+            # a broken session can never replace the real error with its own.
+            error_text = f"{type(exc).__name__}: {exc}"[:3000]
+            try:
+                await session.rollback()
+                log.status, log.error_message = "failed", error_text
+                log.finished_at = datetime.now(UTC)
+                session.add(log)
+                await session.commit()
+            except Exception:  # noqa: BLE001 - the original error is the cause to report
+                logger.exception(
+                    "Could not record the failed batch in JobLog; the session is "
+                    "unusable. The original failure follows."
+                )
             raise
     return count

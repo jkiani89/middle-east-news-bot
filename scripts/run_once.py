@@ -363,11 +363,18 @@ async def run_batch_pipeline(
 
         # 4. Clean up old logs
         logger.info("Step 4/4: Running routine maintenance...")
-        await cleanup_gemini_request_log()
+        # Maintenance owns its own sessions and runs after the batch has committed, so a
+        # failure or timeout here is logged and never fails an otherwise good run.
+        try:
+            await cleanup_gemini_request_log()
+        except Exception:  # noqa: BLE001
+            logger.exception("cleanup_gemini_request_log failed; continuing")
         try:
             await asyncio.wait_for(cleanup_heavy_columns(), timeout=60)
         except TimeoutError:
             logger.warning("cleanup_heavy_columns timed out after 60s; continuing")
+        except Exception:  # noqa: BLE001
+            logger.exception("cleanup_heavy_columns failed; continuing")
 
         logger.info("=== Batch pipeline run finished successfully ===")
         return 0

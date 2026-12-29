@@ -1329,15 +1329,26 @@ ON CONFLICT ON CONSTRAINT uq_bulletin_slot_date_hour DO NOTHING
 
 # One statement claims the slot: it only fires when the slot is not already delivered and no
 # live claim exists. Two concurrent runs therefore cannot both win — the loser gets no row.
+#
+# ``allow_published`` opens exactly one extra case, and only for a repair run: a slot that
+# was closed while its Telegraph report is still partial. It is claimed with the same
+# timeout, so two repairs of one slot still cannot run at the same time.
 _CLAIM_UPDATE = text("""
 UPDATE bulletin_slots
    SET status = 'in_flight', claimed_at = now()
  WHERE report_date = :report_date
    AND slot_hour = :slot_hour
-   AND status IS DISTINCT FROM 'published'
-   AND (status IS DISTINCT FROM 'in_flight'
-        OR claimed_at IS NULL
-        OR claimed_at < now() - (CAST(:timeout_minutes AS int) * interval '1 minute'))
+   AND (
+        (status IS DISTINCT FROM 'published'
+         AND (status IS DISTINCT FROM 'in_flight'
+              OR claimed_at IS NULL
+              OR claimed_at < now() - (CAST(:timeout_minutes AS int) * interval '1 minute')))
+        OR
+        (CAST(:allow_published AS boolean)
+         AND status = 'published'
+         AND (claimed_at IS NULL
+              OR claimed_at < now() - (CAST(:timeout_minutes AS int) * interval '1 minute')))
+   )
 RETURNING id
 """)
 
@@ -1382,6 +1393,7 @@ async def claim_slot(
     session: AsyncSession,
     report_date: date,
     slot_hour: int,
+    allow_published: bool = False,
 ) -> str:
     """Atomically claim the slot for delivery; return the outcome.
 
@@ -1389,13 +1401,22 @@ async def claim_slot(
     ``in_flight`` (another live run is sending) or ``missing`` (the row could not be read).
     The read-then-write shape of the previous JSON claim let two runs both see a free slot;
     a single guarded UPDATE with RETURNING closes that window.
+
+    ``allow_published`` claims a delivered slot again, which only a Telegraph repair run
+    does. The timeout still applies, so a second repair cannot start while a live claim
+    exists.
     """
     params = {"report_date": report_date, "slot_hour": slot_hour}
     await session.execute(_CLAIM_INSERT, params)
     await session.commit()
 
     result = await session.execute(
-        _CLAIM_UPDATE, {**params, "timeout_minutes": SLOT_IN_FLIGHT_TIMEOUT_MINUTES}
+        _CLAIM_UPDATE,
+        {
+            **params,
+            "timeout_minutes": SLOT_IN_FLIGHT_TIMEOUT_MINUTES,
+            "allow_published": bool(allow_published),
+        },
     )
     won = result.first() is not None
     await session.commit()
