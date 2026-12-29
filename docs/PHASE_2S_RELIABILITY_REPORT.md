@@ -6,7 +6,8 @@ Telegram/Telegraph test message.
 
 Review round 2 answers the owner's three open items: a claim before a repair, no duplicate
 admin report, and wider tests for the migration gate and the database failure path. The
-full suite is green (1510 passed).
+full suite is green: 1534 passed, 0 skipped, 0 failed with the local PostgreSQL 16.2
+server.
 
 ## 1. Verified baseline
 
@@ -18,6 +19,7 @@ full suite is green (1510 passed).
 | Delivery branch | `phase-2s-reliability-remediation` |
 | Code commit of this phase (round 1) | `54e6565227281add7395b992f8013009f8da329d` |
 | Code commit of this phase (round 2) | `9a7968f098c75f802f3f41175007356a3588c54a` |
+| Verified final HEAD before this documentation commit | `521c4eb01c067a7ce76a19760d08fe314060969b` |
 | Open PR #44 | head `585219ab`, base `67bb9658` (`main`) — not changed by this phase |
 | Open PR #43 | head `d1c9f475`, base `67bb9658` — not changed by this phase |
 | Open PR #42 | head `a12968fb`, base `67bb9658` — not changed by this phase |
@@ -207,25 +209,25 @@ was replaced by the gate's own `exit 1`.
 ```bash
 python -m pytest tests/test_slot_bulletin.py tests/test_phase2s_reliability.py \
                  tests/test_migration_backup_gate.py -q
-# 51 passed, 1 warning in 10.62s
+# 52 passed, 1 warning in 17.19s
 
 python -m pytest -q tests/test_pipeline.py tests/test_pipeline_integration.py \
     tests/test_pipeline_resilience.py tests/test_event_matcher.py \
     tests/test_telegraph_report.py tests/test_telegraph_multipart.py \
     tests/test_bulletin_integrity.py tests/test_scheduler_contracts.py \
     tests/test_bulletin_slots_pg.py
-# 184 passed, 3 skipped, 9 warnings in 11.63s
+# 188 passed, 9 warnings in 16.09s
 
 python -m pytest -q            # foreground run
-# 1510 passed, 22 skipped, 12 warnings in 81.32s
+# 1534 passed, 0 skipped, 0 failed in 83.43s
 
 python -m pytest -q --cov=app --cov-report=term-missing
-# TOTAL 8754 statements, 1253 missed, 86%
+# TOTAL 8754 statements, 1157 missed, 87%
 # app/processors/event_matcher.py  290  14  95%
 # app/processors/pipeline.py       697  52  93%
-# app/reports/daily_report.py      681 105  85%
-# app/scheduler/jobs.py            434 122  72%
-# 1510 passed, 22 skipped in 135.53s
+# app/reports/daily_report.py      681  96  86%
+# app/scheduler/jobs.py            434 120  72%
+# 1534 passed, 0 skipped in 111.10s
 
 ruff check app/scheduler/jobs.py app/reports/daily_report.py \
            app/processors/event_matcher.py app/processors/pipeline.py \
@@ -244,7 +246,8 @@ Round 1 reported it as an order-dependent flake. That was wrong. The real cause 
 suite was started: a shell background job (`nohup … &`) starts the process with SIGINT
 ignored, the drill's `bash` inherits SIG_IGN, and bash cannot trap a signal that was
 ignored at entry. The probe showed `SigIgn: 0000000000000007` on the drill shell. Started
-in the foreground, the same full suite is green (1510 passed). No test was changed; the
+in the foreground, the same full suite is green (1511 passed then, 1534 after the
+PostgreSQL run). No test was changed; the
 temporary 8-second sleep experiment was reverted.
 
 PostgreSQL state: **executed on a disposable local server**.
@@ -275,6 +278,22 @@ SQL: a published slot refuses a normal claim, accepts `allow_published=True` whe
 previous claim is stale, keeps `message_ids = [7, 8]`, and refuses a second repair while
 the claim is live. The local server was loopback-only and is stopped; no production
 database was contacted.
+
+### Test server vs production server
+
+| | Version | How it is used |
+|---|---|---|
+| Local test server (this phase) | PostgreSQL 16.2 | Disposable, loopback only, stopped after the run |
+| Production server | PostgreSQL 18.7 (owner-confirmed; repo docs record 18.6) | Aiven, read-only in this phase |
+| CI service container | `postgres:18-alpine` | Runs only on `main` pushes and pull requests |
+
+The versions are not identical, and that gap is real. The SQL this phase touches is
+portable between majorship 16 and 18: one `UPDATE … RETURNING` with a boolean cast, JSONB
+arrays, and `interval` arithmetic. The version-sensitive risk in this project is the dump
+and restore tooling (`pg_dump`/`pg_restore` must match the server major), and the workflows
+already use `postgres:18-alpine` for that. No production-only SQL feature is used here. The
+CI service is the authoritative 18.x check and will run when a pull request is opened; it
+does not run for a push to a feature branch.
 
 ## 7. Resource and cost impact
 
@@ -328,6 +347,13 @@ database was contacted.
 
 ## 11. Resulting HEAD
 
-Round-1 code commit: `54e6565227281add7395b992f8013009f8da329d`.
-Round-2 code commit: `9a7968f098c75f802f3f41175007356a3588c54a` (branch
-`phase-2s-reliability-remediation`). The report commit is the branch head after it.
+Verified final HEAD at the time of this report: `521c4eb01c067a7ce76a19760d08fe314060969b`
+(branch `phase-2s-reliability-remediation`, 6 commits ahead of `main`, 0 behind). It
+contains the round-1 fix, the round-2 review fixes, the message-id fix, and the
+PostgreSQL-backed test plus this report update. The documentation commit that carries this
+text is the branch head after that SHA.
+
+CI status for `521c4eb`: **no run**. The repository API reports 0 workflow runs and 0 check
+runs for this SHA. `.github/workflows/ci.yml` triggers on pushes to `master`/`main` and on
+pull requests only, so a feature-branch push does not start CI. No workflow was created or
+changed for this phase.
