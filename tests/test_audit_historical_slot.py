@@ -368,6 +368,98 @@ async def test_raw_invalid_structure_does_not_crash(patched):
 
 
 @pytest.mark.asyncio
+async def test_retired_part_invalid_string_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": "invalid", "retired": True},
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_part_number" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_retired_part_invalid_float_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1.5, "retired": True},
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_part_number" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_retired_part_without_number_is_allowed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"retired": True},
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is True
+    assert summary["reasons"] == []
+
+
+@pytest.mark.asyncio
+async def test_active_valid_with_retired_invalid_is_fail_closed(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": "invalid", "retired": True},
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_part_number" in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_retired_invalid_does_not_crash(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": "invalid", "retired": True},
+                {"part": 1.5, "retired": True},
+                {"retired": True},
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert summary["reasons"]
+
+
+@pytest.mark.asyncio
 async def test_failed_status_is_not_repair_eligible(patched):
     patched.get_row.return_value = _row(_pages("ir"), status="failed")
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)

@@ -196,15 +196,28 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
         else:
             if len(raw_parts) == 0:
                 invalid = True
+            present_numbers: list[int] = []
             for member in raw_parts:
                 if not isinstance(member, dict):
                     invalid = True
                     break
-                if not member.get("retired"):
-                    if _part_number(member) is None:
+                retired = bool(member.get("retired"))
+                if "part" in member:
+                    raw_number = member.get("part")
+                    # ``normalize_topic_entry`` sorts with ``int(part or 0)``; only a real
+                    # int is safe. Missing numbers are allowed for retired (legacy) parts.
+                    if type(raw_number) is not int or isinstance(raw_number, bool) or raw_number < 0:
                         invalid = True
                         raw_invalid_part_number.add(topic_key)
                         break
+                    if not retired and raw_number < 1:
+                        invalid = True
+                        raw_invalid_part_number.add(topic_key)
+                        break
+                    present_numbers.append(raw_number)
+            if not invalid and len(present_numbers) != len(set(present_numbers)):
+                invalid = True
+                raw_invalid_part_number.add(topic_key)
 
         if invalid:
             # Non-dict members, empty/non-list structures and legacy records with no
