@@ -1,0 +1,93 @@
+name: Audit Historical Telegraph Slot (read-only)
+
+# Read-only audit of one historical Telegraph slot. It never writes to the database,
+# never claims a slot, never calls a Telegraph write endpoint, and never runs a repair.
+# Start it only from the Actions tab, with an explicit date and slot.
+on:
+  workflow_dispatch:
+    inputs:
+      report_date:
+        description: 'Historical report date (YYYY-MM-DD)'
+        required: true
+        type: string
+      slot_hour:
+        description: 'Briefing slot (8 or 20)'
+        required: true
+        default: '20'
+        type: choice
+        options:
+          - '8'
+          - '20'
+      check_live:
+        description: 'Also read the live Telegraph index page'
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: audit-historical-telegraph-slot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Read-only audit of one historical Telegraph slot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: production
+      # Read-only audit credential only. Never use the writable DATABASE_URL here.
+      DATABASE_URL: ${{ secrets.AUDIT_DATABASE_URL }}
+      TELEGRAPH_ENABLED: ${{ vars.TELEGRAPH_ENABLED || 'true' }}
+      TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
+      TIMEZONE: 'Asia/Tehran'
+      REPORT_DATE: ${{ inputs.report_date }}
+      SLOT_HOUR: ${{ inputs.slot_hour }}
+      CHECK_LIVE: ${{ inputs.check_live }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check required secrets (names only)
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "::error::Missing repository secret AUDIT_DATABASE_URL (read-only DSN for audit_ro)" >&2
+            exit 1
+          fi
+          if [ -z "${TELEGRAPH_ACCESS_TOKEN:-}" ]; then
+            echo "::error::Missing repository secret TELEGRAPH_ACCESS_TOKEN" >&2
+            exit 1
+          fi
+          echo "Required secrets are present (values are never printed)."
+
+      - name: Run read-only audit
+        run: |
+          set -euo pipefail
+          args=(--report-date "$REPORT_DATE" --slot-hour "$SLOT_HOUR")
+          if [ "$CHECK_LIVE" = "true" ]; then
+            args+=(--check-live)
+          fi
+          python scripts/audit_historical_telegraph_slot.py "${args[@]}" | tee audit_result.json
+
+      - name: Upload audit JSON artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-historical-telegraph-slot
+          path: audit_result.json
+          retention-days: 14
+          if-no-files-found: error
