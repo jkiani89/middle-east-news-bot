@@ -20,7 +20,7 @@ By switching from an always-on VM (Oracle/Freestyle) to scheduled batch executio
 └──────────────────────────┬─────────────────────────────┘
                            │
 ┌──────────────────────────▼─────────────────────────────┐
-│  Database (Managed PostgreSQL 16 on Aiven)             │
+│  Database (Managed PostgreSQL 18.7 on Aiven)           │
 │  Aiven Free: 1 CPU / 1GB RAM / 1GB Disk                │
 └──────────────────────────┬─────────────────────────────┘
                            │
@@ -37,7 +37,7 @@ By switching from an always-on VM (Oracle/Freestyle) to scheduled batch executio
 | Component | Provider | Free Tier Specification | Card Required | Monthly Cost |
 |---|---|---|---|---|
 | **Compute & Scheduler** | **GitHub Actions** | 2,000 Linux runner minutes/month | ❌ No | **$0** |
-| **Database** | **Aiven** | PostgreSQL 16 Free (1 CPU, 1GB RAM, 1GB disk) | ❌ No | **$0** |
+| **Database** | **Aiven** | PostgreSQL 18.7 Free (1 CPU, 1GB RAM, 1GB disk) | ❌ No | **$0** |
 | **Backup** | **Backblaze B2** | 10 GB storage, bucket-scoped app key, zero egress | ❌ No | **$0** |
 | **AI Processing** | **Google Gemini** | Free Tier multi-project API pool (ISS-020) | ❌ No | **$0** |
 | **Delivery** | **Telegram Bot API** | Bot and Channel broadcast | ❌ No | **$0** |
@@ -311,10 +311,10 @@ same method, body and headers — only the title and the schedule time change.
 - Any manual `alembic upgrade head` against production is forbidden outside the gated
   workflow.
 
-## 3. Database Setup: Aiven PostgreSQL 16 Free
+## 3. Database Setup: Aiven PostgreSQL 18.7 Free
 
 1. Sign up at [aiven.io](https://aiven.io) (no credit card required).
-2. Create a service: **PostgreSQL 16**, plan: **Free Plan** (1 CPU, 1GB RAM, 1GB storage).
+2. Create a service: **PostgreSQL 18.7**, plan: **Free Plan** (1 CPU, 1GB RAM, 1GB storage).
 3. From the service overview, copy the **Service URI**:
    ```text
    postgres://avnadmin:PASSWORD@HOST:PORT/defaultdb?sslmode=require
@@ -443,7 +443,7 @@ To run the batch script locally with your `.env`:
 
 ---
 
-## 6. See Also
+## 7. See Also
 
 - [docs/BACKUP_RESTORE.md](file:///d:/Joud%20Files/middle-east-news-bot/docs/BACKUP_RESTORE.md) — Backup and disaster recovery procedures
 - [docs/LOCAL_SETUP.md](file:///d:/Joud%20Files/middle-east-news-bot/docs/LOCAL_SETUP.md) — Local development guide

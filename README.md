@@ -103,7 +103,7 @@ GEMINI_ENABLE_FALLBACK=true
 
 This project is designed to run on **zero-cost infrastructure with no credit card required** ($0/month):
 - **Compute & Scheduler:** GitHub Actions Scheduled Cron Runner (Serverless batch processing)
-- **Database:** Aiven PostgreSQL 16 Free (1 CPU / 1GB RAM)
+- **Database:** Aiven PostgreSQL 18.7 Free (1 CPU / 1GB RAM)
 - **Backup:** Backblaze B2 (10GB free tier, zero egress) — see `docs/BACKUP_RESTORE.md`
 - **CI/CD:** GitHub Actions (public repo)
 
