@@ -1,0 +1,231 @@
+"""Read-only audit of one historical Telegraph slot.
+
+This script never writes to the database, never claims a slot and never calls a
+Telegraph write endpoint. It only reads the stored slot/report rows and, when
+``--check-live`` is given, reads the published index page once. Use it to decide
+whether the real production data is sufficient before any repair is attempted.
+
+Exit code 0 always (the result is in the JSON output); non-zero only on bad input
+or a connection failure.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from datetime import date, datetime
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from dotenv import load_dotenv  # noqa: E402
+
+env_file = ROOT_DIR / ".env"
+if env_file.is_file():
+    load_dotenv(env_file)
+
+from app.database.connection import SessionLocal, engine  # noqa: E402
+from app.reports.daily_report import report_slot_hours, slot_status  # noqa: E402
+from app.reports.telegraph_report import (  # noqa: E402
+    TELEGRAM_SENT,
+    get_report_row,
+    normalize_topic_entry,
+)
+
+
+def parse_report_date(raw: str) -> date:
+    text = (raw or "").strip()
+    try:
+        parsed = datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise ValueError(f"invalid report date {text!r}: expected YYYY-MM-DD") from exc
+    if parsed.isoformat() != text:
+        raise ValueError(f"invalid report date {text!r}: expected YYYY-MM-DD")
+    return parsed
+
+
+def topic_online_keys(pages: dict) -> list[str]:
+    keys = []
+    for key, raw in (pages or {}).items():
+        entry = normalize_topic_entry(raw)
+        if any(str(part.get("path") or "") and not part.get("retired") for part in entry["parts"]):
+            keys.append(key)
+    return keys
+
+
+async def audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
+    try:
+        return await _audit(report_date, slot_hour, check_live)
+    finally:
+        await engine.dispose()
+
+
+async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
+    async with SessionLocal() as session:
+        state = await slot_status(session, report_date, slot_hour)
+        row = await get_report_row(session, report_date, slot_hour)
+
+    result: dict = {
+        "report_date": report_date.isoformat(),
+        "slot_hour": slot_hour,
+        "slot": state,
+        "telegraph_row_present": row is not None,
+    }
+
+    reasons: list[str] = []
+
+    if state is None:
+        reasons.append("no_slot_row")
+    else:
+        if state.get("status") != "published":
+            reasons.append(f"slot_status_{state.get('status')}")
+        message_ids = state.get("message_ids") or []
+        if not isinstance(message_ids, list) or not message_ids:
+            reasons.append("no_message_ids")
+
+    if row is None:
+        reasons.append("no_telegraph_row")
+        result["sufficient"] = False
+        result["reasons"] = reasons
+        return result
+
+    pages = {key: normalize_topic_entry(value) for key, value in (row.topic_pages or {}).items()}
+    online_keys = topic_online_keys(pages)
+
+    result["telegraph"] = {
+        "status": str(row.status or ""),
+        "telegram_status": str(row.telegram_status or ""),
+        "index_url": str(row.index_url or ""),
+        "index_path": str(row.index_path or ""),
+        "topic_keys": list(pages.keys()),
+        "online_topic_keys": online_keys,
+        "topics_without_content_hash": [
+            key
+            for key, entry in pages.items()
+            if any(
+                str(part.get("path") or "") and not part.get("retired") and not str(part.get("content_hash") or "")
+                for part in entry["parts"]
+            )
+        ],
+        "topics_without_url": [
+            key for key, entry in pages.items() if not str(entry.get("url") or "")
+        ],
+        "topics_without_path": [
+            key
+            for key, entry in pages.items()
+            if not any(str(part.get("path") or "") for part in entry["parts"])
+        ],
+    }
+
+    if str(row.telegram_status or "") != TELEGRAM_SENT:
+        reasons.append("telegram_status_not_sent")
+    if str(row.status or "") == "telegraph_completed":
+        # Already complete: a repair has nothing to do.
+        result["already_complete"] = True
+    if not str(row.index_path or "").strip():
+        reasons.append("missing_index_path")
+    if not online_keys:
+        reasons.append("no_online_topic_pages")
+    if result["telegraph"]["topics_without_content_hash"]:
+        reasons.append("topic_pages_without_content_hash")
+    if result["telegraph"]["topics_without_url"]:
+        reasons.append("topic_pages_without_url")
+    if result["telegraph"]["topics_without_path"]:
+        reasons.append("topic_pages_without_path")
+
+    if check_live:
+        live_info: dict = {"checked": True}
+        try:
+            from app.reports.telegraph_client import build_client
+
+            client = build_client()
+            if client is None:
+                live_info["error"] = "telegraph_client_unavailable"
+                reasons.append("live_client_unavailable")
+            else:
+                await client.ensure_token()
+                live_page = await client.get_page(str(row.index_path), return_content=True)
+                raw_live = live_page.get("content") if isinstance(live_page, dict) else None
+                live_nodes = raw_live
+                # Reuse the same extraction logic as the repair path.
+                from app.reports.telegraph_report import _canonical_page_content
+
+                canonical = _canonical_page_content(live_nodes)
+                url_to_key = {
+                    str(normalize_topic_entry(pages[key]).get("url") or ""): key
+                    for key in online_keys
+                }
+                stored_order: list[str] = []
+                seen: set[str] = set()
+                unknown_links: list[str] = []
+
+                def collect(node):
+                    if isinstance(node, dict):
+                        attrs = node.get("attrs")
+                        if isinstance(attrs, dict):
+                            href = str(attrs.get("href") or "")
+                            if href:
+                                key = url_to_key.get(href)
+                                if key is None:
+                                    if href not in unknown_links:
+                                        unknown_links.append(href)
+                                elif key not in seen:
+                                    seen.add(key)
+                                    stored_order.append(key)
+                        for value in node.values():
+                            collect(value)
+                    elif isinstance(node, list):
+                        for item in node:
+                            collect(item)
+
+                if canonical:
+                    collect(canonical)
+                live_info["stored_order_from_live_index"] = stored_order
+                live_info["online_keys"] = online_keys
+                live_info["unknown_live_links"] = unknown_links
+                if set(stored_order) != set(online_keys):
+                    reasons.append("live_index_does_not_list_every_online_topic")
+                if unknown_links:
+                    reasons.append("live_index_has_unknown_topic_link")
+                if canonical is None:
+                    reasons.append("live_index_unreadable")
+        except Exception as exc:  # noqa: BLE001 - audit must report, not crash
+            live_info["error"] = str(exc)
+            reasons.append("live_index_check_failed")
+        result["live_index"] = live_info
+
+    result["sufficient"] = len(reasons) == 0
+    result["reasons"] = reasons
+    return result
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Read-only audit of one historical Telegraph slot")
+    parser.add_argument("--report-date", required=True)
+    parser.add_argument("--slot-hour", required=True)
+    parser.add_argument("--check-live", action="store_true", help="also read the published index page")
+    args = parser.parse_args(argv)
+
+    try:
+        report_date = parse_report_date(args.report_date)
+        slot_hour = int(args.slot_hour)
+    except ValueError as exc:
+        parser.error(str(exc))
+        return 2
+
+    allowed = sorted(report_slot_hours())
+    if slot_hour not in allowed:
+        parser.error(f"slot_hour must be one of {allowed}, got {slot_hour}")
+        return 2
+
+    summary = asyncio.run(audit(report_date, slot_hour, args.check_live))
+    print(json.dumps(summary, ensure_ascii=False, sort_keys=True, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
