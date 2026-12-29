@@ -363,6 +363,86 @@ To run the batch script locally with your `.env`:
 
 ---
 
+## 6. Production Read-Only Audit Role (`audit_ro`)
+
+### 6.1 معرفی
+
+نقش `audit_ro` در PostgreSQL Production به‌عنوان **Production Read-Only Audit Database Role** تعریف شده است.
+
+- **Role:** `audit_ro`
+- **Database:** `defaultdb`
+- **Schema:** `public`
+
+ویژگی‌های Role:
+
+- `LOGIN = true`
+- `SUPERUSER = false`
+- `CREATEROLE = false`
+- `CREATEDB = false`
+- `REPLICATION = false`
+- `BYPASSRLS = false`
+
+عضویت (Membership):
+
+- `avnadmin` عضو `audit_ro` با `ADMIN OPTION` است.
+- این عضویت به معنی عضویت `audit_ro` در `avnadmin` نیست.
+
+مجوزها (Permissions):
+
+- `USAGE` روی schema `public`
+- `SELECT` روی `public.bulletin_slots`
+- `SELECT` روی `public.telegraph_reports`
+
+مجوزهای ردشده (Verified denied):
+
+- `INSERT` روی `bulletin_slots` = false
+- `UPDATE` روی `telegraph_reports` = false
+- بررسی قبلی نشان داده `INSERT`/`UPDATE`/`DELETE` روی هر دو جدول مجاز نیست.
+
+### 6.2 مسئولیت Role
+
+- خواندن داده‌های موردنیاز ممیزی تاریخی Telegraph.
+- استفاده توسط GitHub Actions Workflow مربوط به audit (`audit-historical-telegraph-slot.yml`).
+- محدود بودن به حداقل دسترسی لازم (Least Privilege).
+- عدم استفاده برای عملیات عادی ربات یا انتشار محتوا.
+- این Role مجوز اجرای تعمیر، انتشار Telegram یا تغییر Telegraph ندارد.
+
+### 6.3 محدودیت‌های قطعی (Hard Limits)
+
+- هرگز از `DATABASE_URL` اصلی برنامه برای ممیزی استفاده نشود.
+- برای ممیزی Production فقط `AUDIT_DATABASE_URL` مجاز است.
+- مقدار Secret، رمز یا DSN واقعی هرگز در مستندات، Log یا گزارش GitHub قرار نگیرد.
+- هرگز به `audit_ro` مجوز نوشتن داده نشود.
+- هرگز `SUPERUSER`، `CREATEDB`، `CREATEROLE`، `REPLICATION` یا `BYPASSRLS` فعال نشود.
+- دسترسی فقط به جدول‌های موردنیاز و با تأیید مالک تغییر کند.
+- این Role صرفاً برای ممیزی خواندنی است و مجوز تعمیر یا انتشار ندارد.
+
+### 6.4 Secret اتصال
+
+- نام Secret: `AUDIT_DATABASE_URL`
+- کاربرد: DSN فقط‌خواندنی برای Role `audit_ro` در Production.
+- فقط نام Secret و کاربرد آن مستند می‌شود؛ مقدار آن هرگز خوانده، چاپ یا ذخیره نمی‌شود.
+
+### 6.5 Workflow
+
+فایل Workflow: `.github/workflows/audit-historical-telegraph-slot.yml`
+
+- وابستگی‌ها: `AUDIT_DATABASE_URL` و `TELEGRAPH_ACCESS_TOKEN`.
+- Secretها فقط در Step موردنیاز (`Run read-only audit`) در دسترس هستند؛ هیچ Step دیگری به آنها دسترسی ندارد.
+- JSON خروجی فقط به فایل `audit_result.json` نوشته می‌شود؛ در Log چاپ نمی‌شود.
+- آپلود Artifact فقط در صورت موفقیت (`if: success()`) انجام می‌شود.
+- اجرای Workflow صرفاً برای ممیزی است و به معنی اجازه تعمیر نیست.
+- Workflow فقط از تب Actions به صورت دستی (`workflow_dispatch`) اجرا می‌شود.
+
+### 6.6 تغییر مجوزها
+
+- تغییر مجوزهای `audit_ro` نیازمند تأیید صریح مالک است.
+- تغییر ساختار Role یا دسترسی‌های آن باید همراه با بررسی امنیتی و ثبت شواهد باشد.
+- هیچ‌کس نباید فرض کند این Role مجوز یا مسئولیت بیشتری از موارد ثبت‌شده دارد.
+- دسترسی فقط به جدول‌های موردنیاز و با تأیید مالک تغییر کند.
+
+---
+
 ## 6. See Also
 
 - [docs/BACKUP_RESTORE.md](file:///d:/Joud%20Files/middle-east-news-bot/docs/BACKUP_RESTORE.md) — Backup and disaster recovery procedures
