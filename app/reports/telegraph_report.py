@@ -1399,24 +1399,75 @@ async def published_content_conflicts(
         # one this run is about to write: a repair may legitimately add a missing topic,
         # and that changes the index after the checks. A live index that differs from the
         # historical one is a content change.
+        # The published order is not stored in the JSONB column (its keys are sorted),
+        # so it is read back from the live index page, which is the authoritative record
+        # of what a reader already sees. Mapping each topic's first page URL to its key
+        # lets the index links be turned back into a topic order.
+        url_to_key: dict[str, str] = {}
+        for key, raw in pages.items():
+            entry = normalize_topic_entry(raw)
+            url = str(entry.get("url") or "")
+            if url and any(
+                str(part.get("path") or "") and not part.get("retired")
+                for part in entry["parts"]
+            ):
+                url_to_key[url] = key
+
+        live_nodes: list[dict[str, Any]] | None = None
+        if client is not None:
+            try:
+                live_page = await client.get_page(index_path, return_content=True)
+                raw_live = live_page.get("content") if isinstance(live_page, dict) else None
+                live_nodes = _canonical_page_content(raw_live)
+            except Exception:  # noqa: BLE001 - an unreadable index is handled below
+                live_nodes = None
+
+        stored_order: list[str] = []
+        if live_nodes:
+            seen_keys: set[str] = set()
+
+            def _collect_topic_order(node: Any) -> None:
+                if isinstance(node, dict):
+                    attrs = node.get("attrs")
+                    if isinstance(attrs, dict):
+                        href = str(attrs.get("href") or "")
+                        key = url_to_key.get(href)
+                        if key is not None and key not in seen_keys:
+                            seen_keys.add(key)
+                            stored_order.append(key)
+                    for value in node.values():
+                        _collect_topic_order(value)
+                elif isinstance(node, list):
+                    for item in node:
+                        _collect_topic_order(item)
+
+            _collect_topic_order(live_nodes)
+
+        # Fall back to the stored key set when the live index cannot be read; the index
+        # conflict below then reports the unreadable page.
+        if not stored_order:
+            stored_order = [
+                key
+                for key in pages
+                if any(
+                    str(part.get("path") or "") and not part.get("retired")
+                    for part in normalize_topic_entry(pages[key])["parts"]
+                )
+            ]
+
+        historical_keys = stored_order + [
+            key for key in pages if key not in stored_order
+        ]
         historical_sections: list[tuple[str, str, list[dict[str, Any]]]] = []
-        for key, entry in pages.items():
+        for key in historical_keys:
+            entry = normalize_topic_entry(pages[key])
             name = str(entry.get("name_fa") or key)
             item_count = int(entry.get("published_item_count") or entry.get("item_count") or 0)
             historical_sections.append(
                 (key, name, [{"event_id": f"stored:{key}:{index}"} for index in range(item_count)])
             )
-        historical_sections.sort(key=lambda section: section[0])
         reconstructed_order = [
             key for key, _name, _items in sections if plans_by_topic.get(key)
-        ]
-        stored_order = [
-            key
-            for key in sorted(pages)
-            if any(
-                str(part.get("path") or "") and not part.get("retired")
-                for part in normalize_topic_entry(pages[key])["parts"]
-            )
         ]
         # The order of topics already published must survive the addition of a new
         # topic: only the topics both runs share are compared, and a change in their

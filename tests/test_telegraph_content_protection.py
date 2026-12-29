@@ -665,10 +665,29 @@ async def test_one_omitted_topic_blocks_the_repair_although_every_kept_page_matc
 async def test_reordering_old_topics_is_not_masked_by_a_new_topic():
     """A new topic must not hide a reordering of the topics already published."""
     items = [
-        _item(1, "خبر نخست", topic_key="ru-ua"),
-        _item(2, "خبر دوم", topic_key="ir"),
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye"),
     ]
     session = await _stored_partial_slot(items)
+
+    # The published index lists the topics in the opposite order from the reconstruction,
+    # as if the historical report had been reordered after publication.
+    client = _repair_client(session)
+    index_path = session.row.index_path
+    content = client.contents[index_path]
+    urls = {
+        session.row.topic_pages["ir"]["url"],
+        session.row.topic_pages["ye"]["url"],
+    }
+    topic_positions = [
+        i
+        for i, node in enumerate(content)
+        if isinstance(node, dict) and any(url in json.dumps(node) for url in urls)
+    ]
+    assert len(topic_positions) == 2
+    reversed_nodes = [content[i] for i in reversed(topic_positions)]
+    for position, node in zip(topic_positions, reversed_nodes, strict=False):
+        content[position] = node
 
     result, client, before = await _refused(
         session,
