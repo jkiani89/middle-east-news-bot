@@ -457,8 +457,12 @@ async def publish_slot_briefing(
     # Another run may be delivering this slot right now. The claim is written before the
     # first external call, so it also covers a run that died mid-delivery: after the
     # timeout the next run is allowed to retry instead of the slot being stuck forever.
-    if not dry_run and not force and not repairing_published_slot:
-        outcome = await claim_slot(session, rep_date, slot_hour)
+    if not dry_run and not force:
+        # A repair of an already-delivered slot is claimed too, so two repairs of the same
+        # slot cannot run at the same time. The claim uses the same 15-minute timeout.
+        outcome = await claim_slot(
+            session, rep_date, slot_hour, allow_published=repairing_published_slot
+        )
         if outcome == SLOT_PUBLISHED:
             logger.info("Briefing %s for %s was delivered by another run; skipping.", label, rep_date)
             return {
@@ -609,19 +613,29 @@ async def publish_slot_briefing(
             error = str(exc)
 
     # Fail-safe admin delivery: this runs after the public send and is fully isolated, so
-    # any admin error can never prevent or undo the public channel delivery.
+    # any admin error can never prevent or undo the public channel delivery. A repair run
+    # already delivered the admin report with the original notification, so it must not
+    # send it a second time.
     admin_messages = 0
     admin_error: str | None = None
-    try:
-        admin_sent = await publish_admin_report(admin_text, bot=bot, dry_run=dry_run)
-        admin_messages = len(admin_sent)
-    except Exception as exc:
-        admin_error = str(exc)
-        logger.exception(
-            "Admin report delivery failed for %s of %s; public delivery is unaffected.",
+    if notification_already_sent:
+        logger.info(
+            "Admin report for %s of %s went out with the earlier notification; not "
+            "sending it again.",
             label,
             rep_date,
         )
+    else:
+        try:
+            admin_sent = await publish_admin_report(admin_text, bot=bot, dry_run=dry_run)
+            admin_messages = len(admin_sent)
+        except Exception as exc:
+            admin_error = str(exc)
+            logger.exception(
+                "Admin report delivery failed for %s of %s; public delivery is unaffected.",
+                label,
+                rep_date,
+            )
 
     if dry_run:
         _dump_dry_run_briefing(
@@ -667,7 +681,11 @@ async def publish_slot_briefing(
             # slot on the notification alone is what hid the 3 missing pages on
             # 2026-12-28. Releasing it lets the next run repair the remaining pages, and
             # the stored telegram_status stops a second notification.
-            if not repairing_published_slot:
+            if repairing_published_slot:
+                # The slot was already delivered before this repair. Put it back exactly as
+                # it was (with the original ids) instead of leaving the repair claim open.
+                await mark_slot_published(session, rep_date, slot_hour, message_ids)
+            else:
                 await release_slot(session, rep_date, slot_hour)
             logger.warning(
                 "Briefing %s for %s: notification sent but Telegraph is %s "

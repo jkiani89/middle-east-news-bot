@@ -263,3 +263,52 @@ def test_an_empty_alembic_revision_still_fails_closed(tmp_path):
     assert proc.returncode != 0
     assert "no Alembic revision" in proc.stderr
     assert "backup" not in calls
+
+
+def test_multiple_heads_message_is_classified(tmp_path):
+    """A real Alembic multiple-head message is a migration-graph error, not a connection one."""
+    proc, calls = _run(
+        tmp_path,
+        heads_ok=False,
+        heads_stderr=(
+            "Multiple head revisions are present for given argument 'head'; please "
+            "specify a specific target revision, '<branchname>@head'"
+        ),
+    )
+
+    assert proc.returncode != 0
+    assert "kind=migration-graph" in proc.stderr
+    assert "Multiple head revisions" in proc.stderr
+    assert "backup" not in calls
+
+
+def test_a_missing_revision_is_classified(tmp_path):
+    proc, calls = _run(
+        tmp_path, current_ok=False, current_stderr="Can't locate revision identified by 'abc123'"
+    )
+
+    assert proc.returncode != 0
+    assert "kind=migration-graph" in proc.stderr
+    assert "backup" not in calls
+
+
+def test_an_unknown_alembic_error_is_labelled_unknown(tmp_path):
+    proc, calls = _run(tmp_path, current_ok=False, current_stderr="something odd happened")
+
+    assert proc.returncode != 0
+    assert "kind=unknown" in proc.stderr
+    assert "something odd happened" in proc.stderr
+    assert "backup" not in calls
+
+
+def test_password_keywords_are_redacted(tmp_path):
+    proc, _calls = _run(
+        tmp_path,
+        current_ok=False,
+        current_stderr="connection failed password=sw0rdf1sh host=db.example",
+    )
+
+    assert proc.returncode != 0
+    assert "sw0rdf1sh" not in proc.stderr
+    assert "password=<redacted>" in proc.stderr
+    assert "kind=connection" in proc.stderr

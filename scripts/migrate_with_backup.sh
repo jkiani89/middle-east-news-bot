@@ -39,7 +39,7 @@ classify_alembic_failure() {
         *"ultiple head revisions"*|*"Can't locate revision"*|*"Can not locate revision"*|*"head revisions"*|*"Revision.*not found"*)
             echo "kind=migration-graph"
             ;;
-        *"ould not connect"*|*"onnection refused"*|*"onnection to server failed"*|*"ould not translate host name"*|*"imeout expired"*|*"imeout"*|*"server closed the connection"*|*"SSL"*|*"password authentication failed"*|*"no pg_hba.conf entry"*|*"getaddrinfo"*|*"Network is unreachable"*)
+        *"ould not connect"*|*"onnection refused"*|*"onnection to server failed"*|*"onnection failed"*|*"ould not translate host name"*|*"imeout expired"*|*"imeout"*|*"server closed the connection"*|*"SSL"*|*"password authentication failed"*|*"no pg_hba.conf entry"*|*"getaddrinfo"*|*"Network is unreachable"*)
             echo "kind=connection"
             ;;
         *)

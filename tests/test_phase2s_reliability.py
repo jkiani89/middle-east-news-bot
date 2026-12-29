@@ -170,3 +170,75 @@ async def test_cleanup_heavy_columns_opens_its_own_session(monkeypatch):
     assert session.entered == 1
     assert session.exited == 1
     assert session.entered == session.exited
+
+
+class _AnyResult:
+    def first(self):
+        return (1,)
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return []
+
+
+class _RecordingSession:
+    def __init__(self):
+        self.params: list[dict] = []
+        self.commits = 0
+
+    async def execute(self, _stmt, params=None):
+        self.params.append(dict(params or {}))
+        return _AnyResult()
+
+    async def commit(self):
+        self.commits += 1
+
+
+@pytest.mark.asyncio
+async def test_claim_slot_can_claim_a_published_slot_only_on_request():
+    """A repair passes the override; every other caller keeps the published door shut."""
+    from datetime import date
+
+    from app.reports.daily_report import claim_slot
+
+    normal = _RecordingSession()
+    await claim_slot(normal, date(2031, 1, 2), 8)
+    assert normal.params[-1]["allow_published"] is False
+
+    repair = _RecordingSession()
+    await claim_slot(repair, date(2031, 1, 2), 20, allow_published=True)
+    assert repair.params[-1]["allow_published"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_real_async_session_recovers_after_a_failed_connection():
+    """Real asyncpg driver path: a failed connect must leave a usable session.
+
+    No server is needed: port 1 on loopback refuses the connection immediately. This
+    proves SQLAlchemy lets the session roll back and try again instead of staying in an
+    invalid transaction.
+    """
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    engine = create_async_engine(
+        "postgresql+asyncpg://probe:probe@127.0.0.1:1/newsbot_probe",
+        connect_args={"timeout": 2},
+        poolclass=NullPool,
+    )
+    try:
+        async with AsyncSession(engine) as session:
+            with pytest.raises(Exception) as first:
+                await session.execute(text("SELECT 1"))
+            assert not isinstance(first.value, PendingRollbackError)
+
+            await session.rollback()
+
+            with pytest.raises(Exception) as second:
+                await session.execute(text("SELECT 1"))
+            assert not isinstance(second.value, PendingRollbackError)
+    finally:
+        await engine.dispose()
