@@ -90,6 +90,7 @@ TELEGRAPH_COMPLETED = "telegraph_completed"
 TELEGRAPH_PARTIAL = "telegraph_partial"
 TELEGRAPH_FAILED = "failed"
 TELEGRAPH_DISABLED = "disabled"
+TELEGRAPH_CONTENT_MISMATCH = "content_mismatch"
 
 TELEGRAM_PENDING = "pending"
 TELEGRAM_SENT = "sent"
@@ -992,6 +993,28 @@ def normalize_topic_entry(raw: Any) -> dict[str, Any]:
     entry["path"] = str(chosen.get("path") or entry.get("path") or "")
     entry["url"] = str(chosen.get("url") or entry.get("url") or "")
     return entry
+
+
+def _canonical_page_content(raw: Any) -> list[dict[str, Any]] | None:
+    """A live page body as comparable nodes, or None when it cannot be compared."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(raw, list):
+        return None
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return html.unescape(value)
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if isinstance(value, dict):
+            return {str(k): clean(v) for k, v in value.items()}
+        return value
+
+    return [clean(node) for node in raw if node]
 
 
 def part_urls_of(entry: dict[str, Any]) -> dict[int, str]:
