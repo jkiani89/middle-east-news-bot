@@ -7,8 +7,16 @@ Telegram/Telegraph test message.
 Review round 2 answered the owner's three open items: a claim before a repair, no duplicate
 admin report, and wider tests for the migration gate and the database failure path. Review
 round 3 fixed two more things: a failed read of the stored Telegraph state no longer looks
-like a complete report, and the CI trigger list now names the manual run. The full suite is
-green: 1536 passed, 0 skipped, 0 failed with the local PostgreSQL 16.2 server.
+like a complete report, and the CI trigger list now names the manual run.
+
+**Final safety follow-up (branch `phase-2s-final-safety-followup`)** adds three things on
+top of PR #45: a historical `report_date` input, a content-hash guard that stops a repair
+before it rewrites an online page, and this report's corrections. Its own evidence is in
+`docs/PHASE_2S_FINAL_SAFETY_FOLLOWUP.md`. The test counts below are the latest verified
+run on that branch: **1560 passed, 0 skipped, 0 failed** against a disposable local
+PostgreSQL 16.2 server. Earlier runs (1511 without PostgreSQL, 1536 on the round-3 head)
+are history, kept only where the text says so. The 2026-12-28 20:00 Telegraph slot is
+still half-published: the historical repair has **not** been run.
 
 ## 1. Verified baseline
 
@@ -20,9 +28,9 @@ green: 1536 passed, 0 skipped, 0 failed with the local PostgreSQL 16.2 server.
 | Delivery branch | `phase-2s-reliability-remediation` |
 | Code commit of this phase (round 1) | `54e6565227281add7395b992f8013009f8da329d` |
 | Code commit of this phase (round 2) | `9a7968f098c75f802f3f41175007356a3588c54a` |
-| Verified final HEAD before this documentation commit | `521c4eb01c067a7ce76a19760d08fe314060969b` |
-| Round-3 fix commit | `b90d5da00878da6080a832d4a435650a389c42bf` |
-| Pull request for this phase | #45, head `b90d5da`, base `main` |
+| **Verified PR #45 head** (from the GitHub API) | `d3fafb9b811939b9140b9a6d76cd5185272c931d` |
+| Follow-up branch (this report's branch) | `phase-2s-final-safety-followup`, parent `d3fafb9` |
+| History — earlier heads | `521c4eb` (report update), `b90d5da` (round-3 fix), superseded by `d3fafb9` |
 | Open PR #44 | head `585219ab`, base `67bb9658` (`main`) — not changed by this phase |
 | Open PR #43 | head `d1c9f475`, base `67bb9658` — not changed by this phase |
 | Open PR #42 | head `a12968fb`, base `67bb9658` — not changed by this phase |
@@ -232,16 +240,19 @@ python -m pytest -q tests/test_pipeline.py tests/test_pipeline_integration.py \
     tests/test_bulletin_slots_pg.py
 # 188 passed, 9 warnings in 16.09s
 
-python -m pytest -q            # foreground run
-# 1536 passed, 0 skipped, 0 failed in 80.21s
+python -m pytest -q            # foreground run, follow-up branch, local PostgreSQL 16.2
+# 1560 passed, 0 skipped, 0 failed in 82.37s
 
 python -m pytest -q --cov=app --cov-report=term-missing
-# TOTAL 8750 statements, 1154 missed, 87%
+# TOTAL 8794 statements, 1156 missed, 87%
 # app/processors/event_matcher.py  290  14  95%
 # app/processors/pipeline.py       697  52  93%
 # app/reports/daily_report.py      681  96  86%
 # app/scheduler/jobs.py            430 117  73%
-# 1536 passed, 0 skipped in 108.99s
+# 1560 passed, 0 skipped in 135.39s
+
+ruff check app scripts tests
+# All checks passed!
 
 ruff check app/scheduler/jobs.py app/reports/daily_report.py \
            app/processors/event_matcher.py app/processors/pipeline.py \
@@ -358,21 +369,36 @@ does not run for a push to a feature branch. Its other trigger is a manual run
 ## 10. Verification still needed (owner approval)
 
 1. ~~PostgreSQL-backed run of the new tests~~ — done on a disposable local PostgreSQL
-   16.2 (1536 passed, 0 skipped).
-2. One manual repair run for the 2026-12-28 20:00 slot, in a controlled window.
+   16.2 (1560 passed, 0 skipped). CI runs the same tests against `postgres:18-alpine`.
+   No test ran against production PostgreSQL 18.7.
+2. One manual repair run for the 2026-12-28 20:00 slot, in a controlled window. **Not
+   done.** The repair logic is not in production yet: `main` is `bd4d5e9`, which has none
+   of the Phase 2S commits.
 3. A live check that the migration gate prints `kind=…` on the next real failure.
+4. Migrations: every migration check here is a **local test** (`test_migration_backup_gate.py`
+   against the disposable test database). No migration ran on production.
+5. The first protected repair of a historical slot will fail closed with
+   `content_mismatch` on pages written before content hashes existed. Those pages need one
+   manual review before any automatic repair can touch them.
 
 ## 11. Resulting HEAD
 
-Verified final HEAD at the time of this report: `521c4eb01c067a7ce76a19760d08fe314060969b`
-(branch `phase-2s-reliability-remediation`, 6 commits ahead of `main`, 0 behind). It
-contains the round-1 fix, the round-2 review fixes, the message-id fix, and the
-PostgreSQL-backed test plus this report update. The documentation commit that carries this
-text is the branch head after that SHA.
+Verified through the GitHub API on 2026-12-29:
 
-CI status for `521c4eb`: **no run** (superseded by the pull request run below). The repository API reports 0 workflow runs and 0 check
-runs for this SHA. `.github/workflows/ci.yml` has three triggers: pushes to `master`/`main`, pull requests
-targeting them, and manual dispatch (`workflow_dispatch`). A feature-branch push matches
-none of them, so it starts no CI. No workflow was created or changed for this phase. The branch is now open as pull request #45 into `main`; its pull
-request run `52530189711` passed every job (ruff 3.12/3.15, pytest 3.12/3.15 against
-`postgres:18-alpine`, docs check). Opening the pull request is not permission to merge.
+| Item | Value |
+|---|---|
+| PR #45 | open, mergeable, base `main` |
+| PR #45 head | `d3fafb9b811939b9140b9a6d76cd5185272c931d` |
+| CI run for that head | `52532953910`, event `pull_request`, conclusion `success` |
+| Earlier CI run | `52530189711`, event `pull_request`, head `b793dff`, `success` (history) |
+
+The three compatibility checks and both test jobs passed in `52532953910` (ruff 3.12 and
+3.15, pytest 3.12 and 3.15 on the CI service container `postgres:18-alpine`, docs check).
+
+History, not current state: `521c4eb` was the head when the report was first reconciled,
+`b90d5da` was the read-failure fix, and `d3fafb9` corrected the review round and the R-09
+scope. Pushes to a feature branch start no CI run; only pull requests do.
+
+The follow-up work in this report's text lives on `phase-2s-final-safety-followup`, whose
+parent is `d3fafb9`. No pull request was opened for it, so it has no CI run. PR #45 itself
+was not changed. Nothing was merged or deployed.
