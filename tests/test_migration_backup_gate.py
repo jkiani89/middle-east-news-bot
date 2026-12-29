@@ -26,6 +26,9 @@ def _run(
     current: str = "a7c1d2e3f4b5 (head)",
     head: str = "c3d4e5f6a7b8",
     current_ok: bool = True,
+    current_stderr: str = "connection refused",
+    heads_ok: bool = True,
+    heads_stderr: str = "",
     backup_ok: bool = True,
     backup_name: str | None = None,
     local_bytes: int = 4096,
@@ -41,10 +44,13 @@ def _run(
         f'''echo "alembic $*" >> "{log}"
 case "$1" in
   current)
-    if [ {1 if current_ok else 0} -eq 0 ]; then echo "connection refused" >&2; exit 3; fi
+    if [ {1 if current_ok else 0} -eq 0 ]; then printf '%b\\n' "{current_stderr}" >&2; exit 3; fi
     printf '%b\\n' "{current}"
     ;;
-  heads) printf '%b\\n' "{head}" ;;
+  heads)
+    if [ {1 if heads_ok else 0} -eq 0 ]; then printf '%b\\n' "{heads_stderr}" >&2; exit 4; fi
+    printf '%b\\n' "{head}"
+    ;;
   upgrade) ;;
 esac
 ''',
@@ -206,4 +212,54 @@ def test_a_failing_alembic_command_blocks_the_migration(tmp_path):
 
     assert proc.returncode != 0
     assert "alembic current failed" in proc.stderr
+    assert "backup" not in calls
+
+
+def test_alembic_stderr_is_kept_and_classified(tmp_path):
+    """The old ``2>/dev/null`` hid the reason. The reason and exit code must show."""
+    proc, calls = _run(tmp_path, current_ok=False, current_stderr="connection refused by host")
+
+    assert proc.returncode == 3  # the real Alembic exit code, not a generic 1
+    assert "connection refused by host" in proc.stderr
+    assert "kind=connection" in proc.stderr
+    assert "exit 3" in proc.stderr
+    assert "backup" not in calls
+    assert not any("upgrade" in call for call in calls)
+
+
+def test_a_migration_graph_error_is_named(tmp_path):
+    proc, calls = _run(
+        tmp_path,
+        heads_ok=False,
+        heads_stderr="Can't locate revision identified by 'deadbeef'",
+    )
+
+    assert proc.returncode != 0
+    assert "kind=migration-graph" in proc.stderr
+    assert "Can't locate revision" in proc.stderr
+    assert "backup" not in calls
+
+
+def test_credentials_are_redacted_from_alembic_errors(tmp_path):
+    proc, _calls = _run(
+        tmp_path,
+        current_ok=False,
+        current_stderr=(
+            "connection to server failed: postgresql://newsbot:sup3r-secret@db.example:5432/news"
+        ),
+    )
+
+    assert proc.returncode != 0
+    assert "sup3r-secret" not in proc.stderr
+    assert "newsbot:" not in proc.stderr
+    assert "<redacted-dsn>" in proc.stderr
+    assert "kind=connection" in proc.stderr
+
+
+def test_an_empty_alembic_revision_still_fails_closed(tmp_path):
+    """No revision means no migration, even when the command exits 0 with junk."""
+    proc, calls = _run(tmp_path, current="")
+
+    assert proc.returncode != 0
+    assert "no Alembic revision" in proc.stderr
     assert "backup" not in calls

@@ -56,6 +56,7 @@ from app.reports.telegraph_report import (
     TELEGRAPH_FAILED,
     format_admin_report,
     format_telegram_notification,
+    get_report_row,
     notification_ready,
     publish_telegraph_report,
     record_telegram_status,
@@ -356,6 +357,29 @@ def _dump_dry_run_briefing(
         logger.exception("Could not write dry-run evidence files; the run outcome is unaffected.")
 
 
+# A slot is fully delivered only when both channels are done. A successful Telegram
+# notification is not proof that every Telegraph page exists: on 2026-12-28 the 20:00
+# slot had 3 page failures (128/141 items published) and was still marked published,
+# because only the Telegram result was recorded.
+_TELEGRAPH_DELIVERY_COMPLETE = frozenset({TELEGRAPH_COMPLETED, TELEGRAPH_DISABLED})
+
+
+async def _stored_telegraph_row(
+    session: AsyncSession, report_date: date, slot_hour: int
+) -> Any | None:
+    """The stored per-slot channel row, or None when it does not exist/is unreadable."""
+    try:
+        return await get_report_row(session, report_date, slot_hour)
+    except Exception:  # noqa: BLE001 - a read failure must not mask the send outcome
+        logger.warning(
+            "Could not read the stored Telegraph state of slot %s for %s.",
+            slot_hour,
+            report_date,
+            exc_info=True,
+        )
+        return None
+
+
 async def publish_slot_briefing(
     session: AsyncSession,
     slot_hour: int,
@@ -374,15 +398,29 @@ async def publish_slot_briefing(
     label = slot_label(slot_hour)
 
     state = await slot_status(session, rep_date, slot_hour) or {}
+    repairing_published_slot = False
     if not force and state.get("status") == SLOT_PUBLISHED:
-        logger.info("Briefing %s for %s was already delivered; skipping.", label, rep_date)
-        return {
-            "messages": 0,
-            "telegram_status": TELEGRAM_SENT,
-            "telegraph_status": None,
-            "skipped": "published",
-            "error": None,
-        }
+        stored_report = await _stored_telegraph_row(session, rep_date, slot_hour)
+        stored_telegraph = str(getattr(stored_report, "status", "") or "")
+        if stored_report is None or stored_telegraph in _TELEGRAPH_DELIVERY_COMPLETE:
+            logger.info("Briefing %s for %s was already delivered; skipping.", label, rep_date)
+            return {
+                "messages": 0,
+                "telegram_status": TELEGRAM_SENT,
+                "telegraph_status": None,
+                "skipped": "published",
+                "error": None,
+            }
+        # The slot was closed on the notification alone. Resume it so the missing pages
+        # are repaired instead of the slot staying half-published forever.
+        repairing_published_slot = True
+        logger.warning(
+            "Briefing %s for %s is recorded as delivered, but its Telegraph report is "
+            "%s; resuming the page repair.",
+            label,
+            rep_date,
+            stored_telegraph or "unknown",
+        )
     if not force and state.get("status") == SLOT_IN_FLIGHT:
         logger.info(
             "Briefing %s for %s is in flight in another run (claimed at %s); skipping.",
@@ -419,7 +457,7 @@ async def publish_slot_briefing(
     # Another run may be delivering this slot right now. The claim is written before the
     # first external call, so it also covers a run that died mid-delivery: after the
     # timeout the next run is allowed to retry instead of the slot being stuck forever.
-    if not dry_run and not force:
+    if not dry_run and not force and not repairing_published_slot:
         outcome = await claim_slot(session, rep_date, slot_hour)
         if outcome == SLOT_PUBLISHED:
             logger.info("Briefing %s for %s was delivered by another run; skipping.", label, rep_date)
@@ -519,10 +557,31 @@ async def publish_slot_briefing(
     if dry_run and telegraph_status == TELEGRAPH_COMPLETED:
         ready = True
 
+    # A previous run may have sent the notification while the Telegraph side was still
+    # partial. The stored status proves the send, so a repair run repairs the pages and
+    # never posts the same notification twice.
+    stored_report = await _stored_telegraph_row(session, rep_date, slot_hour)
+    notification_already_sent = (
+        not dry_run
+        and str(getattr(stored_report, "telegram_status", "") or "") == TELEGRAM_SENT
+    )
+
     if not ready:
         telegram_status = TELEGRAM_FAILED
         error = f"report index unavailable (telegraph status: {telegraph_status})"
         logger.error("Skipping the Telegram notification for %s of %s: %s", label, rep_date, error)
+    elif notification_already_sent:
+        telegram_status = TELEGRAM_SENT
+        stored_id = getattr(stored_report, "telegram_message_id", None)
+        if stored_id:
+            message_ids = [int(stored_id)]
+        elif state.get("message_ids"):
+            message_ids = [int(value) for value in state["message_ids"] if value]
+        logger.info(
+            "Telegram notification for %s of %s was already sent; not sending it again.",
+            label,
+            rep_date,
+        )
     else:
         try:
             sent = await publish_report(
@@ -601,7 +660,24 @@ async def publish_slot_briefing(
             TELEGRAM_SENT,
             message_ids[0] if message_ids else None,
         )
-        await mark_slot_published(session, rep_date, slot_hour, message_ids)
+        if telegraph_status in _TELEGRAPH_DELIVERY_COMPLETE:
+            await mark_slot_published(session, rep_date, slot_hour, message_ids)
+        else:
+            # The notification is out, but the report is not fully published. Closing the
+            # slot on the notification alone is what hid the 3 missing pages on
+            # 2026-12-28. Releasing it lets the next run repair the remaining pages, and
+            # the stored telegram_status stops a second notification.
+            if not repairing_published_slot:
+                await release_slot(session, rep_date, slot_hour)
+            logger.warning(
+                "Briefing %s for %s: notification sent but Telegraph is %s "
+                "(%s/%s item(s) published); the slot stays recoverable.",
+                label,
+                rep_date,
+                telegraph_status,
+                telegraph.get("published_item_count"),
+                telegraph.get("planned_item_count"),
+            )
     else:
         await record_telegram_status(
             session, rep_date, slot_hour, TELEGRAM_FAILED, None, error
@@ -626,6 +702,10 @@ async def publish_slot_briefing(
         "skipped": None,
         "error": error,
         "telegraph_index_url": telegraph.get("index_url"),
+        "telegraph_incomplete": (
+            telegram_status == TELEGRAM_SENT
+            and telegraph_status not in _TELEGRAPH_DELIVERY_COMPLETE
+        ),
         "admin_messages": admin_messages,
         "admin_error": admin_error,
     }

@@ -24,6 +24,56 @@ fail() {
     exit 1
 }
 
+# Alembic can echo a DSN (with its password) or a libpq keyword in an error. Nothing
+# printed by this gate may carry a credential, so every captured line is redacted first.
+sanitize() {
+    sed -E \
+        -e 's#(postgres(ql)?|psycopg)(\+[a-z0-9]+)?://[^[:space:]"'"'"']+#<redacted-dsn>#g' \
+        -e 's#(password|passwd|pwd)=[^[:space:];]+#\1=<redacted>#Ig'
+}
+
+# Name the class of failure so the operator does not have to guess. This only labels the
+# message: revision detection still fails closed and never starts a migration.
+classify_alembic_failure() {
+    case "$1" in
+        *"ultiple head revisions"*|*"Can't locate revision"*|*"Can not locate revision"*|*"head revisions"*|*"Revision.*not found"*)
+            echo "kind=migration-graph"
+            ;;
+        *"ould not connect"*|*"onnection refused"*|*"onnection to server failed"*|*"ould not translate host name"*|*"imeout expired"*|*"imeout"*|*"server closed the connection"*|*"SSL"*|*"password authentication failed"*|*"no pg_hba.conf entry"*|*"getaddrinfo"*|*"Network is unreachable"*)
+            echo "kind=connection"
+            ;;
+        *)
+            echo "kind=unknown"
+            ;;
+    esac
+}
+
+# Run one Alembic command, keeping stdout, stderr and the real exit code apart. The old
+# `alembic current 2>/dev/null` threw the reason away and still exited 1.
+run_alembic() {
+    local err_file raw
+    err_file="$(mktemp)"
+    set +e
+    ALEMBIC_OUT="$(alembic "$1" 2>"$err_file")"
+    ALEMBIC_STATUS=$?
+    set -e
+    raw="$(cat "$err_file")"
+    # Classify the raw text (which names the cause), print only the sanitized text.
+    ALEMBIC_KIND="$(classify_alembic_failure "$raw")"
+    ALEMBIC_ERR="$(sanitize < "$err_file")"
+    rm -f "$err_file"
+}
+
+fail_alembic() {
+    local kind="${ALEMBIC_KIND:-kind=unknown}"
+    if [ -n "$ALEMBIC_ERR" ]; then
+        printf '%s\n' "$ALEMBIC_ERR" >&2
+    fi
+    echo "::error::alembic $1 failed (exit ${ALEMBIC_STATUS}, ${kind}); cannot determine the $2." >&2
+    # Keep the real Alembic exit code and never continue to a backup or an upgrade.
+    exit "$ALEMBIC_STATUS"
+}
+
 valid_revision() {
     # Alembic revision ids are a single alphanumeric/underscore token. Anything else
     # (a warning line, a path, an error echoed to stdout) is not a revision we can trust.
@@ -36,12 +86,16 @@ valid_revision() {
 
 # 1. Resolve both sides of the migration. Any failure or ambiguity stops here, before a
 #    backup is attempted and long before the schema is touched.
-if ! current_raw="$(alembic current 2>/dev/null)"; then
-    fail "alembic current failed; cannot determine the schema revision."
+run_alembic current
+if [ "$ALEMBIC_STATUS" -ne 0 ]; then
+    fail_alembic current "schema revision"
 fi
-if ! heads_raw="$(alembic heads 2>/dev/null)"; then
-    fail "alembic heads failed; cannot determine the target revision."
+current_raw="$ALEMBIC_OUT"
+run_alembic heads
+if [ "$ALEMBIC_STATUS" -ne 0 ]; then
+    fail_alembic heads "target revision"
 fi
+heads_raw="$ALEMBIC_OUT"
 
 current_lines="$(printf '%s\n' "$current_raw" | awk 'NF')"
 heads="$(printf '%s\n' "$heads_raw" | awk 'NF{print $1}')"
