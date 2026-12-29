@@ -33,6 +33,11 @@ on:
         required: false
         default: ''
         type: string
+      report_date:
+        description: 'Historical report date (YYYY-MM-DD); requires slot_hour, e.g. 2026-12-28'
+        required: false
+        default: ''
+        type: string
       card_only:
         description: 'Send only the daily card (skip collection, reports, backup and migrations)'
         required: false
@@ -123,6 +128,9 @@ jobs:
       # A manual run usually happens after the slot's window closed; naming the slot
       # lets it report on that slot's window instead of the one that is now due.
       REPORT_SLOT_HOUR: ${{ inputs.slot_hour }}
+      # Optional history: names the exact date of the slot above. Empty keeps today's
+      # behaviour, where the slot resolves its own report date.
+      REPORT_REPORT_DATE: ${{ inputs.report_date || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

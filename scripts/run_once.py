@@ -19,7 +19,7 @@ import os
 import sys
 import threading
 import traceback
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -46,6 +46,7 @@ from app.reports.daily_report import (  # noqa: E402
     current_due_slot,
     current_slot_hour,
     latest_slot_start,
+    report_slot_hours,
     slot_label,
     slot_status,
 )
@@ -267,12 +268,50 @@ async def should_run_daily_card(force: bool = False) -> tuple[bool, str]:
     return True, f"Inside daily card window ({start_hour:02d}:00-{end_hour:02d}:00 {settings.timezone})."
 
 
+def parse_report_date(raw: str | None) -> date | None:
+    """Parse an explicit historical report date, or None when the input is empty.
+
+    Only the strict ``YYYY-MM-DD`` shape is accepted. Anything else raises ValueError,
+    so a typo can never be read as "today" and publish the wrong slot.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise ValueError(f"invalid report date {text!r}: expected YYYY-MM-DD") from exc
+    if parsed.isoformat() != text:
+        raise ValueError(f"invalid report date {text!r}: expected YYYY-MM-DD")
+    return parsed
+
+
+def validate_report_date_request(
+    report_date: date | None, slot_hour: int | None
+) -> None:
+    """Reject an explicit report date that cannot name exactly one historical slot.
+
+    A date without a slot hour is ambiguous (two slots share one date), and a slot hour
+    outside the configured briefing slots has no report. Both raise before any work.
+    """
+    if report_date is None:
+        return
+    if slot_hour is None:
+        raise ValueError("report_date requires slot_hour (one of the configured slots)")
+    allowed = report_slot_hours()
+    if slot_hour not in allowed:
+        raise ValueError(
+            f"report_date requires a briefing slot hour in {sorted(allowed)}, got {slot_hour}"
+        )
+
+
 async def run_batch_pipeline(
     force_daily_report: bool = False,
     dry_run_daily_report: bool = False,
     slot_hour: int | None = None,
     scheduled_briefings: bool = False,
     force_daily_card: bool = False,
+    report_date: date | None = None,
 ) -> int:
     """Execute the end-to-end batch processing pipeline.
 
@@ -281,8 +320,16 @@ async def run_batch_pipeline(
     publishes exactly that slot and never runs recovery, so a manual run cannot pick a
     different window.
 
+    ``report_date`` names a historical slot together with ``slot_hour``. That run
+    publishes exactly that slot, never forces publication, never runs recovery and never
+    sends the seasonal daily card.
+
     Returns exit code (0 on success, non-zero on error).
     """
+    validate_report_date_request(report_date, slot_hour)
+    if report_date is not None:
+        scheduled_briefings = False
+        force_daily_card = False
     watchdog: asyncio.Task[None] | None = None
     try:
         logger.info("=== Starting batch pipeline run ===")
@@ -321,6 +368,28 @@ async def run_batch_pipeline(
             except Exception as exc:
                 logger.exception("Error during scheduled briefing publishing: %s", exc)
                 raise
+        elif report_date is not None:
+            # An explicit historical date bypasses the time-window gate: the window of
+            # that date is the whole reason for the run, and force is never implied.
+            logger.info(
+                "Publishing the requested historical slot %02d:00 for %s...",
+                slot_hour,
+                report_date,
+            )
+            try:
+                job_log = await daily_report(
+                    dry_run=dry_run_daily_report,
+                    slot_hour=slot_hour,
+                    report_date=report_date,
+                )
+                logger.info(
+                    "Daily report finished with status '%s' (%d items sent).",
+                    job_log.status,
+                    job_log.processed_count or 0,
+                )
+            except Exception as exc:
+                logger.exception("Error during historical report publishing: %s", exc)
+                raise
         else:
             should_publish, reason = await should_run_daily_report(
                 force=force_daily_report, target_hour=slot_hour, slot_hour=slot_hour
@@ -346,7 +415,11 @@ async def run_batch_pipeline(
                     raise
 
         # 3b. Check and send the 07:00 seasonal daily card (admin chat by default)
-        should_card, card_reason = await should_run_daily_card(force=force_daily_card)
+        if report_date is None:
+            should_card, card_reason = await should_run_daily_card(force=force_daily_card)
+        else:
+            should_card = False
+            card_reason = "Explicit report_date run never sends the card."
         logger.info("Daily card decision: run=%s (%s)", should_card, card_reason)
         if should_card:
             try:
@@ -438,6 +511,11 @@ def main() -> None:
         help="Publish the scheduled briefing of this local hour (default: legacy 24h report)",
     )
     parser.add_argument(
+        "--report-date",
+        default=None,
+        help="Historical report date (YYYY-MM-DD); requires --slot-hour",
+    )
+    parser.add_argument(
         "--force-daily-card",
         action="store_true",
         default=os.environ.get("FORCE_DAILY_CARD", "").lower() in ("true", "1", "yes"),
@@ -450,6 +528,14 @@ def main() -> None:
         env_slot = os.environ.get("REPORT_SLOT_HOUR", "").strip()
         if env_slot.isdigit():
             slot_hour = int(env_slot)
+    raw_report_date = args.report_date
+    if raw_report_date is None:
+        raw_report_date = os.environ.get("REPORT_REPORT_DATE", "")
+    try:
+        report_date = parse_report_date(raw_report_date)
+        validate_report_date_request(report_date, slot_hour)
+    except ValueError as exc:
+        parser.error(str(exc))
     scheduled_briefings = False
     if slot_hour is None and os.environ.get("SCHEDULED_BRIEFINGS", "").lower() in (
         "true",
@@ -458,6 +544,9 @@ def main() -> None:
     ):
         # The scheduled path resolves the due slot itself and then recovers missed ones.
         scheduled_briefings = True
+
+    if report_date is not None:
+        scheduled_briefings = False
 
     if scheduled_briefings and args.force_daily_report:
         # A forced manual run publishes the slot that is due right now and skips the
@@ -487,6 +576,7 @@ def main() -> None:
                 slot_hour=slot_hour,
                 scheduled_briefings=scheduled_briefings,
                 force_daily_card=args.force_daily_card,
+                report_date=report_date,
             )
         )
     except BaseException as exc:  # noqa: BLE001 - reported below, then exit code 1
