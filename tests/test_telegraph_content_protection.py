@@ -7,6 +7,7 @@ stored hash, stops the whole run with status ``content_mismatch`` and no create/
 
 from __future__ import annotations
 
+import json
 from datetime import date
 
 import pytest
@@ -69,6 +70,8 @@ class _Client:
         self.fail_titles = fail_titles or set()
         self.create_calls = 0
         self.edit_calls = 0
+        self.contents: dict[str, list[dict]] = {}
+        self.unreadable: set[str] = set()
 
     async def ensure_token(self) -> str:
         return "token"
@@ -80,7 +83,9 @@ class _Client:
         return [], True
 
     async def get_page(self, path: str, return_content: bool = False):
-        raise TelegraphError(f"page {path} not found")
+        if path in self.unreadable or path not in self.contents:
+            raise TelegraphError(f"page {path} not found")
+        return {"path": path, "content": json.dumps(self.contents[path], ensure_ascii=False)}
 
     async def create_page(self, title, content, author_name=None, author_url=None):
         self.create_calls += 1
@@ -88,6 +93,7 @@ class _Client:
             raise TelegraphError(f"create failed for {title}")
         path = f"c{len(self.created) + 1}"
         self.created.append((path, title))
+        self.contents[path] = content
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
 
     async def edit_page(self, path, title, content, author_name=None, author_url=None):
@@ -95,6 +101,7 @@ class _Client:
         if title in self.fail_titles:
             raise TelegraphError(f"edit failed for {title}")
         self.edited.append((path, title))
+        self.contents[path] = content
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
 
 
@@ -121,7 +128,15 @@ async def _stored_partial_slot(items, *, fail_second_topic: bool = False):
     else:
         assert result["status"] == TELEGRAPH_PARTIAL
     assert session.row.index_path
+    # The fake account still holds the pages it published, like the real one does.
+    session.published_contents = dict(first.contents)
     return session
+
+
+def _repair_client(session) -> _Client:
+    client = _Client()
+    client.contents.update(getattr(session, "published_contents", {}))
+    return client
 
 
 @pytest.mark.asyncio
@@ -131,7 +146,7 @@ async def test_equal_hashes_let_the_repair_proceed():
     stored_hash = session.row.topic_pages["ir"]["parts"][0]["content_hash"]
     assert stored_hash.startswith("sha1:")
 
-    client = _Client()
+    client = _repair_client(session)
     result = await _publish(session, client, items, protect=True)
 
     assert result["status"] == TELEGRAPH_COMPLETED
@@ -145,7 +160,7 @@ async def test_one_different_hash_blocks_every_write():
     session = await _stored_partial_slot(items)
     changed = [_item(1, "خبر نخست", topic_key="ir", summary="خلاصه تازه‌تر که منتشر نشده")]
 
-    client = _Client()
+    client = _repair_client(session)
     result = await _publish(session, client, changed, protect=True)
 
     assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
@@ -163,7 +178,7 @@ async def test_a_page_without_a_stored_hash_stops_the_repair():
     part = session.row.topic_pages["ir"]["parts"][0]
     part.pop("content_hash", None)
 
-    client = _Client()
+    client = _repair_client(session)
     result = await _publish(session, client, items, protect=True)
 
     assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
@@ -180,7 +195,7 @@ async def test_a_new_topic_without_a_page_is_created_normally():
     yemen_title = session.row.topic_pages["ir"].get("name_fa")
 
     more = first_items + [_item(2, "خبر دوم", topic_key="ye")]
-    client = _Client()
+    client = _repair_client(session)
     result = await _publish(session, client, more, protect=True)
 
     assert result["status"] == TELEGRAPH_COMPLETED
@@ -202,7 +217,7 @@ async def test_a_conflict_in_the_last_topic_is_found_before_the_first_write():
         _item(2, "خبر دوم", topic_key="ye", summary="متن دوم عوض شده"),
     ]
 
-    client = _Client()
+    client = _repair_client(session)
     result = await _publish(session, client, changed, protect=True)
 
     assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
@@ -221,7 +236,7 @@ async def test_a_lost_page_still_conflicting_topic_blocks_the_repair_of_the_miss
     session.row.topic_pages["ir"]["parts"][0]["content_hash"] = "sha1:not-the-stored-content"
 
     more = first_items + [_item(2, "خبر دوم", topic_key="ye")]
-    client = _Client()
+    client = _repair_client(session)
     result = await _publish(session, client, more, protect=True)
 
     assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
@@ -250,10 +265,64 @@ async def test_a_completed_record_with_a_changed_body_reports_the_topic_name():
     session = await _stored_partial_slot(items)
     changed = [_item(1, "تیتر دیگر", topic_key="ir")]
 
-    result = await _publish(session, _Client(), changed, protect=True)
+    result = await _publish(session, _repair_client(session), changed, protect=True)
 
     conflict = result["failures"][0]
     assert conflict["topic"] == "ir"
     assert conflict["topic_name"]
     assert conflict["part"] == 1
     assert "summary_fa" not in str(conflict) and "primary_url" not in str(conflict)
+
+
+@pytest.mark.asyncio
+async def test_a_live_page_edited_outside_the_system_blocks_the_repair():
+    """The live body is compared, so an outside edit is caught even with equal hashes."""
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    part = session.row.topic_pages["ir"]["parts"][0]
+
+    client = _repair_client(session)
+    client.contents[part["path"]].append(
+        {"tag": "p", "children": ["متن تحریرشده بیرون از سامانه"]}
+    )
+    result = await _publish(session, client, items, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    assert any("live Telegraph page differs" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_live_page_stops_the_repair():
+    items = [_item(1, "خبر نخست", topic_key="ir")]
+    session = await _stored_partial_slot(items)
+    part = session.row.topic_pages["ir"]["parts"][0]
+
+    client = _repair_client(session)
+    client.unreadable.add(part["path"])
+    result = await _publish(session, client, items, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    assert any("could not be read" in f["reason"] for f in result["failures"])
+
+
+@pytest.mark.asyncio
+async def test_a_live_difference_in_the_last_topic_writes_nothing_anywhere():
+    items = [
+        _item(1, "خبر نخست", topic_key="ir"),
+        _item(2, "خبر دوم", topic_key="ye"),
+    ]
+    session = await _stored_partial_slot(items)
+    yemen_path = session.row.topic_pages["ye"]["parts"][0]["path"]
+
+    client = _repair_client(session)
+    client.contents[yemen_path].append({"tag": "p", "children": ["افزوده دستی"]})
+    result = await _publish(session, client, items, protect=True)
+
+    assert result["status"] == TELEGRAPH_CONTENT_MISMATCH
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    assert {f["topic"] for f in result["failures"]} == {"ye"}

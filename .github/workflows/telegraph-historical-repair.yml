@@ -1,0 +1,83 @@
+name: Telegraph Historical Repair
+
+# One manual repair of one historical Telegraph slot. Nothing here is scheduled, and
+# nothing here runs a migration, a backup, news collection or an AI call. Start it only
+# from the Actions tab, with an explicit date and slot.
+on:
+  workflow_dispatch:
+    inputs:
+      report_date:
+        description: 'Historical report date (YYYY-MM-DD)'
+        required: true
+        type: string
+      slot_hour:
+        description: 'Briefing slot (8 or 20)'
+        required: true
+        default: '20'
+        type: choice
+        options:
+          - '8'
+          - '20'
+      dry_run:
+        description: 'Verify only: read the slot and the live pages, write nothing'
+        required: true
+        default: true
+        type: boolean
+
+# One repair at a time. A second dispatch waits instead of racing the first.
+concurrency:
+  group: telegraph-historical-repair
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  repair:
+    name: Repair one historical Telegraph slot
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_ENV: production
+      # Only what this path needs: the database and the Telegraph authorisation.
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TELEGRAPH_ENABLED: ${{ vars.TELEGRAPH_ENABLED || 'true' }}
+      TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
+      TELEGRAPH_AUTHOR_NAME: ${{ vars.TELEGRAPH_AUTHOR_NAME || 'پایش تحولات خاورمیانه' }}
+      TELEGRAPH_AUTHOR_URL: ${{ vars.TELEGRAPH_AUTHOR_URL || '' }}
+      TELEGRAPH_SHORT_NAME: ${{ vars.TELEGRAPH_SHORT_NAME || 'middle_east_news' }}
+      TIMEZONE: 'Asia/Tehran'
+      REPORT_DATE: ${{ inputs.report_date }}
+      SLOT_HOUR: ${{ inputs.slot_hour }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # The slot is verified before anything is written: the live pages are read and
+      # compared with what this run would write, and one difference stops the run.
+      - name: Repair (dry run)
+        if: ${{ inputs.dry_run }}
+        run: |
+          python scripts/repair_historical_telegraph.py \
+            --report-date "$REPORT_DATE" \
+            --slot-hour "$SLOT_HOUR" \
+            --dry-run
+
+      - name: Repair (live)
+        if: ${{ !inputs.dry_run }}
+        run: |
+          python scripts/repair_historical_telegraph.py \
+            --report-date "$REPORT_DATE" \
+            --slot-hour "$SLOT_HOUR"

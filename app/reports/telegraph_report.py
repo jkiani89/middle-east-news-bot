@@ -22,6 +22,7 @@ A failed notification therefore only retries the notification; completed pages a
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import logging
@@ -1072,19 +1073,148 @@ def _topic_entry(
     }
 
 
-def published_content_conflicts(
+def _render_topic_part(
+    *,
+    name: str,
+    key: str,
+    rep_date: date,
+    slot_hour: int,
+    topic_items: list[dict[str, Any]],
+    plan: Any,
+    planned: list[Any],
+    urls: dict[int, str],
+    index_url: str,
+    window_start: datetime,
+    window_end: datetime,
+    stats: dict[str, Any] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Title and nodes of one part, exactly as the write path sends them."""
+    nav_top = build_part_navigation(
+        position="top",
+        current_part=plan.part,
+        total_parts=len(planned),
+        part_urls=urls,
+        topic_item_count=len(topic_items),
+        part_item_count=plan.item_count,
+    )
+    nav_bottom = build_part_navigation(
+        position="bottom",
+        current_part=plan.part,
+        total_parts=len(planned),
+        part_urls=urls,
+        topic_item_count=len(topic_items),
+        part_item_count=plan.item_count,
+        index_url=index_url,
+    )
+    return build_topic_part(
+        name,
+        rep_date,
+        slot_hour,
+        list(plan.items),
+        window_start,
+        window_end,
+        part=plan.part,
+        total_parts=len(planned),
+        topic_item_count=len(topic_items),
+        topic_key=key,
+        nav_top=nav_top,
+        nav_bottom=nav_bottom,
+        stats=stats,
+    )
+
+
+def _canonical_page_content(raw: Any) -> list[dict[str, Any]] | None:
+    """A live page body as comparable nodes, or None when it cannot be compared."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(raw, list):
+        return None
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return html.unescape(value)
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if isinstance(value, dict):
+            return {str(k): clean(v) for k, v in value.items()}
+        return value
+
+    return [clean(node) for node in raw if node]
+
+
+def _strip_layout_nodes(nodes: list[dict[str, Any]], known_urls: set[str]) -> list[dict[str, Any]]:
+    """Drop node subtrees that link to this report's own pages (navigation).
+
+    Navigation depends on which page URLs existed at publish time, so it is not content.
+    Anything that links to a news source stays in, and is therefore still compared.
+    """
+    kept: list[dict[str, Any]] = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        attrs = node.get("attrs")
+        if isinstance(attrs, dict) and str(attrs.get("href") or "") in known_urls:
+            continue
+        if not any(str(attr.get("href") or "") in known_urls for attr in _iter_link_attrs(node)):
+            kept.append(_strip_layout_children(node, known_urls))
+    return kept
+
+
+def _iter_link_attrs(node: Any):
+    if isinstance(node, dict):
+        attrs = node.get("attrs")
+        if isinstance(attrs, dict) and attrs.get("href"):
+            yield attrs
+        for value in node.values():
+            yield from _iter_link_attrs(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _iter_link_attrs(item)
+
+
+def _strip_layout_children(node: dict[str, Any], known_urls: set[str]) -> dict[str, Any]:
+    cleaned = dict(node)
+    children = cleaned.get("children")
+    if isinstance(children, list):
+        cleaned["children"] = [
+            child if not isinstance(child, dict) else _strip_layout_children(child, known_urls)
+            for child in children
+        ]
+    return cleaned
+
+
+def content_digest(nodes: list[dict[str, Any]]) -> str:
+    """Digest of a page body, used only to compare two copies of it."""
+    payload = json.dumps(nodes, ensure_ascii=False, sort_keys=True)
+    return "sha1:" + hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+
+async def published_content_conflicts(
     sections: list[tuple[str, str, list[dict[str, Any]]]],
     pages: dict[str, dict[str, Any]],
     plans_by_topic: dict[str, list[Any]],
+    *,
+    client: Any | None,
+    rep_date: date,
+    slot_hour: int,
+    window_start: datetime,
+    window_end: datetime,
+    index_url: str,
+    stats: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Every online page a repair would change, found before the first write.
+    """Every online page a repair would change or cannot prove, found before any write.
 
-    An empty list means each page already online would be rewritten with exactly the
-    content it shows today. A page with no stored hash is a conflict too: its content
-    cannot be proven, so it is never rewritten automatically.
+    Two checks run per online part: the stored ``content_hash`` (built from the database
+    fields, so it catches a rebuild that differs from what was stored at publish time) and
+    the live page body read back from Telegraph (so a page changed outside this system is
+    caught too). An empty list means every online page is proven to show exactly the body
+    this run would write. Anything unreadable, unproven or different is a conflict.
     """
     conflicts: list[dict[str, Any]] = []
-    for key, name, _topic_items in sections:
+    for key, name, topic_items in sections:
         planned = plans_by_topic.get(key)
         if not planned:
             continue
@@ -1107,13 +1237,14 @@ def published_content_conflicts(
                     ),
                 }
             )
+        urls = {number: str(part.get("url") or "") for number, part in stored.items()}
         for plan in planned:
             record = stored.get(plan.part) or {}
-            if not str(record.get("path") or ""):
+            page_path = str(record.get("path") or "")
+            if not page_path:
                 # No page yet: creating it cannot change anything a reader already sees.
                 continue
             recorded = str(record.get("content_hash") or "")
-            expected = part_content_hash(plan.items)
             if not recorded:
                 conflicts.append(
                     {
@@ -1124,7 +1255,8 @@ def published_content_conflicts(
                         "reason": "the online page has no stored content hash; manual review needed",
                     }
                 )
-            elif recorded != expected:
+                continue
+            if recorded != part_content_hash(plan.items):
                 conflicts.append(
                     {
                         "scope": "content_mismatch",
@@ -1132,6 +1264,72 @@ def published_content_conflicts(
                         "topic_name": name,
                         "part": plan.part,
                         "reason": "the rebuilt content differs from the stored content",
+                    }
+                )
+                continue
+            if client is None:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": plan.part,
+                        "reason": "no Telegraph client is available to verify the live page",
+                    }
+                )
+                continue
+            try:
+                live_page = await client.get_page(page_path, return_content=True)
+            except Exception:  # noqa: BLE001 - an unreadable page is never assumed safe
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": plan.part,
+                        "reason": "the live Telegraph page could not be read for verification",
+                    }
+                )
+                continue
+            raw_live = live_page.get("content") if isinstance(live_page, dict) else None
+            live_nodes = _canonical_page_content(raw_live)
+            if not live_nodes:
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": plan.part,
+                        "reason": "the live Telegraph page has no readable content to compare",
+                    }
+                )
+                continue
+            _title, expected_nodes = _render_topic_part(
+                name=name,
+                key=key,
+                rep_date=rep_date,
+                slot_hour=slot_hour,
+                topic_items=topic_items,
+                plan=plan,
+                planned=planned,
+                urls=urls,
+                index_url=index_url,
+                window_start=window_start,
+                window_end=window_end,
+                stats=stats,
+            )
+            known_urls = {url for url in urls.values() if url} | ({index_url} if index_url else set())
+            expected_nodes = _canonical_page_content(expected_nodes) or []
+            if content_digest(_strip_layout_nodes(live_nodes, known_urls)) != content_digest(
+                _strip_layout_nodes(expected_nodes, known_urls)
+            ):
+                conflicts.append(
+                    {
+                        "scope": "content_mismatch",
+                        "topic": key,
+                        "topic_name": name,
+                        "part": plan.part,
+                        "reason": "the live Telegraph page differs from the content this run would write",
                     }
                 )
     return conflicts
@@ -1494,8 +1692,19 @@ async def publish_telegraph_report(
             logger.error("Topic %s in slot %s cannot be split: %s", key, label, exc)
             failures.append({"scope": "layout", "topic": key, "error": str(exc)})
 
-    if protect_published_content and not dry_run:
-        conflicts = published_content_conflicts(sections, pages, plans_by_topic)
+    if protect_published_content:
+        conflicts = await published_content_conflicts(
+            sections,
+            pages,
+            plans_by_topic,
+            client=effective_client,
+            rep_date=rep_date,
+            slot_hour=slot_hour,
+            window_start=window_start,
+            window_end=window_end,
+            index_url=index_url,
+            stats=stats,
+        )
         if conflicts:
             logger.error(
                 "Refusing to rewrite the published pages of slot %s for %s: %s",
@@ -1595,36 +1804,18 @@ async def publish_telegraph_report(
             urls = {number: str(part.get("url") or "") for number, part in entry_parts.items()}
             if any(not urls.get(number) for number in range(1, len(planned) + 1)):
                 nav_incomplete = True
-            nav_top = build_part_navigation(
-                position="top",
-                current_part=plan.part,
-                total_parts=len(planned),
-                part_urls=urls,
-                topic_item_count=len(topic_items),
-                part_item_count=plan.item_count,
-            )
-            nav_bottom = build_part_navigation(
-                position="bottom",
-                current_part=plan.part,
-                total_parts=len(planned),
-                part_urls=urls,
-                topic_item_count=len(topic_items),
-                part_item_count=plan.item_count,
+            title, nodes = _render_topic_part(
+                name=name,
+                key=key,
+                rep_date=rep_date,
+                slot_hour=slot_hour,
+                topic_items=topic_items,
+                plan=plan,
+                planned=planned,
+                urls=urls,
                 index_url=index_url,
-            )
-            title, nodes = build_topic_part(
-                name,
-                rep_date,
-                slot_hour,
-                list(plan.items),
-                window_start,
-                window_end,
-                part=plan.part,
-                total_parts=len(planned),
-                topic_item_count=len(topic_items),
-                topic_key=key,
-                nav_top=nav_top,
-                nav_bottom=nav_bottom,
+                window_start=window_start,
+                window_end=window_end,
                 stats=stats,
             )
             size = measure_nodes(nodes)
@@ -1806,36 +1997,18 @@ async def publish_telegraph_report(
                 number: str(part.get("url") or "") for number, part in entry_parts.items()
             }
             for plan in planned:
-                nav_top = build_part_navigation(
-                    position="top",
-                    current_part=plan.part,
-                    total_parts=len(planned),
-                    part_urls=final_urls,
-                    topic_item_count=len(topic_items),
-                    part_item_count=plan.item_count,
-                )
-                nav_bottom = build_part_navigation(
-                    position="bottom",
-                    current_part=plan.part,
-                    total_parts=len(planned),
-                    part_urls=final_urls,
-                    topic_item_count=len(topic_items),
-                    part_item_count=plan.item_count,
+                title, nodes = _render_topic_part(
+                    name=name,
+                    key=key,
+                    rep_date=rep_date,
+                    slot_hour=slot_hour,
+                    topic_items=topic_items,
+                    plan=plan,
+                    planned=planned,
+                    urls=final_urls,
                     index_url=index_url,
-                )
-                title, nodes = build_topic_part(
-                    name,
-                    rep_date,
-                    slot_hour,
-                    list(plan.items),
-                    window_start,
-                    window_end,
-                    part=plan.part,
-                    total_parts=len(planned),
-                    topic_item_count=len(topic_items),
-                    topic_key=key,
-                    nav_top=nav_top,
-                    nav_bottom=nav_bottom,
+                    window_start=window_start,
+                    window_end=window_end,
                 )
                 size = measure_nodes(nodes)
                 max_part_bytes = max(max_part_bytes, size)
