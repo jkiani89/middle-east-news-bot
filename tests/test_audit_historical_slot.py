@@ -643,3 +643,131 @@ async def test_already_complete_is_reported_but_still_sufficient(patched):
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
     assert summary.get("already_complete") is True
     assert summary["sufficient"] is True
+
+
+# ---------------------------------------------------------------------------
+# Additional automated coverage for the read-only audit script
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_read_only_failure_stops_audit_before_selects(patched, monkeypatch):
+    class _FailCtx:
+        def __init__(self):
+            self.execute = AsyncMock(side_effect=RuntimeError("ro fail"))
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    fail_ctx = _FailCtx()
+    monkeypatch.setattr(audit_module, "SessionLocal", lambda: fail_ctx)
+    patched.slot_status.reset_mock()
+    patched.get_row.reset_mock() if hasattr(patched.get_row, "reset_mock") else None
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "database_not_read_only" in summary["reasons"]
+    assert summary["repair_eligible"] is False
+    patched.slot_status.assert_not_awaited()
+    patched.get_row.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_no_check_live_does_not_touch_telegraph(patched, monkeypatch):
+    import app.reports.telegraph_client as tc
+
+    calls = []
+
+    def _build():
+        calls.append("build")
+        return None
+
+    monkeypatch.setattr(tc, "build_client", _build)
+    await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_pending_status_is_not_repair_eligible(patched):
+    patched.get_row.return_value = _row(_pages("ir"), status=audit_module.TELEGRAPH_PENDING)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is True
+    assert summary["repair_eligible"] is False
+
+
+@pytest.mark.asyncio
+async def test_in_progress_status_is_not_repair_eligible(patched):
+    patched.get_row.return_value = _row(_pages("ir"), status=audit_module.TELEGRAPH_IN_PROGRESS)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is True
+    assert summary["repair_eligible"] is False
+
+
+@pytest.mark.asyncio
+async def test_content_mismatch_status_is_not_repair_eligible(patched):
+    patched.get_row.return_value = _row(_pages("ir"), status=audit_module.TELEGRAPH_CONTENT_MISMATCH)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is True
+    assert summary["repair_eligible"] is False
+
+
+@pytest.mark.asyncio
+async def test_no_write_or_commit_on_session(patched, monkeypatch):
+    tracked = []
+
+    class _TrackedCtx:
+        def __init__(self):
+            self.execute = AsyncMock(return_value=None)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def __getattr__(self, name):
+            tracked.append(name)
+            raise AttributeError(name)
+
+    ctx = _TrackedCtx()
+    monkeypatch.setattr(audit_module, "SessionLocal", lambda: ctx)
+    monkeypatch.setattr(audit_module, "slot_status", patched.slot_status)
+    monkeypatch.setattr(audit_module, "get_report_row", patched.get_row)
+
+    await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    forbidden = {"add", "commit", "delete", "update", "insert", "merge", "refresh", "flush"}
+    assert forbidden.isdisjoint(set(tracked)), tracked
+
+
+def test_parse_report_date_rejects_invalid():
+    with pytest.raises(ValueError):
+        audit_module.parse_report_date("not-a-date")
+    with pytest.raises(ValueError):
+        audit_module.parse_report_date("2026-13-01")
+    with pytest.raises(ValueError):
+        audit_module.parse_report_date("2026-12-28x")
+
+
+def test_parse_report_date_accepts_valid():
+    assert audit_module.parse_report_date("2026-12-28") == date(2026, 12, 28)
+
+
+def test_main_rejects_invalid_date():
+    with pytest.raises(SystemExit) as exc:
+        audit_module.main(["--report-date", "bad", "--slot-hour", "20"])
+    assert exc.value.code == 2
+
+
+def test_main_rejects_invalid_slot():
+    with pytest.raises(SystemExit) as exc:
+        audit_module.main(["--report-date", "2026-12-28", "--slot-hour", "99"])
+    assert exc.value.code == 2
+
+
+def test_main_success_with_mocked_audit(monkeypatch):
+    monkeypatch.setattr(audit_module, "audit", AsyncMock(return_value={"ok": True}))
+    rc = audit_module.main(["--report-date", "2026-12-28", "--slot-hour", "20"])
+    assert rc == 0
