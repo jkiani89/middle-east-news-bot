@@ -1,0 +1,116 @@
+name: Validate Telegraph Readback (manual)
+
+# One-shot, manual validation that a real Telegraph getPage readback canonicalises
+# to the same content hash that was prepared.  It creates ONE clearly-labelled test
+# page and keeps it (no editPage, no deletePage).  It never touches the database,
+# the Publication Gate, or Orphan Adoption.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_single_run:
+        description: 'Type RUN to confirm one real test page will be created'
+        required: true
+        type: string
+
+concurrency:
+  group: validate-telegraph-readback
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: One-shot Telegraph readback validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TELEGRAPH_ENABLED: 'true'
+      # The only code commit allowed to run in the validation step.  The workflow
+      # checks this commit out explicitly and verifies HEAD before any secret is used.
+      APPROVED_VALIDATION_SHA: '8397c123196f748c68528593ef97da53b5980968'
+    steps:
+      - name: Reject re-run of this workflow
+        # concurrency only blocks overlap.  A later re-run (run_attempt > 1) is
+        # rejected so a previous unknown outcome is inspected before a new run.
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ "${RUN_ATTEMPT:-1}" != "1" ]; then
+            echo "::error::Re-running this workflow is not allowed. Inspect the previous run and the probe page independently before any new manual run." >&2
+            exit 1
+          fi
+
+      - name: Check confirmation input
+        env:
+          CONFIRM: ${{ inputs.confirm_single_run }}
+        run: |
+          set -euo pipefail
+          if [ "${CONFIRM:-}" != "RUN" ]; then
+            echo "::error::confirm_single_run input must be RUN" >&2
+            exit 1
+          fi
+
+      - name: Check approved SHA format
+        env:
+          APPROVED_SHA: ${{ env.APPROVED_VALIDATION_SHA }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$APPROVED_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::APPROVED_VALIDATION_SHA must be a 40-char lowercase commit SHA" >&2
+            exit 1
+          fi
+
+      - name: Checkout approved validation commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APPROVED_VALIDATION_SHA }}
+
+      - name: Verify checked-out commit matches approved SHA
+        # Runs before any secret-bearing step.  A mismatch stops the run here.
+        env:
+          APPROVED_SHA: ${{ env.APPROVED_VALIDATION_SHA }}
+        run: |
+          set -euo pipefail
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          if [ "$ACTUAL_SHA" != "$APPROVED_SHA" ]; then
+            echo "::error::Checked-out commit $ACTUAL_SHA does not match approved SHA $APPROVED_SHA" >&2
+            exit 1
+          fi
+          echo "Verified validation commit: $ACTUAL_SHA"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run readback validation (one page)
+        # The secret is scoped to this step only.  No other step can read it.
+        env:
+          TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAPH_ACCESS_TOKEN:-}" ]; then
+            echo "::error::Missing repository secret TELEGRAPH_ACCESS_TOKEN" >&2
+            exit 1
+          fi
+          python scripts/validate_telegraph_readback.py
+
+      - name: Upload validation evidence
+        # Upload even when the script reports MISMATCH / CREATE_UNKNOWN / failure.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegraph-readback-validation
+          path: audit/telegraph_readback_validation.json
+          retention-days: 14
+          if-no-files-found: warning
