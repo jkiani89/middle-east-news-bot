@@ -28,6 +28,8 @@ READBACK_STATUSES = frozenset(
 )
 _CONTENT_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _MAX_JSON_DEPTH = 64
+# Version of the evidence-confirmed readback normalisation contract.
+READBACK_NORMALIZATION_VERSION = 1
 
 
 class ReadbackFormatError(ValueError):
@@ -119,6 +121,71 @@ def _validated_nodes(raw: Any) -> list[dict[str, Any]]:
     return raw
 
 
+def normalize_readback_nodes(
+    nodes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Apply only evidence-confirmed Telegraph readback normalisations.
+
+    Confirmed differences (R-06 / R-07 probes):
+    - ``strong`` is returned as ``b``.
+    - ``h4`` gains ``attrs.id``; drop only when ``attrs`` has exactly ``{"id"}``
+      and the id is a non-empty string.
+    - ``a`` gains ``attrs.target = "_blank"``; drop only that key and only for
+      the exact value ``"_blank"``.
+
+    Adjacent string children are NOT merged here.  Telegraph merges them on
+    readback, but merging is not hash-preserving for a prepared snapshot that
+    already contains adjacent strings; it needs a hash-versioning decision.
+
+    Nothing else is changed.  Unknown attrs, changed text, href, children, tag,
+    order or count stay different.  The input is never modified.
+    """
+
+    def _clean_children(children: list[Any]) -> list[Any]:
+        result: list[Any] = []
+        for child in children:
+            if isinstance(child, dict):
+                result.append(_normalise_node(child))
+            elif isinstance(child, list):
+                result.append(_clean_children(child))
+            else:
+                result.append(child)
+        return result
+
+    def _normalise_node(node: dict[str, Any]) -> dict[str, Any]:
+        out = dict(node)
+        tag = out.get("tag")
+        if tag == "strong":
+            out["tag"] = "b"
+            tag = "b"
+        attrs = out.get("attrs")
+        if isinstance(attrs, dict):
+            new_attrs = dict(attrs)
+            changed = False
+            if (
+                tag == "h4"
+                and set(new_attrs.keys()) == {"id"}
+                and isinstance(new_attrs.get("id"), str)
+                and new_attrs.get("id")
+            ):
+                new_attrs.pop("id")
+                changed = True
+            if tag == "a" and new_attrs.get("target") == "_blank":
+                new_attrs.pop("target")
+                changed = True
+            if changed:
+                if new_attrs:
+                    out["attrs"] = new_attrs
+                else:
+                    out.pop("attrs", None)
+        children = out.get("children")
+        if isinstance(children, list):
+            out["children"] = _clean_children(children)
+        return out
+
+    return [_normalise_node(node) for node in nodes]
+
+
 def canonicalize_readback(raw: Any) -> list[dict[str, Any]]:
     """Return a strict JSON node snapshot, or raise ``ReadbackFormatError``.
 
@@ -137,9 +204,9 @@ def canonicalize_readback(raw: Any) -> list[dict[str, Any]]:
         parsed = _parse_strict_json(raw)
         if isinstance(parsed, str) and parsed.lstrip().startswith("<"):
             raise ReadbackFormatError(UNSUPPORTED, "html_readback_unsupported")
-        return _validated_nodes(parsed)
+        return normalize_readback_nodes(_validated_nodes(parsed))
     if isinstance(raw, list):
-        return _validated_nodes(raw)
+        return normalize_readback_nodes(_validated_nodes(raw))
     raise ReadbackFormatError(UNKNOWN, "content_not_node_list")
 
 

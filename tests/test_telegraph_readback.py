@@ -13,6 +13,7 @@ from app.reports.telegraph_content_hash import (
     canonical_hash_from_snapshot,
 )
 from app.reports.telegraph_readback import (
+    READBACK_NORMALIZATION_VERSION,
     READBACK_STATUSES,
     UNKNOWN,
     UNSUPPORTED,
@@ -20,6 +21,7 @@ from app.reports.telegraph_readback import (
     VERIFIED_MISMATCH,
     ReadbackFormatError,
     canonicalize_readback,
+    normalize_readback_nodes,
     verify_page_readback,
     verify_readback,
 )
@@ -181,7 +183,7 @@ def test_strict_json_parser_rejects_non_json_values_and_duplicate_keys():
         '[{"tag": "p", "children": [Infinity]}]',
         '[{"tag": "p", "tag": "p"}]',
         '{"tag": "p"}',
-        '[1]',
+        "[1]",
         '[{"tag": "p", "children": [1e999]}]',
     ]
     for raw in cases:
@@ -212,9 +214,7 @@ def test_page_response_path_must_be_present_and_exact():
         [],
     ]
     for response in cases:
-        result = verify_page_readback(
-            response, expected_path="ir-path", expected_hash=expected
-        )
+        result = verify_page_readback(response, expected_path="ir-path", expected_hash=expected)
         assert result.status == UNKNOWN, response
         assert result.observed_hash == "", response
 
@@ -256,3 +256,144 @@ def test_index_content_helper_does_not_decode_entities_or_accept_html():
     entity_nodes = _single_node("A &amp; B")
     assert _canonical_page_content(entity_nodes) == entity_nodes
     assert _canonical_page_content("<p>HTML</p>") is None
+
+
+def test_hash_definition_is_unchanged_golden():
+    assert (
+        canonical_content_hash([{"tag": "b", "children": ["x"]}])
+        == "sha256:8077ddc6a7b52ca57639780c8698ae7d4a6d494eb563f026b32d51df0fcbd4e7"
+    )
+    assert READBACK_NORMALIZATION_VERSION == 1
+
+
+def test_normalize_h4_auto_id_matches_prepared():
+    prepared = [{"tag": "h4", "children": ["عنوان فارسی"]}]
+    readback = copy.deepcopy(prepared)
+    readback[0]["attrs"] = {"id": "عنوان-فارسی"}
+
+    assert normalize_readback_nodes(readback) == prepared
+    assert verify_readback(readback, expected_hash=_expected(prepared)).status == VERIFIED_MATCH
+
+
+def test_normalize_strong_to_b_matches_prepared():
+    prepared = [{"tag": "p", "children": ["متن ", {"tag": "b", "children": ["پررنگ"]}]}]
+    readback = copy.deepcopy(prepared)
+    readback[0]["children"][1]["tag"] = "strong"
+
+    assert verify_readback(readback, expected_hash=_expected(prepared)).status == VERIFIED_MATCH
+
+
+def test_normalize_a_target_blank_matches_prepared():
+    prepared = [
+        {
+            "tag": "p",
+            "children": [
+                {
+                    "tag": "a",
+                    "attrs": {"href": "https://example.test/x"},
+                    "children": ["لینک"],
+                }
+            ],
+        }
+    ]
+    readback = copy.deepcopy(prepared)
+    readback[0]["children"][0]["attrs"]["target"] = "_blank"
+
+    assert verify_readback(readback, expected_hash=_expected(prepared)).status == VERIFIED_MATCH
+
+
+def test_adjacent_string_children_are_not_merged_by_readback_normalisation():
+    # Telegraph merges adjacent strings, but a readback-only merge is not
+    # hash-preserving for prepared snapshots that contain adjacent strings.
+    prepared_split = [{"tag": "p", "children": ["🕒 زمان انتشار: ", "2026-12-31"]}]
+    readback_merged = [{"tag": "p", "children": ["🕒 زمان انتشار: 2026-12-31"]}]
+
+    assert verify_readback(readback_merged, expected_hash=_expected(prepared_split)).status == VERIFIED_MISMATCH
+    # An identical snapshot still matches: normalisation must be a no-op on it.
+    assert verify_readback(prepared_split, expected_hash=_expected(prepared_split)).status == VERIFIED_MATCH
+
+
+def test_normalize_rejects_changed_h4_text():
+    prepared = [{"tag": "h4", "children": ["عنوان اصلی"]}]
+    readback = [{"tag": "h4", "attrs": {"id": "عنوان-دیگر"}, "children": ["عنوان دیگر"]}]
+
+    assert verify_readback(readback, expected_hash=_expected(prepared)).status == VERIFIED_MISMATCH
+
+
+def test_normalize_rejects_h4_with_unknown_attr():
+    prepared = [{"tag": "h4", "children": ["عنوان"]}]
+    readback = [{"tag": "h4", "attrs": {"id": "عنوان", "class": "x"}, "children": ["عنوان"]}]
+
+    assert verify_readback(readback, expected_hash=_expected(prepared)).status == VERIFIED_MISMATCH
+
+
+def test_normalize_rejects_non_string_or_empty_h4_id():
+    prepared = [{"tag": "h4", "children": ["عنوان"]}]
+    for bad_id in (1, ""):
+        readback = [{"tag": "h4", "attrs": {"id": bad_id}, "children": ["عنوان"]}]
+        assert verify_readback(readback, expected_hash=_expected(prepared)).status == VERIFIED_MISMATCH
+
+
+def test_normalize_does_not_strip_attrs_from_other_tags():
+    prepared = [{"tag": "p", "children": ["متن"]}]
+    readback = [{"tag": "p", "attrs": {"id": "متن"}, "children": ["متن"]}]
+
+    assert verify_readback(readback, expected_hash=_expected(prepared)).status == VERIFIED_MISMATCH
+
+
+def test_normalize_rejects_changed_href():
+    prepared = [
+        {
+            "tag": "p",
+            "children": [
+                {
+                    "tag": "a",
+                    "attrs": {"href": "https://example.test/a"},
+                    "children": ["لینک"],
+                }
+            ],
+        }
+    ]
+    readback = copy.deepcopy(prepared)
+    readback[0]["children"][0]["attrs"]["href"] = "https://example.test/b"
+    readback[0]["children"][0]["attrs"]["target"] = "_blank"
+
+    assert verify_readback(readback, expected_hash=_expected(prepared)).status == VERIFIED_MISMATCH
+
+
+def test_normalize_rejects_non_blank_target():
+    prepared = [
+        {
+            "tag": "p",
+            "children": [
+                {
+                    "tag": "a",
+                    "attrs": {"href": "https://example.test/a"},
+                    "children": ["لینک"],
+                }
+            ],
+        }
+    ]
+    readback = copy.deepcopy(prepared)
+    readback[0]["children"][0]["attrs"]["target"] = "_self"
+
+    assert verify_readback(readback, expected_hash=_expected(prepared)).status == VERIFIED_MISMATCH
+
+
+def test_normalize_rejects_removed_or_added_nodes_and_order_change():
+    prepared = [
+        {"tag": "p", "children": ["یک"]},
+        {"tag": "p", "children": ["دو"]},
+    ]
+    reordered = list(reversed(copy.deepcopy(prepared)))
+    removed = copy.deepcopy(prepared[:1])
+    added = copy.deepcopy(prepared) + [{"tag": "p", "children": ["سه"]}]
+    for variant in (reordered, removed, added):
+        assert verify_readback(variant, expected_hash=_expected(prepared)).status == VERIFIED_MISMATCH
+
+
+def test_normalize_does_not_change_input_snapshot():
+    readback = [{"tag": "h4", "attrs": {"id": "x"}, "children": ["عنوان"]}]
+    original = copy.deepcopy(readback)
+    normalize_readback_nodes(readback)
+    assert readback == original
