@@ -43,21 +43,66 @@ from app.reports.telegraph_readback import (  # noqa: E402
 EVIDENCE_PATH = Path("audit/telegraph_readback_validation.json")
 
 # Any page whose title starts with this prefix is a previous probe page.
-PROBE_TITLE_PREFIX = "READBACK-VALIDATION-"
+PROBE_TITLE_PREFIX = "READBACK-VALIDATION-V2-"
 
 
 def _test_nodes() -> list[dict]:
+    """Valid project node shapes only (h4, p, a with attrs.href, b, hr)."""
     return [
-        {"tag": "h4", "children": ["READBACK-VALIDATION probe"]},
+        {"tag": "h4", "children": ["عنوان آزمایشی اول READBACK-VALIDATION-V2"]},
+        {"tag": "p", "children": ["متن ساده با ایموجی 📡 و unicode: café — naïve"]},
         {
             "tag": "p",
             "children": [
-                "Hello world. Link: ",
-                {"tag": "a", "href": "https://example.com", "children": ["example"]},
+                "پاراگراف با ",
+                {"tag": "b", "children": ["متن پررنگ"]},
+                " در میانه.",
+            ],
+        },
+        {
+            "tag": "p",
+            "children": [
+                "📡 منبع: ",
+                {
+                    "tag": "a",
+                    "attrs": {"href": "https://example.com/news"},
+                    "children": ["مثال"],
+                },
+            ],
+        },
+        {
+            "tag": "p",
+            "children": [
+                "• ",
+                {
+                    "tag": "a",
+                    "attrs": {"href": "https://example.com/topic"},
+                    "children": [{"tag": "b", "children": ["موضوع لینک‌دار"]}],
+                },
+                " — ۳ خبر",
+            ],
+        },
+        {
+            "tag": "p",
+            "children": [
+                "بخش ",
+                {"tag": "b", "children": ["بخش ۱"]},
+                " | ",
+                {
+                    "tag": "a",
+                    "attrs": {"href": "https://example.com/part2"},
+                    "children": ["بخش ۲"],
+                },
+                " | ",
+                "بخش ۳",
             ],
         },
         {"tag": "hr"},
-        {"tag": "p", "children": ["Second paragraph with unicode: café — naïve"]},
+        {
+            "tag": "h4",
+            "children": ["عنوان آزمایشی دوم — پایان"],
+        },
+        {"tag": "p", "children": ["پاراگراف پایانی."]},
     ]
 
 
