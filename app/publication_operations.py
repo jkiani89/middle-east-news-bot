@@ -1180,6 +1180,134 @@ async def block_scope_if_pending(
         ) from exc
 
 
+async def list_blocking_operations(
+    scope_key: str | None = None,
+    *,
+    limit: int = 100,
+    session_factory: Any = None,
+) -> list[PublicationOperation]:
+    """Return blocking operations (``in_flight`` or ``unknown``), read-only.
+
+    When ``scope_key`` is given, only rows for that scope are returned. The
+    ``limit`` is applied in the database query (never in memory). Ordering is
+    deterministic: ``scope_key ASC, started_at ASC, operation_id ASC``.
+
+    Database failures raise ``OperationLedgerError`` (fail-closed); an empty
+    list is never returned as a false "clear" result on error.
+    """
+    if limit is None or isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        raise ValueError("limit must be a positive integer")
+    if scope_key is not None:
+        _require_non_empty("scope_key", scope_key)
+    factory = _factory(session_factory)
+    try:
+        async with factory() as session:
+            stmt = (
+                select(PublicationOperation)
+                .where(PublicationOperation.status.in_(BLOCKING_STATUSES))
+                .order_by(
+                    PublicationOperation.scope_key.asc(),
+                    PublicationOperation.started_at.asc(),
+                    PublicationOperation.operation_id.asc(),
+                )
+                .limit(limit)
+            )
+            if scope_key is not None:
+                stmt = stmt.where(PublicationOperation.scope_key == scope_key)
+            rows = (await session.execute(stmt)).scalars().all()
+            await session.commit()
+            return list(rows)
+    except OperationLedgerError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - callers must fail closed
+        raise OperationLedgerError(
+            f"could not list blocking publication operations: {exc}"
+        ) from exc
+
+
+async def list_child_operations(
+    run_operation_id: str,
+    *,
+    session_factory: Any = None,
+) -> list[PublicationOperation]:
+    """Return all operations owned by a run (``incident_id == run_operation_id``).
+
+    Read-only. Ownership is determined by ``incident_id``, never by
+    ``started_at``. Ordering is deterministic:
+    ``started_at ASC, operation_id ASC``.
+    """
+    _require_non_empty("run_operation_id", run_operation_id)
+    factory = _factory(session_factory)
+    try:
+        async with factory() as session:
+            stmt = (
+                select(PublicationOperation)
+                .where(PublicationOperation.incident_id == run_operation_id)
+                .order_by(
+                    PublicationOperation.started_at.asc(),
+                    PublicationOperation.operation_id.asc(),
+                )
+            )
+            rows = (await session.execute(stmt)).scalars().all()
+            await session.commit()
+            return list(rows)
+    except OperationLedgerError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - callers must fail closed
+        raise OperationLedgerError(
+            f"could not list child publication operations for "
+            f"{run_operation_id!r}: {exc}"
+        ) from exc
+
+
+async def assess_run_completion(
+    run_operation_id: str,
+    *,
+    session_factory: Any = None,
+) -> tuple[bool, str, str | None]:
+    """Read-only structural assessment of a run's completion.
+
+    Returns ``(ok, category, message)`` where ``category`` is one of:
+    ``"ok"``, ``"not_found"``, ``"not_run_marker"``,
+    ``"manifest_invalid"``, ``"validation_failed"``.
+
+    Database failures propagate as ``OperationLedgerError`` and are never
+    converted into a normal result. No mutation is performed. The underlying
+    ``_validate_run_completion`` logic is reused, not duplicated.
+    """
+    _require_non_empty("run_operation_id", run_operation_id)
+    factory = _factory(session_factory)
+    try:
+        async with factory() as session:
+            run = await session.get(PublicationOperation, run_operation_id)
+            if run is None:
+                await session.commit()
+                return (False, "not_found", None)
+            if run.kind != RUN_MARKER_KIND:
+                await session.commit()
+                return (False, "not_run_marker", None)
+            try:
+                manifest = validate_manifest(
+                    run.result_ref, expected_run_id=run_operation_id
+                )
+            except ManifestValidationError as exc:
+                await session.commit()
+                return (False, "manifest_invalid", str(exc))
+            try:
+                await _validate_run_completion(session, run, manifest)
+            except OperationLedgerError as exc:
+                await session.commit()
+                return (False, "validation_failed", str(exc))
+            await session.commit()
+            return (True, "ok", None)
+    except OperationLedgerError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - callers must fail closed
+        raise OperationLedgerError(
+            f"could not assess run completion for {run_operation_id!r}: {exc}"
+        ) from exc
+
+
 async def begin_operation(
     operation_id: str,
     scope_key: str,
