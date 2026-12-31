@@ -31,7 +31,7 @@
 
 | API | ورودی مجاز | شواهد (خط) | نتیجه |
 |---|---|---|---|
-| `resolve_operation(op_id, ...)` | status ∈ {in_flight, unknown}؛ بدون resolution قبلی؛ اگر in_flight باید stale باشد (started_at <= now − stale_after_seconds، پیش‌فرض 15min) | ~L1403-1480 | verified_non_publication → failed؛ acknowledged_ambiguity / duplicate_risk_accepted → unknown (scope مسدود می‌ماند) |
+| `resolve_operation(op_id, ...)` | status ∈ {in_flight, unknown}؛ بدون resolution قبلی؛ اگر in_flight باید stale باشد (started_at <= now − stale_after_seconds، پیش‌فرض 15min)؛ اگر in_flight + verified_non_publication، quiescence_evidence الزامی | ~L1403-1480 | verified_non_publication → failed؛ acknowledged_ambiguity / duplicate_risk_accepted → unknown (scope مسدود می‌ماند) |
 | `resolve_run_operation(run_id, ...)` | status ∈ {in_flight, unknown}؛ بدون resolution قبلی؛ بدون blocker در child_scope؛ requires resolved_by, evidence, quiescence_evidence (همه non-empty) | ~L889-1013 | verified_non_publication → failed؛ else → unknown. بدون age shortcut — quiescence باید صریحاً ثابت شود. |
 | `confirm_verified_publication(op_id, ...)` | status == unknown؛ بدون resolution قبلی؛ result_ref, resolved_by, evidence non-empty | ~L1522-1608 | → published؛ result_ref recorded. |
 | `confirm_run_verified_publication(run_id, ...)` | status == unknown؛ بدون resolution قبلی؛ manifest revalidated (`_validate_run_completion`)؛ result_ref, resolved_by, evidence non-empty | ~L1014-1144 | → published؛ classification verified_publication. |

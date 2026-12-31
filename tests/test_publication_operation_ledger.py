@@ -969,6 +969,75 @@ async def test_stale_in_flight_can_be_resolved_but_fresh_claim_cannot(ledger_db)
     ).status == STATUS_UNKNOWN
 
 
+async def test_stale_in_flight_verified_non_publication_requires_quiescence(ledger_db):
+    operation = await _begin(ledger_db, "vn-stale-quiescence")
+    await _age_started_at(ledger_db, operation.operation_id, 3600)
+    with pytest.raises(OperationResolutionError, match="quiescence_evidence"):
+        await resolve_operation(
+            operation.operation_id,
+            classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
+            resolved_by="owner-login",
+            evidence="provider rejected before delivery",
+            session_factory=ledger_db,
+        )
+
+
+async def test_stale_in_flight_verified_non_publication_with_quiescence_releases_scope(
+    ledger_db,
+):
+    operation = await _begin(ledger_db, "vn-stale-ok")
+    await _age_started_at(ledger_db, operation.operation_id, 3600)
+    resolved = await resolve_operation(
+        operation.operation_id,
+        classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
+        resolved_by="owner-login",
+        evidence="provider rejected before delivery",
+        quiescence_evidence="worker stopped; no HTTP request in flight",
+        session_factory=ledger_db,
+    )
+    assert resolved.status == STATUS_FAILED
+    assert resolved.resolution_classification == RESOLUTION_VERIFIED_NON_PUBLICATION
+    assert "quiescence: worker stopped" in (resolved.resolution_evidence or "")
+    assert (
+        await block_scope_if_pending(operation.scope_key, session_factory=ledger_db)
+        is None
+    )
+
+
+async def test_fresh_in_flight_verified_non_publication_rejected_even_with_quiescence(
+    ledger_db,
+):
+    operation = await _begin(ledger_db, "vn-fresh")
+    with pytest.raises(OperationResolutionError, match="fresh in_flight"):
+        await resolve_operation(
+            operation.operation_id,
+            classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
+            resolved_by="owner-login",
+            evidence="provider rejected before delivery",
+            quiescence_evidence="worker stopped",
+            session_factory=ledger_db,
+        )
+
+
+async def test_unknown_verified_non_publication_does_not_require_quiescence(ledger_db):
+    operation = await _begin(ledger_db, "vn-unknown")
+    await finish_operation(
+        operation.operation_id,
+        outcome=STATUS_UNKNOWN,
+        event_id="evt-vn-unknown",
+        session_factory=ledger_db,
+    )
+    resolved = await resolve_operation(
+        operation.operation_id,
+        classification=RESOLUTION_VERIFIED_NON_PUBLICATION,
+        resolved_by="owner-login",
+        evidence="provider rejected before delivery",
+        session_factory=ledger_db,
+    )
+    assert resolved.status == STATUS_FAILED
+    assert resolved.resolution_classification == RESOLUTION_VERIFIED_NON_PUBLICATION
+
+
 async def test_resolution_requires_evidence_and_rejects_invalid_rows(ledger_db):
     operation = await _begin(ledger_db, "resolution-validation")
     await finish_operation(

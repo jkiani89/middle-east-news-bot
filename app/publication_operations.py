@@ -1406,6 +1406,7 @@ async def resolve_operation(
     classification: str,
     resolved_by: str,
     evidence: str,
+    quiescence_evidence: str | None = None,
     stale_after_seconds: int = DEFAULT_STALE_IN_FLIGHT_SECONDS,
     session_factory: Any = None,
     now: datetime | None = None,
@@ -1413,7 +1414,9 @@ async def resolve_operation(
     """Apply an explicit non-publication owner resolution to a blocking row.
 
     * ``verified_non_publication`` -> ``failed``; releases the scope for a separately
-      authorized new attempt with a new operation_id.
+      authorized new attempt with a new operation_id.  When the row is still
+      ``in_flight``, ``quiescence_evidence`` is required: a stale timestamp alone
+      is not proof that the worker stopped.
     * ``acknowledged_ambiguity`` and ``duplicate_risk_accepted`` -> status stays
       ``unknown``; the scope remains blocked from automatic republishing.
 
@@ -1470,6 +1473,13 @@ async def resolve_operation(
                     raise OperationResolutionError(
                         f"operation {operation_id!r} already has an owner resolution"
                     )
+                # Releasing a scope from a stale in_flight child requires an explicit
+                # quiescence proof, not just age: a slow worker may still be running.
+                if (
+                    classification == RESOLUTION_VERIFIED_NON_PUBLICATION
+                    and operation.status == STATUS_IN_FLIGHT
+                ):
+                    _require_non_empty("quiescence_evidence", quiescence_evidence)
                 if operation.status == STATUS_IN_FLIGHT:
                     started_at = operation.started_at
                     if started_at is None:
@@ -1485,9 +1495,14 @@ async def resolve_operation(
                             "only a stale in_flight claim may be resolved"
                         )
 
+                combined_evidence = (
+                    f"{evidence}\nquiescence: {quiescence_evidence}"
+                    if quiescence_evidence
+                    else evidence
+                )
                 operation.resolved_by = resolved_by
                 operation.resolved_at = moment
-                operation.resolution_evidence = evidence
+                operation.resolution_evidence = combined_evidence
                 operation.resolution_classification = classification
                 operation.updated_at = moment
                 if classification == RESOLUTION_VERIFIED_NON_PUBLICATION:
