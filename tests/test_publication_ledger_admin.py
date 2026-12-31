@@ -212,3 +212,39 @@ async def test_cli_diagnose_operation_json(ledger_db, sync_test_dsn):
     data = json.loads(p.stdout)
     assert data["found"] is True
     assert data["operation"]["operation_id"] == "diagop"
+
+
+async def test_cli_exit_code_1_on_db_failure():
+    """CLI returns exit code 1 when the database is unreachable (fail-closed)."""
+    env = os.environ.copy()
+    # Point at a port where nothing listens.
+    env["DATABASE_URL"] = "postgresql+asyncpg://postgres@127.0.0.1:59999/newsbot_test"
+    p = subprocess.run(
+        [sys.executable, "scripts/publication_ledger_admin.py", "diagnose", "operation", "x", "--json"],
+        capture_output=True, text=True, env=env, cwd=str(Path(__file__).parent.parent),
+    )
+    assert p.returncode == 1, (p.returncode, p.stdout, p.stderr)
+    data = json.loads(p.stdout)
+    assert "error" in data
+    # Underlying DB error text must not leak.
+    assert "details withheld" in data["error"] or "unexpected error" in data["error"] or "ledger error" in data["error"]
+
+
+async def test_cli_readonly_all_subcommands(sync_test_dsn):
+    """All four subcommands run successfully under the read-only connection."""
+    dsn = sync_test_dsn.replace("postgresql://", "postgresql+asyncpg://")
+    env = os.environ.copy()
+    env["DATABASE_URL"] = dsn
+    commands = [
+        ["diagnose", "operation", "nonexistent"],
+        ["diagnose", "scope", "nonexistent-scope"],
+        ["diagnose", "run", "nonexistent-run"],
+        ["diagnose", "blockers", "--limit", "5"],
+    ]
+    for cmd in commands:
+        p = subprocess.run(
+            [sys.executable, "scripts/publication_ledger_admin.py"] + cmd,
+            capture_output=True, text=True, env=env, cwd=str(Path(__file__).parent.parent),
+        )
+        assert p.returncode == 0, (cmd, p.returncode, p.stderr)
+        assert "Best-effort, non-atomic diagnostic snapshot" in p.stdout

@@ -70,7 +70,9 @@ def _safe_error(exc: BaseException) -> str:
     from app.publication_operations import OperationLedgerError
 
     if isinstance(exc, OperationLedgerError):
-        return f"ledger error: {exc}"
+        # Never echo the wrapped exception text: it may carry raw DB error
+        # details. Keep only the exception type name for diagnostics.
+        return f"ledger error: {name}"
     if isinstance(exc, ValueError):
         return f"invalid input: {exc}"
     return f"unexpected error (details withheld): {name}"
