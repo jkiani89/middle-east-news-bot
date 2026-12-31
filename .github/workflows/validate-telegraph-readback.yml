@@ -1,0 +1,88 @@
+name: Validate Telegraph Readback (manual)
+
+# One-shot, manual validation that a real Telegraph getPage readback canonicalises
+# to the same content hash that was prepared.  It creates ONE clearly-labelled test
+# page and keeps it (no editPage, no deletePage).  It never touches the database,
+# the Publication Gate, or Orphan Adoption.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_single_run:
+        description: 'Type RUN to confirm one real test page will be created'
+        required: true
+        type: string
+
+concurrency:
+  group: validate-telegraph-readback
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: One-shot Telegraph readback validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TELEGRAPH_ENABLED: 'true'
+    steps:
+      - name: Reject re-run of this workflow
+        # concurrency only blocks overlap.  A later re-run (run_attempt > 1) is
+        # rejected so a previous unknown outcome is inspected before a new run.
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ "${RUN_ATTEMPT:-1}" != "1" ]; then
+            echo "::error::Re-running this workflow is not allowed. Inspect the previous run and the probe page independently before any new manual run." >&2
+            exit 1
+          fi
+
+      - name: Check confirmation input
+        env:
+          CONFIRM: ${{ inputs.confirm_single_run }}
+        run: |
+          set -euo pipefail
+          if [ "${CONFIRM:-}" != "RUN" ]; then
+            echo "::error::confirm_single_run input must be RUN" >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run readback validation (one page)
+        # The secret is scoped to this step only.  No other step can read it.
+        env:
+          TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAPH_ACCESS_TOKEN:-}" ]; then
+            echo "::error::Missing repository secret TELEGRAPH_ACCESS_TOKEN" >&2
+            exit 1
+          fi
+          python scripts/validate_telegraph_readback.py
+
+      - name: Upload validation evidence
+        # Upload even when the script reports MISMATCH / CREATE_UNKNOWN / failure.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegraph-readback-validation
+          path: audit/telegraph_readback_validation.json
+          retention-days: 14
+          if-no-files-found: warning

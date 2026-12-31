@@ -432,6 +432,7 @@ class TelegraphClient:
         ``complete`` is False for every unproven case (missing or changing
         ``total_count``, a repeated path, the safety valve, differing walks, a failure of
         the second walk); the caller then refuses to publish on an unproven absence.
+        The two walks must agree on every page's path AND title, not only the path set.
         """
         first_pages, first_total, first_proven = await self._walk_page_list()
         if not first_proven:
@@ -457,11 +458,16 @@ class TelegraphClient:
                 second_total,
             )
             return first_pages, False
-        first_paths = {str(page.get("path") or "") for page in first_pages}
-        second_paths = {str(page.get("path") or "") for page in second_pages}
-        if first_paths != second_paths:
+        def _page_identity(pages: list[dict[str, Any]]) -> list[tuple[str, str]]:
+            return sorted(
+                (str(page.get("path") or ""), str(page.get("title") or ""))
+                for page in pages
+            )
+
+        if _page_identity(first_pages) != _page_identity(second_pages):
             logger.warning(
-                "The two getPageList walks returned different pages; the listing is unproven."
+                "The two getPageList walks returned different pages or titles; "
+                "the listing is unproven."
             )
             return first_pages, False
         return first_pages, True
