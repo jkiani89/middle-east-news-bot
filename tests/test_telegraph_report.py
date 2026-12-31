@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -22,6 +23,7 @@ from app.reports.telegraph_client import (
     TelegraphPage,
     build_content,
 )
+from app.reports.telegraph_content_hash import PreparedContent, canonical_content_hash
 from app.reports.telegraph_pagination import plan_topic_parts
 from app.reports.telegraph_report import (
     SUMMARY_MISSING_LABEL,
@@ -85,8 +87,12 @@ class _Session:
     """Minimal session for a single slot row."""
 
     def __init__(self, row=None):
+        from tests.telegraph_ledger_stub import InMemoryPublicationLedger
+
         self.row = row
         self.commits = 0
+        self.rollbacks = 0
+        self.publication_ledger = InMemoryPublicationLedger()
 
     async def scalar(self, stmt):  # noqa: ARG002 - only the slot lookup is used here
         return self.row
@@ -96,6 +102,47 @@ class _Session:
 
     async def commit(self):
         self.commits += 1
+
+    async def rollback(self):
+        self.rollbacks += 1
+
+
+class _TrackingSession(_Session):
+    """Session double that keeps committed snapshots separate from live state.
+
+    A failed commit leaves the session needing a rollback, like SQLAlchemy. A later
+    commit is rejected until rollback restores the last committed topic pages.
+    """
+
+    def __init__(self, *, fail_commits: set[int] | None = None):
+        super().__init__()
+        self.fail_commits = fail_commits or set()
+        self.committed_topic_pages = None
+        self.needs_rollback = False
+        self.states_at_failure = []
+
+    async def commit(self):
+        self.commits += 1
+        if self.needs_rollback:
+            raise RuntimeError("commit attempted before rollback")
+        if self.commits in self.fail_commits:
+            self.needs_rollback = True
+            self.states_at_failure.append(copy.deepcopy(self.committed_topic_pages))
+            raise RuntimeError(f"commit {self.commits} failed")
+        if self.row is not None:
+            self.committed_topic_pages = copy.deepcopy(self.row.topic_pages)
+
+    async def rollback(self):
+        self.rollbacks += 1
+        self.needs_rollback = False
+        if self.row is not None:
+            self.row.topic_pages = copy.deepcopy(self.committed_topic_pages)
+
+
+def _inspection_copy(content) -> list[dict]:
+    if isinstance(content, PreparedContent):
+        return content.to_nodes()
+    return copy.deepcopy(content)
 
 
 class _Client:
@@ -135,17 +182,21 @@ class _Client:
 
     async def create_page(self, title, content, author_name=None, author_url=None):
         if title in self.fail_titles:
-            raise TelegraphError(f"create failed for {title}")
+            raise TelegraphError(
+                f"create failed for {title}", remote_outcome="confirmed_not_created"
+            )
         path = f"p{len(self.created) + 1}"
         self.created.append((path, title))
-        self.contents[path] = content
+        self.contents[path] = _inspection_copy(content)
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
 
     async def edit_page(self, path, title, content, author_name=None):
         if title in self.fail_titles:
-            raise TelegraphError(f"edit failed for {title}")
+            raise TelegraphError(
+                f"edit failed for {title}", remote_outcome="confirmed_not_updated"
+            )
         self.edited.append((path, title))
-        self.contents[path] = content
+        self.contents[path] = _inspection_copy(content)
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
 
 
@@ -665,3 +716,419 @@ def test_topic_and_index_pages_display_solar_hijri_dates_only():
     assert "جمادی" not in idx_rendered
     assert "2026-11-14" not in idx_title
 
+
+
+@pytest.mark.asyncio
+async def test_publish_persists_part_content_hash_and_no_topic_hash():
+    session = _Session()
+    client = _Client()
+    items = [_item(1, "خبر نخست")]
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items
+    )
+    entry = session.row.topic_pages["ir"]
+    part = entry["parts"][0]
+    assert part["content_hash"].startswith("sha256:")
+    assert len(part["content_hash"]) == len("sha256:") + 64
+    assert part["content_hash"] == canonical_content_hash(client.contents[part["path"]])
+    assert "content_hash" not in entry
+
+
+@pytest.mark.asyncio
+async def test_pending_create_stores_content_hash_before_create_page():
+    session = _Session()
+    captured = {}
+
+    class _InspectClient(_Client):
+        async def create_page(self, title, content, author_name=None, author_url=None):
+            for entry in (session.row.topic_pages or {}).values():
+                for part in entry.get("parts", []):
+                    pending = part.get("pending_create")
+                    if isinstance(pending, dict):
+                        captured["pending"] = dict(pending)
+            return await super().create_page(title, content, author_name, author_url)
+
+    client = _InspectClient()
+    items = [_item(1, "خبر نخست")]
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items
+    )
+    pending = captured["pending"]
+    assert pending["content_hash"].startswith("sha256:")
+    assert session.row.topic_pages["ir"]["parts"][0]["content_hash"] == pending["content_hash"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_create_preserves_pending_marker_and_blocks_retry_create():
+    session = _Session()
+    rep_date = date(2026, 11, 14)
+    items = [_item(1, "خبر نخست")]
+
+    class _UnknownCreateClient(_Client):
+        async def create_page(self, title, content, author_name=None, author_url=None):
+            raise TelegraphError("ambiguous create", remote_outcome="unknown")
+
+    await publish_telegraph_report(
+        session, report_date=rep_date, slot_hour=8, client=_UnknownCreateClient(), items=items
+    )
+    part = session.row.topic_pages["ir"]["parts"][0]
+    assert part["pending_create"]["content_hash"].startswith("sha256:")
+    assert part["pending_create"]["remote_outcome"] == "unknown"
+    assert part["pending_create"]["content_hash"] != ""
+
+    retry = _Client()
+    second = await publish_telegraph_report(
+        session, report_date=rep_date, slot_hour=8, client=retry, items=items
+    )
+    assert [title for _path, title in retry.created if "ایران و آمریکا" in title] == []
+    assert "orphan" in session.row.topic_pages["ir"]["parts"][0]
+    assert second["status"] == TELEGRAPH_PARTIAL
+
+
+@pytest.mark.asyncio
+async def test_edit_updates_part_content_hash():
+    session = _Session()
+    rep_date = date(2026, 11, 14)
+    items = [_item(1, "خبر نخست")]
+    await publish_telegraph_report(
+        session, report_date=rep_date, slot_hour=8, client=_Client(), items=items
+    )
+    first_hash = session.row.topic_pages["ir"]["parts"][0]["content_hash"]
+
+    retry = _Client()
+    changed = items + [_item(2, "خبر دوم")]
+    await publish_telegraph_report(
+        session, report_date=rep_date, slot_hour=8, client=retry, items=changed, force=True
+    )
+    part = session.row.topic_pages["ir"]["parts"][0]
+    assert part["content_hash"] != first_hash
+    assert part["content_hash"] == canonical_content_hash(retry.contents[part["path"]])
+
+
+@pytest.mark.asyncio
+async def test_pending_create_commit_failure_prevents_create_page():
+    session = _TrackingSession(fail_commits={3})
+    client = _Client()
+    items = [_item(1, "خبر نخست")]
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items
+    )
+    assert [title for _path, title in client.created if "ایران و آمریکا" in title] == []
+    assert session.commits == 5
+    assert session.rollbacks == 1
+    assert session.needs_rollback is False
+    assert "ir" not in (session.states_at_failure[0] or {})
+    committed_part = session.committed_topic_pages["ir"]["parts"][0]
+    assert committed_part["pending_create"]["content_hash"].startswith("sha256:")
+    assert committed_part["pending_create"]["remote_outcome"] == "unknown"
+    assert committed_part["path"] == ""
+
+
+@pytest.mark.asyncio
+async def test_pending_create_followup_commit_failure_is_surfaced():
+    session = _TrackingSession(fail_commits={3, 4})
+    client = _Client()
+    items = [_item(1, "خبر نخست")]
+    with pytest.raises(RuntimeError, match="commit 4 failed"):
+        await publish_telegraph_report(
+            session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items
+        )
+    assert client.created == []
+    assert session.commits == 4
+    assert session.rollbacks == 1
+    assert session.needs_rollback is True
+    assert all("ir" not in (state or {}) for state in session.states_at_failure)
+    assert "ir" not in (session.committed_topic_pages or {})
+
+
+class _IndexFailingClient(_Client):
+    async def edit_page(self, path, title, content, author_name=None):
+        if "گزارش" in (title or ""):
+            raise TelegraphError("index fail without remote_outcome")
+        return await super().edit_page(path, title, content, author_name)
+
+    async def create_page(self, title, content, author_name=None, author_url=None):
+        if "گزارش" in (title or ""):
+            raise TelegraphError("index fail without remote_outcome")
+        return await super().create_page(title, content, author_name, author_url)
+
+
+@pytest.mark.asyncio
+async def test_index_unknown_without_remote_outcome_aborts_and_blocks_notification():
+    session = _Session()
+    items = [_item(1, "خبر نخست")]
+    # First run creates part + index successfully with a normal client.
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=_Client(), items=items
+    )
+    # Second run forces re-publish; index edit raises without remote_outcome.
+    client = _IndexFailingClient()
+    result = await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items, force=True
+    )
+    assert result.get("run_has_ambiguous_child") is True
+    from app.reports.telegraph_report import notification_ready
+    assert notification_ready(result) is False
+
+
+@pytest.mark.asyncio
+async def test_index_begin_failure_operation_ledger_error_blocks_http():
+    session = _Session()
+    items = [_item(1, "خبر نخست")]
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=_Client(), items=items
+    )
+
+    class _IndexBeginFailingLedger:
+        def __init__(self, inner):
+            self.inner = inner
+            self.calls = inner.calls
+
+        async def begin_run(self, **kw):
+            await self.inner.begin_run(**kw)
+
+        async def begin_child(self, *, kind, **kw):
+            if kind == "index_content":
+                from app.publication_operations import OperationLedgerError
+                raise OperationLedgerError("begin refused")
+            await self.inner.begin_child(kind=kind, **kw)
+
+        async def finish_child(self, *a, **kw):
+            await self.inner.finish_child(*a, **kw)
+
+        async def finish_run(self, *a, **kw):
+            await self.inner.finish_run(*a, **kw)
+
+        async def fail_run(self, *a, **kw):
+            await self.inner.fail_run(*a, **kw)
+
+    session.publication_ledger = _IndexBeginFailingLedger(session.publication_ledger)
+
+    client = _Client()
+    before_edits = len(client.edited)
+    result = await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items, force=True
+    )
+    assert result.get("run_has_ambiguous_child") is not True
+    assert result.get("aborted") is True
+    from app.reports.telegraph_report import notification_ready
+    assert notification_ready(result) is False
+    # No new index HTTP write should have happened.
+    index_edits = [e for e in client.edited[before_edits:] if str(e[1] or "").startswith("گزارش")]
+    assert index_edits == []
+
+
+@pytest.mark.asyncio
+async def test_index_begin_failure_scope_blocked_error_blocks_http():
+    session = _Session()
+    items = [_item(1, "خبر نخست")]
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=_Client(), items=items
+    )
+
+    class _IndexScopeBlockedLedger:
+        def __init__(self, inner):
+            self.inner = inner
+            self.calls = inner.calls
+
+        async def begin_run(self, **kw):
+            await self.inner.begin_run(**kw)
+
+        async def begin_child(self, *, kind, **kw):
+            if kind == "index_content":
+                from types import SimpleNamespace
+
+                from app.publication_operations import ScopeBlockedError
+                blocker = SimpleNamespace(operation_id="op-blocker", status="in_flight")
+                raise ScopeBlockedError("child_scope", blocker)
+            await self.inner.begin_child(kind=kind, **kw)
+
+        async def finish_child(self, *a, **kw):
+            await self.inner.finish_child(*a, **kw)
+
+        async def finish_run(self, *a, **kw):
+            await self.inner.finish_run(*a, **kw)
+
+        async def fail_run(self, *a, **kw):
+            await self.inner.fail_run(*a, **kw)
+
+    # ScopeBlockedError requires a blocker; easier to raise OperationLedgerError subclass.
+    # Reuse OperationLedgerError path already covered; here emulate via same handler by
+    # raising ScopeBlockedError properly.
+    session.publication_ledger = _IndexScopeBlockedLedger(session.publication_ledger)
+
+    client = _Client()
+    before_edits = len(client.edited)
+    result = await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items, force=True
+    )
+    assert result.get("run_has_ambiguous_child") is not True
+    assert result.get("aborted") is True
+    from app.reports.telegraph_report import notification_ready
+    assert notification_ready(result) is False
+    index_edits = [e for e in client.edited[before_edits:] if str(e[1] or "").startswith("گزارش")]
+    assert index_edits == []
+
+
+@pytest.mark.asyncio
+async def test_manifest_requirements_match_children_with_headline_fallbacks():
+    session = _Session()
+    items = [_item(n) for n in range(1, 8)]
+    # Force headline fallbacks without changing block size.
+    for item in items:
+        item["headline_fa"] = ""
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=_Client(), items=items
+    )
+    ledger = session.publication_ledger
+    run_id = next(iter(ledger.runs))
+    req_pairs = {(r["kind"], r["target"]) for r in ledger.runs[run_id]["requirements"]}
+    child_pairs = {(c["kind"], c["target"]) for c in ledger.children.values() if c["run_id"] == run_id}
+    assert req_pairs == child_pairs
+
+
+@pytest.mark.asyncio
+async def test_part_content_begin_failure_operation_ledger_error_blocks_http():
+    session = _Session()
+    items = [_item(1, "خبر نخست")]
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=_Client(), items=items
+    )
+
+    class _PartBeginFailingLedger:
+        def __init__(self, inner):
+            self.inner = inner
+            self.calls = inner.calls
+
+        async def begin_run(self, **kw):
+            await self.inner.begin_run(**kw)
+
+        async def begin_child(self, *, kind, **kw):
+            if kind == "part_content":
+                from app.publication_operations import OperationLedgerError
+
+                raise OperationLedgerError("begin refused")
+            await self.inner.begin_child(kind=kind, **kw)
+
+        async def finish_child(self, *a, **kw):
+            await self.inner.finish_child(*a, **kw)
+
+        async def finish_run(self, *a, **kw):
+            await self.inner.finish_run(*a, **kw)
+
+        async def fail_run(self, *a, **kw):
+            await self.inner.fail_run(*a, **kw)
+
+    session.publication_ledger = _PartBeginFailingLedger(session.publication_ledger)
+
+    client = _Client()
+    result = await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items, force=True
+    )
+    assert result.get("run_has_ambiguous_child") is not True
+    assert result.get("aborted") is True
+    from app.reports.telegraph_report import notification_ready
+
+    assert notification_ready(result) is False
+    # No topic HTTP write should have happened after begin failure.
+    assert client.edited == []
+
+
+@pytest.mark.asyncio
+async def test_part_content_begin_failure_scope_blocked_error_blocks_http():
+    session = _Session()
+    items = [_item(1, "خبر نخست")]
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=_Client(), items=items
+    )
+
+    class _PartScopeBlockedLedger:
+        def __init__(self, inner):
+            self.inner = inner
+            self.calls = inner.calls
+
+        async def begin_run(self, **kw):
+            await self.inner.begin_run(**kw)
+
+        async def begin_child(self, *, kind, **kw):
+            if kind == "part_content":
+                from types import SimpleNamespace
+
+                from app.publication_operations import ScopeBlockedError
+
+                blocker = SimpleNamespace(operation_id="op-blocker", status="in_flight")
+                raise ScopeBlockedError("child_scope", blocker)
+            await self.inner.begin_child(kind=kind, **kw)
+
+        async def finish_child(self, *a, **kw):
+            await self.inner.finish_child(*a, **kw)
+
+        async def finish_run(self, *a, **kw):
+            await self.inner.finish_run(*a, **kw)
+
+        async def fail_run(self, *a, **kw):
+            await self.inner.fail_run(*a, **kw)
+
+    session.publication_ledger = _PartScopeBlockedLedger(session.publication_ledger)
+
+    client = _Client()
+    result = await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items, force=True
+    )
+    assert result.get("run_has_ambiguous_child") is not True
+    assert result.get("aborted") is True
+    from app.reports.telegraph_report import notification_ready
+
+    assert notification_ready(result) is False
+    assert client.edited == []
+
+
+@pytest.mark.asyncio
+async def test_part_navigation_begin_failure_blocks_http():
+    session = _Session()
+    items = [_item(i) for i in range(1, 201)]
+    await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=_Client(), items=items
+    )
+    # Force navigation pass by removing a part URL from stored state.
+    tp = session.row.topic_pages["ir"]
+    if isinstance(tp.get("parts"), list) and tp["parts"]:
+        tp["parts"][0]["url"] = ""
+    tp["links_complete"] = False
+    session.row.topic_pages["ir"] = tp
+
+    class _NavBeginFailingLedger:
+        def __init__(self, inner):
+            self.inner = inner
+            self.calls = inner.calls
+
+        async def begin_run(self, **kw):
+            await self.inner.begin_run(**kw)
+
+        async def begin_child(self, *, kind, **kw):
+            if kind == "part_navigation":
+                from app.publication_operations import OperationLedgerError
+
+                raise OperationLedgerError("begin refused")
+            await self.inner.begin_child(kind=kind, **kw)
+
+        async def finish_child(self, *a, **kw):
+            await self.inner.finish_child(*a, **kw)
+
+        async def finish_run(self, *a, **kw):
+            await self.inner.finish_run(*a, **kw)
+
+        async def fail_run(self, *a, **kw):
+            await self.inner.fail_run(*a, **kw)
+
+    session.publication_ledger = _NavBeginFailingLedger(session.publication_ledger)
+
+    client = _Client()
+    result = await publish_telegraph_report(
+        session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items, force=True
+    )
+    assert result.get("run_has_ambiguous_child") is not True
+    assert result.get("aborted") is True
+    from app.reports.telegraph_report import notification_ready
+
+    assert notification_ready(result) is False

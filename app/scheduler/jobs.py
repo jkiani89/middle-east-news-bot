@@ -458,6 +458,7 @@ async def publish_slot_briefing(
             dry_run=dry_run,
             force=force,
             persist=not dry_run,
+            ledger_factory=SessionLocal if not dry_run else None,
         )
     except Exception as exc:
         logger.exception("Telegraph publication failed for briefing %s of %s.", label, rep_date)

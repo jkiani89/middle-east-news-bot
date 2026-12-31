@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from datetime import date, datetime
@@ -10,12 +11,14 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.config import settings
+from app.publication_operations import OperationLedgerError, ScopeBlockedError
 from app.reports.telegraph_client import (
     PAGE_LIST_PAGE_SIZE,
     TelegraphClient,
     TelegraphError,
     TelegraphPage,
 )
+from app.reports.telegraph_content_hash import PreparedContent, canonical_content_hash
 from app.reports.telegraph_pagination import (
     PAGE_CONTENT_BUDGET_BYTES,
     layout_hash,
@@ -63,7 +66,10 @@ def _item(event_id: int, *, topic_key: str = "ir", summary_chars: int = BIG_SUMM
 
 class _Session:
     def __init__(self, row=None):
+        from tests.telegraph_ledger_stub import InMemoryPublicationLedger
+
         self.row = row
+        self.publication_ledger = InMemoryPublicationLedger()
 
     async def scalar(self, stmt):  # noqa: ARG002 - only the slot lookup is used here
         return self.row
@@ -73,6 +79,15 @@ class _Session:
 
     async def commit(self):
         return None
+
+    async def rollback(self):
+        return None
+
+
+def _inspection_copy(content) -> list[dict]:
+    if isinstance(content, PreparedContent):
+        return content.to_nodes()
+    return copy.deepcopy(content)
 
 
 class _Client(TelegraphClient):
@@ -169,7 +184,7 @@ class _Client(TelegraphClient):
             index += 1
             path = f"{self.path_prefix}{index}"
         self.created.append((path, title))
-        self.contents[path] = content
+        self.contents[path] = _inspection_copy(content)
         self.titles[path] = title
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
 
@@ -177,7 +192,7 @@ class _Client(TelegraphClient):
         if title in self.fail_titles:
             raise TelegraphError(f"edit failed for {title}")
         self.edited.append((path, title))
-        self.contents[path] = content
+        self.contents[path] = _inspection_copy(content)
         self.titles[path] = title
         return TelegraphPage(path=path, url=f"https://telegra.ph/{path}", title=title)
 
@@ -422,13 +437,99 @@ async def test_a_verified_orphan_is_adopted_instead_of_duplicated():
     )
     second = await _publish(retry, items, session)
 
-    assert second["recovered"] == 1
-    # Identity is proven by reading the page back, not by its title alone.
+    # Readback canonicalization is not validated yet, so the orphan is not adopted.
+    assert second["recovered"] == 0
     assert retry.read_pages == [path]
-    assert path in [edited for edited, _title in retry.edited]
+    assert retry.edited == []
     assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
-    assert session.row.topic_pages["ir"]["parts"][0]["path"] == path
-    assert second["status"] == TELEGRAPH_COMPLETED
+    assert session.row.topic_pages["ir"]["parts"][0]["path"] == ""
+    assert "content_hash" in session.row.topic_pages["ir"]["parts"][0]["orphan"]["reason"]
+    assert second["status"] == TELEGRAPH_PARTIAL
+
+
+@pytest.mark.asyncio
+async def test_a_matching_readback_still_does_not_enable_orphan_adoption():
+    """2T.8A: the verifier can match, but the adoption flag stays off."""
+    session = _Session()
+    items = [_item(n) for n in range(1, 31)]
+    probe = _Client()
+    await _publish(probe, items, session)
+    path, count, marker = _as_crashed(session, items)
+    online_nodes = _online_part_nodes(
+        items[:count], part=1, total=2, layout=marker["layout_hash"]
+    )
+    session.row.topic_pages["ir"]["parts"][0]["pending_create"]["content_hash"] = (
+        canonical_content_hash(online_nodes)
+    )
+
+    retry = _Client(
+        existing_pages=[{"path": path, "url": f"https://telegra.ph/{path}", "title": marker["title"]}],
+        remote_pages={path: online_nodes},
+    )
+    second = await _publish(retry, items, session)
+
+    assert second["recovered"] == 0
+    assert retry.read_pages == [path]
+    assert retry.edited == []
+    assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
+    stored = session.row.topic_pages["ir"]["parts"][0]
+    assert stored["path"] == ""
+    assert stored["orphan"]["reason"] == "content_hash readback canonicalization is not validated"
+    assert second["status"] == TELEGRAPH_PARTIAL
+
+
+@pytest.mark.asyncio
+async def test_a_readback_hash_mismatch_is_recorded_as_an_orphan():
+    session = _Session()
+    items = [_item(n) for n in range(1, 31)]
+    probe = _Client()
+    await _publish(probe, items, session)
+    path, count, marker = _as_crashed(session, items)
+    online_nodes = _online_part_nodes(
+        items[:count], part=1, total=2, layout=marker["layout_hash"]
+    )
+    session.row.topic_pages["ir"]["parts"][0]["pending_create"]["content_hash"] = (
+        "sha256:" + "0" * 64
+    )
+
+    retry = _Client(
+        existing_pages=[{"path": path, "title": marker["title"]}],
+        remote_pages={path: online_nodes},
+    )
+    second = await _publish(retry, items, session)
+
+    stored = session.row.topic_pages["ir"]["parts"][0]
+    assert stored["path"] == ""
+    assert stored["orphan"]["path"] == path
+    assert stored["orphan"]["reason"] == "content_hash mismatch between pending marker and live page"
+    assert retry.edited == []
+    assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
+    assert second["status"] == TELEGRAPH_PARTIAL
+
+
+@pytest.mark.asyncio
+async def test_html_readback_is_not_adopted_or_treated_as_match():
+    session = _Session()
+    items = [_item(n) for n in range(1, 31)]
+    probe = _Client()
+    await _publish(probe, items, session)
+    path, _count, marker = _as_crashed(session, items)
+    session.row.topic_pages["ir"]["parts"][0]["pending_create"]["content_hash"] = (
+        "sha256:" + "f" * 64
+    )
+
+    retry = _Client(
+        existing_pages=[{"path": path, "title": marker["title"]}],
+        remote_pages={path: "<p>HTML readback</p>"},
+    )
+    second = await _publish(retry, items, session)
+
+    stored = session.row.topic_pages["ir"]["parts"][0]
+    assert stored["path"] == ""
+    assert "html_readback_unsupported" in stored["orphan"]["reason"]
+    assert retry.edited == []
+    assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
+    assert second["status"] == TELEGRAPH_PARTIAL
 
 
 @pytest.mark.asyncio
@@ -448,15 +549,12 @@ async def test_recovery_identity_does_not_depend_on_the_total_part_count():
     )
     second = await _publish(retry, items, session)
 
-    written_title = next(title for edited, title in retry.edited if edited == path)
-    assert second["recovered"] == 1
+    # The marker still identifies the slot/topic/part, but adoption stays fail-closed.
+    assert second["recovered"] == 0
     assert second["part_count"] == 2
     assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
-    # The old layout had three parts, today's has two: the page is still recognised and
-    # written with today's display title, so the part total is not part of its identity.
-    assert "از ۳" in marker["title"]
-    assert written_title != marker["title"]
-    assert "بخش ۱ از ۲" in written_title
+    assert retry.read_pages == [path]
+    assert retry.edited == []
 
 
 def test_title_identity_ignores_the_part_total_but_not_the_part():
@@ -608,8 +706,9 @@ async def test_escaped_content_from_get_page_is_still_verified():
     retry.content_as_json = True
     second = await _publish(retry, items, session)
 
-    assert second["recovered"] == 1
-    assert path in [edited for edited, _title in retry.edited]
+    assert second["recovered"] == 0
+    assert retry.read_pages == [path]
+    assert retry.edited == []
     assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
 
 
@@ -631,11 +730,11 @@ async def test_an_orphan_beyond_the_first_listing_page_is_still_adopted():
     )
     second = await _publish(retry, items, session)
 
-    assert second["recovered"] == 1
+    assert second["recovered"] == 0
     # The first walk went past the first window; the account is walked twice.
     assert retry.list_offsets[:2] == [0, PAGE_LIST_PAGE_SIZE]
     assert retry.walks == 2
-    assert path in [edited for edited, _title in retry.edited]
+    assert retry.edited == []
     assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
 
 
@@ -687,19 +786,10 @@ async def test_the_compact_identity_line_is_read_from_the_actual_page_content():
     )
     second = await _publish(retry, items, session)
 
-    assert second["recovered"] == 1
-    assert path in [edited for edited, _title in retry.edited]
+    assert second["recovered"] == 0
+    assert retry.read_pages == [path]
+    assert retry.edited == []
     assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
-    # The adopted page is re-rendered with the same compact identity line.
-    line = next(
-        child
-        for node in retry.contents[path]
-        for child in (node.get("children") or [])
-        if isinstance(child, str) and child.startswith("شناسه: ")
-    )
-    stamp, topic, number, fingerprint = line.removeprefix("شناسه: ").split("|")
-    assert (stamp, topic, number) == (COMPACT_STAMP, "ir", "1")
-    assert re.fullmatch(r"sha1:[0-9a-f]{40}", fingerprint)
 
 
 @pytest.mark.asyncio
@@ -1060,3 +1150,220 @@ def _tz() -> ZoneInfo:
 
 def _window_start() -> datetime:
     return datetime(REPORT_DATE.year, REPORT_DATE.month, REPORT_DATE.day, 20, 0, tzinfo=_tz())
+
+
+class _RetireFailingClient(_Client):
+    def __init__(self, *, fail_mode: str = "confirmed"):
+        super().__init__()
+        self.fail_mode = fail_mode
+
+    async def edit_page(self, path, title, content, author_name=None):
+        if "ادغام" in (title or ""):
+            if self.fail_mode == "unknown":
+                raise TelegraphError("ambiguous retire", remote_outcome="unknown")
+            raise TelegraphError("retire rejected", remote_outcome="failed")
+        return await super().edit_page(path, title, content, author_name)
+
+
+@pytest.mark.asyncio
+async def test_retire_ledger_success_records_part_retire():
+    session = _Session()
+    big = _Client()
+    many = [_item(n) for n in range(1, 31)]
+    await _publish(big, many, session)
+    session.row.topic_pages["ir"]["parts"][-1]
+
+    small = _Client()
+    result = await _publish(small, many[:3], session, force=True)
+
+    assert result["part_count"] == 1
+    ledger = session.publication_ledger
+    retire_begins = [c for c in ledger.calls if c[0] == "begin_child" and "part_retire" in str(c[1])]
+    assert retire_begins, "expected a part_retire begin_child call"
+    retire_begin_ids = [c[1] for c in ledger.calls if c[0] == "begin_child" and "part_retire" in str(c[1])]
+    assert len(retire_begin_ids) == 1
+    retire_finishes = [c for c in ledger.calls if c[0] == "finish_child" and c[1] in retire_begin_ids and c[2] == "published"]
+    assert len(retire_finishes) == 1
+    retire_edits = [e for e in small.edited if "ادغام" in (e[1] or "")]
+    assert len(retire_edits) == 1
+
+
+@pytest.mark.asyncio
+async def test_retire_ledger_confirmed_failure_does_not_abort_run():
+    session = _Session()
+    big = _Client()
+    many = [_item(n) for n in range(1, 31)]
+    await _publish(big, many, session)
+
+    client = _RetireFailingClient(fail_mode="confirmed")
+    result = await _publish(client, many[:3], session, force=True)
+
+    retired = [p for p in session.row.topic_pages["ir"]["parts"] if p.get("retired")]
+    assert retired == []
+    ledger = session.publication_ledger
+    retire_begin_ids = [c[1] for c in ledger.calls if c[0] == "begin_child" and "part_retire" in str(c[1])]
+    assert retire_begin_ids
+    failed_finishes = [c for c in ledger.calls if c[0] == "finish_child" and c[1] in retire_begin_ids and c[2] == "failed"]
+    assert len(failed_finishes) >= 1
+    published_finishes = [c for c in ledger.calls if c[0] == "finish_child" and c[1] in retire_begin_ids and c[2] == "published"]
+    assert published_finishes == []
+    assert result.get("run_has_ambiguous_child") is not True
+
+
+@pytest.mark.asyncio
+async def test_retire_ledger_unknown_aborts_run():
+    session = _Session()
+    big = _Client()
+    many = [_item(n) for n in range(1, 31)]
+    await _publish(big, many, session)
+
+    client = _RetireFailingClient(fail_mode="unknown")
+    result = await _publish(client, many[:3], session, force=True)
+
+    assert result.get("run_has_ambiguous_child") is True
+    from app.reports.telegraph_report import notification_ready
+    assert notification_ready(result) is False
+    ledger = session.publication_ledger
+    retire_begin_ids = [c[1] for c in ledger.calls if c[0] == "begin_child" and "part_retire" in str(c[1])]
+    assert retire_begin_ids
+    unknown_finishes = [c for c in ledger.calls if c[0] == "finish_child" and c[1] in retire_begin_ids and c[2] == "unknown"]
+    assert len(unknown_finishes) >= 1
+
+
+@pytest.mark.asyncio
+async def test_retire_ledger_begin_failure_prevents_http():
+    session = _Session()
+
+    class _BeginFailingLedger:
+        def __init__(self, inner):
+            self.inner = inner
+            self.calls = inner.calls
+
+        async def begin_run(self, **kw):
+            await self.inner.begin_run(**kw)
+
+        async def begin_child(self, *, kind, **kw):
+            if kind == "part_retire":
+                raise OperationLedgerError("begin refused")
+            await self.inner.begin_child(kind=kind, **kw)
+
+        async def finish_child(self, *a, **kw):
+            await self.inner.finish_child(*a, **kw)
+
+        async def finish_run(self, *a, **kw):
+            await self.inner.finish_run(*a, **kw)
+
+        async def fail_run(self, *a, **kw):
+            await self.inner.fail_run(*a, **kw)
+
+    session.publication_ledger = _BeginFailingLedger(session.publication_ledger)
+
+    big = _Client()
+    many = [_item(n) for n in range(1, 31)]
+    await _publish(big, many, session)
+
+    client = _Client()
+    list(client.edited)
+    result = await _publish(client, many[:3], session, force=True)
+    retire_edits = [e for e in client.edited if "ادغام" in (e[1] or "")]
+    assert retire_edits == []
+    assert result.get("run_has_ambiguous_child") is not True
+    assert result.get("aborted") is True
+    from app.reports.telegraph_report import notification_ready
+    assert notification_ready(result) is False
+    ledger = session.publication_ledger
+    retire_begin_ids = [c[1] for c in ledger.calls if c[0] == "begin_child" and "part_retire" in str(c[1])]
+    retire_published = [c for c in ledger.calls if c[0] == "finish_child" and c[1] in retire_begin_ids and c[2] == "published"]
+    assert retire_published == []
+
+
+@pytest.mark.asyncio
+async def test_retire_ledger_finish_failure_aborts_run():
+    session = _Session()
+
+    class _FinishFailingLedger:
+        def __init__(self, inner):
+            self.inner = inner
+            self.calls = inner.calls
+
+        async def begin_run(self, **kw):
+            await self.inner.begin_run(**kw)
+
+        async def begin_child(self, **kw):
+            await self.inner.begin_child(**kw)
+
+        async def finish_child(self, operation_id, *, outcome, **kw):
+            if outcome == "published":
+                # inspect kind via inner children
+                child = self.inner.children.get(operation_id, {})
+                if child.get("kind") == "part_retire":
+                    raise OperationLedgerError("finish refused")
+            await self.inner.finish_child(operation_id, outcome=outcome, **kw)
+
+        async def finish_run(self, *a, **kw):
+            await self.inner.finish_run(*a, **kw)
+
+        async def fail_run(self, *a, **kw):
+            await self.inner.fail_run(*a, **kw)
+
+    session.publication_ledger = _FinishFailingLedger(session.publication_ledger)
+
+    big = _Client()
+    many = [_item(n) for n in range(1, 31)]
+    await _publish(big, many, session)
+
+    client = _Client()
+    result = await _publish(client, many[:3], session, force=True)
+    assert result.get("run_has_ambiguous_child") is not True
+    ledger = session.publication_ledger
+    retire_begin_ids = [c[1] for c in ledger.calls if c[0] == "begin_child" and "part_retire" in str(c[1])]
+    assert retire_begin_ids
+    retire_published = [c for c in ledger.calls if c[0] == "finish_child" and c[1] in retire_begin_ids and c[2] == "published"]
+    assert retire_published == []
+    from app.reports.telegraph_report import notification_ready
+    assert notification_ready(result) is False
+
+
+@pytest.mark.asyncio
+async def test_retire_ledger_begin_failure_scope_blocked_prevents_http():
+    session = _Session()
+
+    class _ScopeBlockedLedger:
+        def __init__(self, inner):
+            self.inner = inner
+            self.calls = inner.calls
+
+        async def begin_run(self, **kw):
+            await self.inner.begin_run(**kw)
+
+        async def begin_child(self, *, kind, **kw):
+            if kind == "part_retire":
+                from types import SimpleNamespace
+
+                blocker = SimpleNamespace(operation_id="op-blocker", status="in_flight")
+                raise ScopeBlockedError("child_scope", blocker)
+            await self.inner.begin_child(kind=kind, **kw)
+
+        async def finish_child(self, *a, **kw):
+            await self.inner.finish_child(*a, **kw)
+
+        async def finish_run(self, *a, **kw):
+            await self.inner.finish_run(*a, **kw)
+
+        async def fail_run(self, *a, **kw):
+            await self.inner.fail_run(*a, **kw)
+
+    session.publication_ledger = _ScopeBlockedLedger(session.publication_ledger)
+
+    big = _Client()
+    many = [_item(n) for n in range(1, 31)]
+    await _publish(big, many, session)
+
+    client = _Client()
+    result = await _publish(client, many[:3], session, force=True)
+    retire_edits = [e for e in client.edited if "ادغام" in (e[1] or "")]
+    assert retire_edits == []
+    assert result.get("run_has_ambiguous_child") is not True
+    assert result.get("aborted") is True
+    from app.reports.telegraph_report import notification_ready
+    assert notification_ready(result) is False

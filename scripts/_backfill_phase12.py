@@ -22,6 +22,7 @@ if env_file.is_file():
     load_dotenv(env_file)
 
 print("IMPORTING_APP", flush=True)
+from app.config import settings  # noqa: E402
 from app.database.connection import SessionLocal  # noqa: E402
 from app.editorial.telegraph_topics import group_items_by_telegraph_topic  # noqa: E402
 from app.reports.telegraph_pagination import (  # noqa: E402
@@ -194,6 +195,13 @@ def build_block_chain(items):
 
 
 async def main() -> None:
+    if not DRY_RUN and not PERSIST:
+        print(
+            "REFUSED: PERSIST=false with DRY_RUN=false cannot publish real pages; "
+            "set DRY_RUN=true or PERSIST=true.",
+            flush=True,
+        )
+        raise SystemExit(2)
     if PLAN_ONLY:
         print("PLAN_ONLY_MODE", flush=True)
         await plan_only()
@@ -227,6 +235,13 @@ async def main() -> None:
                     }, ensure_ascii=False), flush=True)
         print("CHECK_DONE", flush=True)
         return
+    if not DRY_RUN and not settings.telegraph_access_token:
+        print(
+            "REFUSED: real publication requires a durable preconfigured "
+            "TELEGRAPH_ACCESS_TOKEN.",
+            flush=True,
+        )
+        raise SystemExit(2)
     print("MAIN_STARTED", flush=True)
     print("SLOTS_LEN=" + str(len(SLOTS)), flush=True)
     results = []

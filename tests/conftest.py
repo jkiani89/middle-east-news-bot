@@ -15,6 +15,7 @@ os.environ.setdefault("GEMINI_API_KEY", "test_gemini_key_12345")
 os.environ.setdefault("TELEGRAM_BOT_TOKEN", "123456789:TEST_BOT_TOKEN_XYZ")
 os.environ.setdefault("TELEGRAM_CHANNEL_ID", "-1009876543210")
 os.environ.setdefault("TELEGRAM_ADMIN_CHAT_ID", "987654321")
+os.environ.setdefault("TELEGRAPH_ACCESS_TOKEN", "test_durable_telegraph_token")
 
 
 @pytest.fixture(autouse=True)
