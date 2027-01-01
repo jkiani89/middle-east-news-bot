@@ -21,7 +21,7 @@ import argparse
 import asyncio
 import json
 import sys
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -41,6 +41,19 @@ from sqlalchemy import text  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.database.connection import SessionLocal, engine  # noqa: E402
 from app.reports.daily_report import report_slot_hours, slot_status  # noqa: E402
+from app.reports.telegraph_content_hash import (  # noqa: E402
+    MISSING_VERSION,
+    ContentHash,
+    ContentHashError,
+)
+from app.reports.telegraph_readback import (  # noqa: E402
+    READBACK_STATUSES,
+    UNKNOWN,
+    UNSUPPORTED,
+    VERIFIED_MATCH,
+    VERIFIED_MISMATCH,
+    verify_page_readback,
+)
 from app.reports.telegraph_report import (  # noqa: E402
     TELEGRAM_SENT,
     TELEGRAPH_COMPLETED,
@@ -110,6 +123,128 @@ def _valid_url(value: Any) -> bool:
     return text_value.startswith("http://") or text_value.startswith("https://")
 
 
+def _readback_summary(rows: list[dict[str, Any]]) -> dict[str, int]:
+    summary = dict.fromkeys(sorted(READBACK_STATUSES), 0)
+    for row in rows:
+        status = str(row.get("status") or "")
+        if status in summary:
+            summary[status] += 1
+    return summary
+
+
+def _initial_live_parts(pages: dict, online_keys: list[str]) -> dict[str, Any]:
+    checked_at = datetime.now(UTC).isoformat()
+    rows: list[dict[str, Any]] = []
+    for key in online_keys:
+        entry = normalize_topic_entry(pages.get(key))
+        for part in entry.get("parts") or []:
+            if not isinstance(part, dict) or part.get("retired"):
+                continue
+            rows.append(
+                {
+                    "topic_key": key,
+                    "part": part.get("part"),
+                    "path": str(part.get("path") or "").strip(),
+                    "expected_hash": str(part.get("content_hash") or "").strip(),
+                    "content_hash_version": part.get("content_hash_version", MISSING_VERSION),
+                    "observed_hash": "",
+                    "status": UNKNOWN,
+                    "reason": "not_checked",
+                    "checked_at": checked_at,
+                }
+            )
+    return {
+        "checked": True,
+        "checked_at": checked_at,
+        "listing_complete": False,
+        "parts": rows,
+        "summary": _readback_summary(rows),
+        "all_verified": False,
+    }
+
+
+def _mark_live_parts_unavailable(live_parts: dict[str, Any], reason: str) -> None:
+    checked_at = datetime.now(UTC).isoformat()
+    for row in live_parts["parts"]:
+        row["status"] = UNKNOWN
+        row["reason"] = reason
+        row["observed_hash"] = ""
+        row["checked_at"] = checked_at
+    live_parts["summary"] = _readback_summary(live_parts["parts"])
+    live_parts["all_verified"] = False
+    live_parts["error"] = reason
+
+
+async def _verify_live_parts(client, pages: dict, online_keys: list[str]) -> dict[str, Any]:
+    live_parts = _initial_live_parts(pages, online_keys)
+    try:
+        listed, listing_complete = await client.list_pages_until_end()
+    except Exception as exc:  # noqa: BLE001 - audit must report, not crash
+        _mark_live_parts_unavailable(live_parts, f"listing_failed: {exc}")
+        return live_parts
+
+    live_parts["listing_complete"] = bool(listing_complete)
+    if not listing_complete:
+        _mark_live_parts_unavailable(live_parts, "listing_incomplete")
+        live_parts["listing_complete"] = False
+        return live_parts
+
+    path_counts: dict[str, int] = {}
+    for page in listed if isinstance(listed, list) else []:
+        if not isinstance(page, dict):
+            continue
+        path = str(page.get("path") or "").strip()
+        if path:
+            path_counts[path] = path_counts.get(path, 0) + 1
+
+    for row in live_parts["parts"]:
+        path = row["path"]
+        if not path:
+            row["status"] = UNKNOWN
+            row["reason"] = "missing_path"
+            continue
+        count = path_counts.get(path, 0)
+        if count == 0:
+            row["status"] = UNKNOWN
+            row["reason"] = "listing_path_missing"
+            continue
+        if count > 1:
+            row["status"] = UNKNOWN
+            row["reason"] = "listing_path_not_unique"
+            continue
+        try:
+            response = await client.get_page(path, return_content=True)
+        except Exception as exc:  # noqa: BLE001 - audit must report, not crash
+            row["status"] = UNKNOWN
+            row["reason"] = f"readback_failed: {exc}"
+            continue
+        try:
+            expected_pair = ContentHash.from_stored(
+                row["expected_hash"], row.get("content_hash_version", MISSING_VERSION)
+            )
+        except ContentHashError as exc:
+            row["status"] = UNSUPPORTED if exc.reason == "missing_expected_hash" else UNKNOWN
+            row["reason"] = exc.reason
+            row["checked_at"] = datetime.now(UTC).isoformat()
+            continue
+        verification = verify_page_readback(
+            response,
+            expected_path=path,
+            expected=expected_pair,
+        )
+        row["status"] = verification.status
+        row["reason"] = verification.reason
+        row["expected_hash"] = verification.expected_hash or row["expected_hash"]
+        row["observed_hash"] = verification.observed_hash
+        row["checked_at"] = verification.checked_at
+
+    live_parts["summary"] = _readback_summary(live_parts["parts"])
+    live_parts["all_verified"] = bool(live_parts["parts"]) and all(
+        row["status"] == VERIFIED_MATCH for row in live_parts["parts"]
+    )
+    return live_parts
+
+
 async def _enforce_read_only(session) -> bool:
     """Put the current transaction in read-only mode. Returns False on failure."""
     try:
@@ -119,14 +254,18 @@ async def _enforce_read_only(session) -> bool:
     return True
 
 
-async def audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
+async def audit(
+    report_date: date, slot_hour: int, check_live: bool, verify_live_parts: bool = False
+) -> dict:
     try:
-        return await _audit(report_date, slot_hour, check_live)
+        return await _audit(report_date, slot_hour, check_live, verify_live_parts)
     finally:
         await engine.dispose()
 
 
-async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
+async def _audit(
+    report_date: date, slot_hour: int, check_live: bool, verify_live_parts: bool = False
+) -> dict:
     async with SessionLocal() as session:
         read_only_ok = await _enforce_read_only(session)
         if not read_only_ok:
@@ -233,6 +372,7 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
     topics_with_missing_path: list[str] = []
     topics_with_invalid_part_url: list[str] = []
     topics_without_content_hash: list[str] = []
+    topics_with_invalid_content_hash: list[str] = []
     topics_with_invalid_parts_structure: list[str] = sorted(raw_invalid_structure)
     topics_with_invalid_part_number: list[str] = sorted(raw_invalid_part_number)
 
@@ -271,10 +411,23 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
             topics_with_missing_path.append(key)
         if any(not _valid_url(part.get("url")) for part in active_parts):
             topics_with_invalid_part_url.append(key)
-        if any(
-            not str(part.get("content_hash") or "").strip() for part in active_parts
-        ):
+        hash_values = [str(part.get("content_hash") or "").strip() for part in active_parts]
+        if any(not value for value in hash_values):
             topics_without_content_hash.append(key)
+        invalid_hash = False
+        for part in active_parts:
+            value = str(part.get("content_hash") or "").strip()
+            if not value:
+                continue
+            try:
+                ContentHash.from_stored(
+                    value,
+                    part.get("content_hash_version", MISSING_VERSION),
+                )
+            except ContentHashError:
+                invalid_hash = True
+        if invalid_hash:
+            topics_with_invalid_content_hash.append(key)
 
     result["telegraph"] = {
         "status": str(row.status or ""),
@@ -284,6 +437,7 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
         "topic_keys": list(pages.keys()),
         "online_topic_keys": online_keys,
         "topics_without_content_hash": topics_without_content_hash,
+        "topics_with_invalid_content_hash": topics_with_invalid_content_hash,
         "topics_without_url": [
             key for key, entry in pages.items() if not _valid_url(entry.get("url"))
         ],
@@ -306,6 +460,8 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
         reasons.append("no_online_topic_pages")
     if result["telegraph"]["topics_without_content_hash"]:
         reasons.append("topic_pages_without_content_hash")
+    if topics_with_invalid_content_hash:
+        reasons.append("topic_pages_with_invalid_content_hash")
     if result["telegraph"]["topics_without_url"]:
         reasons.append("topic_pages_without_url")
     if result["telegraph"]["topics_without_path"]:
@@ -317,15 +473,55 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
     if topics_with_invalid_parts_structure:
         reasons.append("topic_pages_with_invalid_parts_structure")
 
+    if verify_live_parts:
+        live_parts = _initial_live_parts(pages, online_keys)
+        token = str(getattr(settings, "telegraph_access_token", "") or "").strip()
+        if not token:
+            _mark_live_parts_unavailable(live_parts, "telegraph_token_missing")
+            reasons.append("telegraph_token_missing")
+        else:
+            try:
+                from app.reports.telegraph_client import build_client
+
+                client = build_client()
+                if client is None:
+                    _mark_live_parts_unavailable(live_parts, "telegraph_client_unavailable")
+                    reasons.append("live_client_unavailable")
+                else:
+                    live_parts = await _verify_live_parts(client, pages, online_keys)
+            except Exception as exc:  # noqa: BLE001 - audit must report, not crash
+                _mark_live_parts_unavailable(live_parts, f"live_part_check_failed: {exc}")
+                reasons.append("live_topic_part_hash_verification_failed")
+        result["live_parts"] = live_parts
+        result["live_parts_verified"] = bool(live_parts["all_verified"])
+        summary = live_parts["summary"]
+        if not live_parts["listing_complete"] or not live_parts["parts"]:
+            reasons.append("live_topic_part_hash_verification_incomplete")
+        if summary.get(VERIFIED_MISMATCH):
+            reasons.append("live_topic_part_hash_mismatch")
+        if summary.get(UNKNOWN):
+            reasons.append("live_topic_part_hash_unknown")
+        if summary.get(UNSUPPORTED):
+            reasons.append("live_topic_part_hash_unsupported")
+
     if check_live:
-        live_info: dict = {"checked": True}
+        live_info: dict = {
+            "checked": True,
+            "live_topic_parts_checked": False,
+            "live_topic_part_hash_verification": "unsupported",
+        }
+        reasons.append("live_topic_part_hash_verification_unsupported")
         token = str(getattr(settings, "telegraph_access_token", "") or "").strip()
         if not token:
             live_info["error"] = "telegraph_token_missing"
             reasons.append("telegraph_token_missing")
             result["live_index"] = live_info
             result["sufficient"] = len(reasons) == 0
-            result["sufficient_scope"] = "structural_data_only"
+            result["sufficient_scope"] = (
+                "structural_and_live_content"
+                if verify_live_parts
+                else "structural_data_only"
+            )
             result["repair_eligible"] = False
             result["reasons"] = reasons
             return result
@@ -395,7 +591,9 @@ async def _audit(report_date: date, slot_hour: int, check_live: bool) -> dict:
     # to run a repair: a repair also needs a trustworthy slot/Telegram record and
     # separate explicit authorization. Failed/pending/in_progress/content_mismatch
     # states must never be treated as repair permission.
-    result["sufficient_scope"] = "structural_data_only"
+    result["sufficient_scope"] = (
+        "structural_and_live_content" if verify_live_parts else "structural_data_only"
+    )
     result["repair_eligible"] = bool(result["sufficient"]) and str(row.status or "") == TELEGRAPH_PARTIAL
     result["reasons"] = reasons
     return result
@@ -408,6 +606,8 @@ def _json_default(value: Any) -> Any:
     ``date``. Both are emitted as ISO 8601 strings. Any other unsupported value
     raises ``TypeError`` instead of being silently coerced.
     """
+    if value is MISSING_VERSION:
+        return None
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, date):
@@ -423,6 +623,11 @@ def main(argv=None) -> int:
     parser.add_argument("--report-date", required=True)
     parser.add_argument("--slot-hour", required=True)
     parser.add_argument("--check-live", action="store_true", help="also read the published index page")
+    parser.add_argument(
+        "--verify-live-parts",
+        action="store_true",
+        help="read every online part and verify its stored content hash",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -437,7 +642,9 @@ def main(argv=None) -> int:
         parser.error(f"slot_hour must be one of {allowed}, got {slot_hour}")
         return 2
 
-    summary = asyncio.run(audit(report_date, slot_hour, args.check_live))
+    summary = asyncio.run(
+        audit(report_date, slot_hour, args.check_live, args.verify_live_parts)
+    )
     print(json.dumps(summary, ensure_ascii=False, sort_keys=True, indent=2, default=_json_default))
     return 0
 

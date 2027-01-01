@@ -22,6 +22,7 @@ A failed notification therefore only retries the notification; completed pages a
 
 from __future__ import annotations
 
+import copy
 import html
 import json
 import logging
@@ -44,6 +45,15 @@ from app.editorial.telegraph_topics import (
     telegraph_topic,
 )
 from app.editorial.topics import topic_for_event, topics_for_event
+from app.publication_operations import (
+    OperationLedgerError,
+    ScopeBlockedError,
+    begin_child_operation,
+    begin_run_operation,
+    finish_operation,
+    finish_run_operation,
+    mark_run_incomplete_operation,
+)
 from app.reports.daily_report import (
     current_slot_hour,
     fetch_report_items,
@@ -62,6 +72,14 @@ from app.reports.telegraph_client import (
     TelegraphError,
     build_client,
 )
+from app.reports.telegraph_content_hash import (
+    MISSING_VERSION,
+    ContentHash,
+    ContentHashError,
+    canonical_content_hash,
+    content_hash_for_version,
+    ledger_expected_hash,
+)
 from app.reports.telegraph_pagination import (
     LAYOUT_VERSION,
     PAGE_CONTENT_BUDGET_BYTES,
@@ -70,7 +88,18 @@ from app.reports.telegraph_pagination import (
     part_layout_hash,
     plan_topic_parts,
 )
+from app.reports.telegraph_readback import (
+    UNKNOWN,
+    UNSUPPORTED,
+    VERIFIED_MATCH,
+    VERIFIED_MISMATCH,
+    ReadbackFormatError,
+    readback_page_snapshot,
+    verify_canonical_snapshot,
+)
 from app.telegram.publisher import country_flags
+
+CONTENT_HASH_READBACK_VALIDATED = False
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +111,171 @@ class AmbiguousOrphanError(TelegraphError):
     would silently destroy someone else's content, and leaving the ambiguity unresolved
     would create a duplicate.
     """
+
+
+def _part_requirement_target(topic_key: str, part: int) -> str:
+    return f"part:{topic_key}:{int(part):02d}"
+
+
+def _requirement_id(kind: str, target: str) -> str:
+    return f"{kind}:{target}"
+
+
+def _classify_write_failure(exc: BaseException) -> tuple[str, str, str]:
+    """Map a write exception to a Ledger outcome that fails closed."""
+    remote = str(getattr(exc, "remote_outcome", "unknown") or "unknown")
+    category = str(getattr(exc, "category", "") or type(exc).__name__)[:100]
+    if remote not in ("", "unknown", "ambiguous"):
+        return "failed", category, "confirmed_non_publication"
+    return "unknown", category, "ambiguous_outcome"
+
+
+class _OperationLedgerAdapter:
+    """Adapter from the report publisher to the Publication Operation Ledger."""
+
+    def __init__(self, session_factory: Any = None) -> None:
+        self._session_factory = session_factory
+
+    async def begin_run(
+        self,
+        *,
+        run_id: str,
+        run_scope: str,
+        child_scope: str,
+        owner: str,
+        requirements: list[dict[str, Any]],
+    ) -> None:
+        await begin_run_operation(
+            run_id,
+            run_scope,
+            child_scope_key=child_scope,
+            owner_identity=owner,
+            requirements=requirements,
+            session_factory=self._session_factory,
+        )
+
+    async def begin_child(
+        self,
+        *,
+        run_id: str,
+        requirement_id: str,
+        operation_id: str,
+        kind: str,
+        path: str,
+        target: str,
+        expected_content_hash: str,
+    ) -> None:
+        await begin_child_operation(
+            run_id,
+            operation_id,
+            requirement_id=requirement_id,
+            kind=kind,
+            path=path,
+            target=target,
+            expected_content_hash=expected_content_hash,
+            session_factory=self._session_factory,
+        )
+
+    async def finish_child(
+        self,
+        operation_id: str,
+        *,
+        outcome: str,
+        result_ref: str | None = None,
+        error_code: str | None = None,
+        failure_stage: str | None = None,
+        event_id: str | None = None,
+    ) -> None:
+        await finish_operation(
+            operation_id,
+            outcome=outcome,
+            result_ref=result_ref,
+            error_code=error_code,
+            failure_stage=failure_stage,
+            event_id=event_id,
+            session_factory=self._session_factory,
+        )
+
+    async def finish_run(self, run_id: str, *, result_ref: str) -> None:
+        await finish_run_operation(
+            run_id, result_ref=result_ref, session_factory=self._session_factory
+        )
+
+    async def fail_run(
+        self,
+        run_id: str,
+        *,
+        outcome: str,
+        error_code: str | None = None,
+        event_id: str | None = None,
+        failure_stage: str | None = None,
+    ) -> None:
+        await mark_run_incomplete_operation(
+            run_id,
+            outcome=outcome,
+            error_code=error_code or "run_incomplete",
+            event_id=event_id,
+            failure_stage=failure_stage,
+            session_factory=self._session_factory,
+        )
+
+
+class _RunChildTracker:
+    """Bind and finish the child operations of one publisher run."""
+
+    def __init__(self, ledger: Any, run_id: str) -> None:
+        self.ledger = ledger
+        self.run_id = run_id
+        self._attempt_counts: dict[str, int] = {}
+
+    async def begin(
+        self,
+        *,
+        kind: str,
+        target: str,
+        path: str,
+        expected_content_hash: str,
+    ) -> str:
+        requirement_id = _requirement_id(kind, target)
+        attempt = self._attempt_counts.get(requirement_id, 0) + 1
+        self._attempt_counts[requirement_id] = attempt
+        operation_id = f"{self.run_id}:{requirement_id}:{attempt}"
+        await self.ledger.begin_child(
+            run_id=self.run_id,
+            requirement_id=requirement_id,
+            operation_id=operation_id,
+            kind=kind,
+            path=path,
+            target=target,
+            expected_content_hash=expected_content_hash,
+        )
+        return operation_id
+
+    async def succeed(self, operation_id: str, *, path: str, url: str) -> None:
+        await self.ledger.finish_child(
+            operation_id,
+            outcome="published",
+            result_ref=json.dumps({"path": path, "url": url}, ensure_ascii=False),
+        )
+
+    async def fail(self, operation_id: str, exc: BaseException) -> str:
+        outcome, error_code, failure_stage = _classify_write_failure(exc)
+        if outcome == "failed":
+            await self.ledger.finish_child(
+                operation_id,
+                outcome="failed",
+                error_code=error_code,
+                failure_stage=failure_stage,
+            )
+        else:
+            await self.ledger.finish_child(
+                operation_id,
+                outcome="unknown",
+                error_code=error_code,
+                failure_stage=failure_stage,
+                event_id=f"{operation_id}:ambiguous",
+            )
+        return outcome
 
 
 TELEGRAPH_PENDING = "pending"
@@ -817,6 +1011,16 @@ def format_public_channel_report(
         )
     else:
         lines.append("📖 لینک گزارش کامل در دسترس نیست.")
+    if metadata and metadata.get("queue_drain_complete") is False:
+        lines.append("⚠️ این گزارش ناقص است (صف پردازش کامل تخلیه نشد).")
+    if metadata:
+        parked_rec = int(metadata.get("queue_drain_parked_recoverable") or 0)
+        parked_term = int(metadata.get("queue_drain_parked_terminal") or 0)
+        if parked_rec or parked_term:
+            lines.append(
+                f"🗂 موارد پارک‌شده: قابل بازیابی {fa_number(parked_rec)}، "
+                f"نهایی {fa_number(parked_term)}."
+            )
     return "\n".join(lines)
 
 
@@ -899,6 +1103,19 @@ def format_admin_report(
         f"🔗 {link_html}",
         "🛡 خبرهای تک‌منبعی و بدون خلاصه با برچسب شفاف در گزارش باقی مانده‌اند.",
     ]
+    if metadata.get("queue_drain_complete") is False:
+        reason = metadata.get("queue_drain_reason") or "unknown"
+        lines.append(
+            f"⚠️ هشدار: صف پردازش در زمان انتشار کامل تخلیه نشد ({reason}). "
+            "این گزارش ناقص است."
+        )
+    parked_rec = int(metadata.get("queue_drain_parked_recoverable") or 0)
+    parked_term = int(metadata.get("queue_drain_parked_terminal") or 0)
+    if parked_rec or parked_term:
+        lines.append(
+            f"🗂 موارد پارک‌شده: قابل بازیابی {fa_number(parked_rec)}، "
+            f"نهایی {fa_number(parked_term)}."
+        )
     return "\n".join(lines)
 
 
@@ -1007,7 +1224,7 @@ def _canonical_page_content(raw: Any) -> list[dict[str, Any]] | None:
 
     def clean(value: Any) -> Any:
         if isinstance(value, str):
-            return html.unescape(value)
+            return value
         if isinstance(value, list):
             return [clean(item) for item in value]
         if isinstance(value, dict):
@@ -1209,21 +1426,12 @@ async def _recover_pending_page(
         logger.warning("Could not read orphan candidate %s: %s", path, exc)
         return {"orphan": path, "url": url, "reason": f"getPage failed: {exc}"}
 
-    content = full.get("content")
     try:
-        serialised = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-    except (TypeError, ValueError):
-        serialised = ""
-    parsed = content
-    if isinstance(content, str):
-        try:
-            parsed = json.loads(content)
-        except (TypeError, ValueError):
-            parsed = []
-        else:
-            # Telegraph may hand the content back with \uXXXX escapes, so the proof is
-            # matched against the decoded Persian text rather than the wire form.
-            serialised = json.dumps(parsed, ensure_ascii=False)
+        parsed = readback_page_snapshot(full, expected_path=path)
+    except ReadbackFormatError as exc:
+        logger.warning("Could not read orphan candidate %s: %s", path, exc)
+        return {"orphan": path, "url": url, "reason": f"getPage failed: {exc}"}
+    serialised = json.dumps(parsed, ensure_ascii=False)
 
     expected_identity = page_identity_line(
         page_identity_stamp(report_date, slot_hour), topic_key, part, expected_hash
@@ -1254,6 +1462,25 @@ async def _recover_pending_page(
     if h4_count != int(expected_items):
         return {"orphan": path, "url": url, "reason": f"h4 count {h4_count} != expected {expected_items}"}
 
+    try:
+        pending_pair = ContentHash.from_stored(
+            pending.get("content_hash"),
+            pending.get("content_hash_version", MISSING_VERSION),
+        )
+    except ContentHashError as exc:
+        return {"adopted_hash_invalid": exc.reason}
+    verification = verify_canonical_snapshot(parsed, pending_pair)
+    if verification.status == UNSUPPORTED:
+        return {"orphan": path, "url": url, "reason": "valid content_hash missing from pending marker"}
+    elif verification.status == UNKNOWN:
+        return {"orphan": path, "url": url, "reason": f"live content is not comparable for content_hash: {verification.reason}"}
+    elif verification.status == VERIFIED_MISMATCH:
+        return {"orphan": path, "url": url, "reason": "content_hash mismatch between pending marker and live page"}
+    elif verification.status != VERIFIED_MATCH:
+        return {"orphan": path, "url": url, "reason": f"content_hash could not be verified: {verification.status}"}
+    elif not CONTENT_HASH_READBACK_VALIDATED:
+        return {"orphan": path, "url": url, "reason": "content_hash readback canonicalization is not validated"}
+
     logger.warning(
         "Adopting the verified orphan page %s for slot %s topic %s part %s.",
         path,
@@ -1274,6 +1501,7 @@ async def publish_telegraph_report(
     dry_run: bool = False,
     force: bool = False,
     persist: bool = True,
+    ledger_factory: Any = None,
 ) -> dict[str, Any]:
     """Publish (or resume) the topic pages of one report slot.
 
@@ -1286,6 +1514,23 @@ async def publish_telegraph_report(
     rep_date = report_date or slot_report_date(slot_hour)
     _resolved_date, window_start, window_end = report_window(rep_date, slot_hour)
     label = slot_label(slot_hour)
+
+    if not persist and not dry_run:
+        raise ValueError(
+            "persist=False is only allowed with dry_run=True; real publication must "
+            "record Run and Child operations in the Publication Operation Ledger"
+        )
+
+    ledger = None
+    if ledger_factory is not None:
+        ledger = _OperationLedgerAdapter(session_factory=ledger_factory)
+    elif getattr(session, "publication_ledger", None) is not None:
+        ledger = session.publication_ledger
+    if persist and not dry_run and ledger is None:
+        raise ValueError(
+            "persist=True with dry_run=False requires a publication ledger; "
+            "pass ledger_factory or attach session.publication_ledger"
+        )
 
     if not settings.telegraph_enabled:
         return {
@@ -1301,16 +1546,18 @@ async def publish_telegraph_report(
             "window_start": window_start,
             "window_end": window_end,
             "sections": [],
+            "aborted": False,
         }
 
-    if settings.app_env == "production" and not settings.telegraph_access_token:
-        # A throwaway account cannot edit yesterday's pages, so in production a missing
-        # token means "no Telegraph this run", never "create one more account". The
-        # caller treats TELEGRAPH_DISABLED exactly like the operator switch: the full
-        # bulletin goes to Telegram, so the 12-hour report still ships.
+    if not dry_run and not settings.telegraph_access_token:
+        # A durable token is mandatory for every real publication in every environment.
+        # A throwaway account cannot edit yesterday's pages, so a missing token means
+        # "no Telegraph this run", never "create one more account". The caller treats
+        # TELEGRAPH_DISABLED exactly like the operator switch: the full bulletin goes to
+        # Telegram, so the 12-hour report still ships.
         logger.error(
-            "TELEGRAPH_ACCESS_TOKEN is not configured; publishing the bulletin as full "
-            "text instead of creating a throwaway account that cannot edit earlier pages."
+            "TELEGRAPH_ACCESS_TOKEN is not configured; refusing real publication instead "
+            "of creating a throwaway account that cannot edit earlier pages."
         )
         return {
             "status": TELEGRAPH_DISABLED,
@@ -1325,6 +1572,7 @@ async def publish_telegraph_report(
             "window_start": window_start,
             "window_end": window_end,
             "sections": [],
+            "aborted": False,
         }
 
     row = await _get_or_create_row(session, rep_date, slot_hour) if persist else _new_row(rep_date, slot_hour)
@@ -1360,6 +1608,7 @@ async def publish_telegraph_report(
             "window_start": row.window_start or window_start,
             "window_end": row.window_end or window_end,
             "sections": [],
+            "aborted": False,
         }
 
     if items is None:
@@ -1388,12 +1637,17 @@ async def publish_telegraph_report(
     recovered = 0
     planned_placements = 0
     abort_run = False
+    run_has_ambiguous_child = False
+    ambiguous_child_operation_id: str | None = None
     stats: dict[str, Any] = {"headline_fallbacks": 0}
     failures: list[dict[str, Any]] = []
+    tracker: Any = None
+    active_operation_id: str | None = None
 
-    effective_client = client or build_client()
+    effective_client = client if dry_run else (client or build_client())
     if effective_client is not None and not dry_run:
         try:
+            effective_client.allow_account_creation = False
             await effective_client.ensure_token()
         except TelegraphError as exc:
             logger.exception("Could not authenticate with Telegraph for %s.", label)
@@ -1420,6 +1674,7 @@ async def publish_telegraph_report(
             "window_end": window_end,
             "sections": sections,
             "metadata": metadata,
+            "aborted": False,
         }
 
     overhead_bytes = build_page_overhead_bytes(rep_date, slot_hour, window_start, window_end)
@@ -1427,6 +1682,106 @@ async def publish_telegraph_report(
     index_path = str(row.index_path or "")
     part_plans: list[dict[str, Any]] = []
     max_part_bytes = 0
+
+    run_scope = f"telegraph_run:{rep_date.isoformat()}:{slot_hour:02d}"
+    child_scope = f"telegraph:{rep_date.isoformat()}:{slot_hour:02d}"
+    run_id = run_scope
+    owner = f"telegraph_publisher:{rep_date.isoformat()}:{slot_hour:02d}"
+
+    # Pre-plan every topic so the Run Marker can carry the complete manifest before
+    # any HTTP write. Planning is deterministic, so repeating it in the main loop is safe.
+    requirements: list[dict[str, Any]] = []
+    if ledger is not None and persist and not dry_run:
+        for _key, _name, _topic_items in sections:
+            try:
+                _planned = plan_topic_parts(
+                    _topic_items,
+                    block_builder=lambda item: build_item_block(item, {"headline_fallbacks": 0}),
+                    overhead_bytes=overhead_bytes,
+                    topic=_name,
+                )
+            except Exception:
+                _planned = []
+            _entry = pages.get(_key, {}) or {}
+            _stored = _entry.get("parts") if isinstance(_entry, dict) else None
+            if isinstance(_stored, list):
+                _entry_parts = {int(p.get("part") or 0): dict(p) for p in _stored if isinstance(p, dict)}
+            else:
+                _entry_parts = dict(_stored or {})
+            _nav_incomplete = any(
+                not str((_entry_parts.get(n) or {}).get("url") or "")
+                for n in range(1, len(_planned) + 1)
+            ) if _planned else False
+            _planned_hash = layout_hash(_planned) if _planned else None
+            _unchanged = bool(_planned) and (
+                _entry.get("layout_hash") == _planned_hash
+                and int(_entry.get("part_count") or 0) == len(_planned)
+                and _entry.get("links_complete") is True
+                and all(
+                    str((_entry_parts.get(_plan.part) or {}).get("path") or "")
+                    for _plan in _planned
+                )
+            )
+            # An unchanged topic needs no external write in this run, so it must not
+            # contribute requirements to the manifest (otherwise the manifest would
+            # demand children that the main loop never creates).
+            if not (_unchanged and not force):
+                for _plan in _planned:
+                    requirements.append({"kind": "part_content", "target": _part_requirement_target(_key, _plan.part)})
+                    if len(_planned) > 1 and _nav_incomplete:
+                        requirements.append({"kind": "part_navigation", "target": _part_requirement_target(_key, _plan.part)})
+                if _planned:
+                    _surplus = [int(n) for n in sorted(_entry_parts) if int(n) > len(_planned)]
+                    for _number in _surplus:
+                        _stale = str((_entry_parts.get(_number) or {}).get("path") or "")
+                        if _stale:
+                            requirements.append(
+                                {"kind": "part_retire", "target": _part_requirement_target(_key, _number)}
+                            )
+        requirements.append({"kind": "index_content", "target": "index"})
+
+        try:
+            await ledger.begin_run(
+                run_id=run_id,
+                run_scope=run_scope,
+                child_scope=child_scope,
+                owner=owner,
+                requirements=requirements,
+            )
+        except Exception as exc:
+            logger.exception("Could not begin publication run for slot %s.", label)
+            failures.append({"scope": "ledger", "error": str(exc)})
+            row.status = TELEGRAPH_FAILED
+            row.error_message = json.dumps(failures)[:2000]
+            row.updated_at = utcnow()
+            if persist:
+                await session.commit()
+            return {
+                "status": row.status,
+                "index_url": index_url,
+                "index_path": index_path,
+                "pages": pages,
+                "created": created,
+                "updated": updated,
+                "reused": reused,
+                "recovered": recovered,
+                "failures": failures,
+                "skipped": False,
+                "item_count": len(items),
+                "planned_item_count": planned_placements,
+                "published_item_count": 0,
+                "part_count": 0,
+                "max_part_bytes": max_part_bytes,
+                "headline_fallbacks": int(stats.get("headline_fallbacks") or 0),
+                "part_plans": part_plans,
+                "window_start": window_start,
+                "window_end": window_end,
+                "metadata": metadata,
+                "sections": sections,
+                "run_has_ambiguous_child": False,
+                "aborted": True,
+            }
+        tracker = _RunChildTracker(ledger, run_id)
 
     for key, name, topic_items in sections:
         if abort_run:
@@ -1549,10 +1904,32 @@ async def publish_telegraph_report(
             is_new_page = False
             try:
                 assert effective_client is not None
+                part_target = _part_requirement_target(key, plan.part)
+                part_pair = content_hash_for_version(nodes, version=2)
+                part_hash = ledger_expected_hash(part_pair)
                 if page_path:
+                    if tracker is not None:
+                        active_operation_id = await tracker.begin(
+                            kind="part_content",
+                            target=part_target,
+                            path=page_path,
+                            expected_content_hash=part_hash,
+                        )
                     page = await effective_client.edit_page(
                         path=page_path, title=title, content=nodes
                     )
+                    if tracker is not None and active_operation_id is not None:
+                        try:
+                            await tracker.succeed(active_operation_id, path=page.path or page_path, url=page.url or "")
+                        except Exception as exc:
+                            logger.exception("Could not record part content success in the ledger for slot %s.", label)
+                            failures.append({"scope": "ledger", "topic": key, "part": plan.part, "error": str(exc)})
+                            run_has_ambiguous_child = False
+                            abort_run = True
+                            active_operation_id = None
+                            topic_failed = True
+                            break
+                        active_operation_id = None
                 else:
                     attempt = await _recover_pending_page(
                         effective_client,
@@ -1566,12 +1943,170 @@ async def publish_telegraph_report(
                         expected_layout_hash=part_layout_hash(plan.items),
                     )
                     if attempt and attempt.get("adopted"):
-                        record.update({"path": attempt["path"], "url": attempt["url"]})
-                        record.pop("orphan", None)
-                        recovered += 1
-                        page = await effective_client.edit_page(
-                            path=attempt["path"], title=title, content=nodes
+                        adopted_path = str(attempt.get("path") or "")
+                        adopted_url = str(attempt.get("url") or "")
+                        pending_marker = record.get("pending_create") if isinstance(record, dict) else None
+                        pending_pair = None
+                        if isinstance(pending_marker, dict):
+                            try:
+                                pending_pair = ContentHash.from_stored(
+                                    pending_marker.get("content_hash"),
+                                    pending_marker.get("content_hash_version", MISSING_VERSION),
+                                )
+                            except ContentHashError as exc:
+                                failures.append(
+                                    {
+                                        "scope": "adopted_hash_invalid",
+                                        "topic": key,
+                                        "part": plan.part,
+                                        "error": exc.reason,
+                                    }
+                                )
+                                topic_failed = True
+                                break
+                        if pending_pair is None:
+                            failures.append(
+                                {
+                                    "scope": "adopted_hash_invalid",
+                                    "topic": key,
+                                    "part": plan.part,
+                                    "error": "pending marker missing",
+                                }
+                            )
+                            topic_failed = True
+                            break
+
+                        if pending_pair.version == 2:
+                            candidate_pair = content_hash_for_version(nodes, version=2)
+                        else:
+                            candidate_pair = ContentHash(
+                                value=canonical_content_hash(nodes), version=1
+                            )
+                        if candidate_pair != pending_pair:
+                            failures.append(
+                                {
+                                    "scope": "adopted_content_mismatch",
+                                    "topic": key,
+                                    "part": plan.part,
+                                    "error": "current nodes differ from pending page",
+                                }
+                            )
+                            topic_failed = True
+                            break
+
+                        if tracker is None:
+                            failures.append(
+                                {"scope": "ledger", "topic": key, "part": plan.part, "error": "missing ledger"}
+                            )
+                            topic_failed = True
+                            break
+
+                        active_operation_id = await tracker.begin(
+                            kind="part_content",
+                            target=part_target,
+                            path=adopted_path,
+                            expected_content_hash=ledger_expected_hash(pending_pair),
                         )
+
+                        published_part = {
+                            **record,
+                            "part": plan.part,
+                            "path": adopted_path,
+                            "url": adopted_url or str(record.get("url") or ""),
+                            "item_count": plan.item_count,
+                            "bytes": size,
+                            "content_hash": pending_pair.value,
+                            "content_hash_version": pending_pair.version,
+                        }
+                        published_part.pop("pending_create", None)
+                        published_part.pop("orphan", None)
+
+                        saved_entry_parts = {
+                            k: (copy.deepcopy(v) if isinstance(v, dict) else v)
+                            for k, v in entry_parts.items()
+                        }
+                        saved_pages = copy.deepcopy(pages)
+                        saved_topic_pages = copy.deepcopy(row.topic_pages)
+
+                        entry_parts[plan.part] = published_part
+                        pages[key] = _topic_entry(
+                            name,
+                            entry_parts,
+                            layout=planned_hash,
+                            planned=len(topic_items),
+                            links_complete=False,
+                        )
+                        row.topic_pages = dict(pages)
+                        commit_failed = False
+                        commit_exc = None
+                        if persist:
+                            try:
+                                await session.commit()
+                            except Exception as exc:  # noqa: BLE001
+                                commit_exc = exc
+                                commit_failed = True
+                                await session.rollback()
+
+                        if commit_failed and commit_exc is not None:
+                            entry_parts.clear()
+                            entry_parts.update(saved_entry_parts)
+                            pages.clear()
+                            pages.update(saved_pages)
+                            row.topic_pages = saved_topic_pages
+                            fail_exc = commit_exc
+                            fail_exc.remote_outcome = "not_sent"
+                            try:
+                                await tracker.fail(active_operation_id, fail_exc)
+                            except Exception:
+                                run_has_ambiguous_child = True
+                                abort_run = True
+                                ambiguous_child_operation_id = active_operation_id
+                            failures.append(
+                                {
+                                    "scope": "ledger",
+                                    "topic": key,
+                                    "part": plan.part,
+                                    "error": str(commit_exc),
+                                }
+                            )
+                            active_operation_id = None
+                            topic_failed = True
+                            abort_run = True
+                            break
+
+                        try:
+                            await tracker.succeed(
+                                active_operation_id,
+                                path=str(published_part["path"]),
+                                url=str(published_part["url"]),
+                            )
+                        except Exception as exc:
+                            logger.exception(
+                                "Could not record part content success in the ledger for slot %s.",
+                                label,
+                            )
+                            failures.append(
+                                {"scope": "ledger", "topic": key, "part": plan.part, "error": str(exc)}
+                            )
+                            active_operation_id = None
+                            topic_failed = True
+                            abort_run = True
+                            break
+                        active_operation_id = None
+                        recovered += 1
+                        updated += 1
+                        continue
+                    if attempt and attempt.get("adopted_hash_invalid"):
+                        failures.append(
+                            {
+                                "scope": "adopted_hash_invalid",
+                                "topic": key,
+                                "part": plan.part,
+                                "error": str(attempt.get("adopted_hash_invalid")),
+                            }
+                        )
+                        topic_failed = True
+                        break
                     elif attempt is not None:
                         # Identity could not be proven: record the page as an orphan and
                         # write nothing, so a suspected page is never rewritten and a
@@ -1618,6 +2153,37 @@ async def publish_telegraph_report(
                         topic_failed = True
                         break
                     else:
+                        _existing_pending = record.get("pending_create") if isinstance(record, dict) else None
+                        if isinstance(_existing_pending, dict) and str(_existing_pending.get("remote_outcome") or "") == "unknown":
+                            _orphan = {"path": "", "url": "", "reason": "pending create outcome is unknown", "at": utcnow().isoformat()}
+                            entry_parts[plan.part] = {
+                                **record,
+                                "path": "",
+                                "item_count": plan.item_count,
+                                "bytes": size,
+                                "orphan": _orphan,
+                            }
+                            pages[key] = _topic_entry(
+                                name,
+                                entry_parts,
+                                layout=planned_hash,
+                                planned=len(topic_items),
+                                links_complete=False,
+                            )
+                            row.topic_pages = dict(pages)
+                            if persist:
+                                await session.commit()
+                            failures.append(
+                                {
+                                    "scope": "orphan",
+                                    "topic": key,
+                                    "part": plan.part,
+                                    "path": "",
+                                    "error": _orphan["reason"],
+                                }
+                            )
+                            topic_failed = True
+                            break
                         # Record the intent before the write: if this process dies between
                         # the create and its commit, the next run proves this page's
                         # identity from constraint-free data instead of publishing a
@@ -1634,6 +2200,8 @@ async def publish_telegraph_report(
                                 "part": plan.part,
                                 "item_count": plan.item_count,
                                 "layout_hash": part_layout_hash(plan.items),
+                                "content_hash": part_pair.value,
+                                "content_hash_version": part_pair.version,
                                 "at": utcnow().isoformat(),
                             },
                         }
@@ -1647,8 +2215,27 @@ async def publish_telegraph_report(
                         row.topic_pages = dict(pages)
                         if persist:
                             await session.commit()
+                        if tracker is not None:
+                            active_operation_id = await tracker.begin(
+                                kind="part_content",
+                                target=part_target,
+                                path="",
+                                expected_content_hash=part_hash,
+                            )
                         page = await effective_client.create_page(title=title, content=nodes)
                         is_new_page = True
+                        if tracker is not None and active_operation_id is not None:
+                            try:
+                                await tracker.succeed(active_operation_id, path=page.path, url=page.url)
+                            except Exception as exc:
+                                logger.exception("Could not record part content success in the ledger for slot %s.", label)
+                                failures.append({"scope": "ledger", "topic": key, "part": plan.part, "error": str(exc)})
+                                run_has_ambiguous_child = False
+                                abort_run = True
+                                active_operation_id = None
+                                topic_failed = True
+                                break
+                            active_operation_id = None
             except AmbiguousOrphanError as exc:
                 # Two pages claim the same part: nothing can be proven, so the whole run
                 # stops instead of publishing more pages on top of the ambiguity.
@@ -1658,14 +2245,71 @@ async def publish_telegraph_report(
                 )
                 topic_failed = True
                 abort_run = True
+                run_has_ambiguous_child = True
                 break
+            except OperationLedgerError as exc:
+                if active_operation_id is None:
+                    logger.error(
+                        "Ledger refused the child operation for topic %s part %s in slot %s: %s",
+                        key,
+                        plan.part,
+                        label,
+                        exc,
+                    )
+                    failures.append(
+                        {
+                            "scope": "ledger",
+                            "topic": key,
+                            "part": plan.part,
+                            "error": str(exc),
+                        }
+                    )
+                    topic_failed = True
+                    abort_run = True
+                    run_has_ambiguous_child = False
+                    active_operation_id = None
+                    break
+                raise
             except Exception as exc:  # one bad page must not lose the rest of the report
                 logger.exception(
                     "Telegraph page failed for topic %s part %s in slot %s.", key, plan.part, label
                 )
+                outcome = str(getattr(exc, "remote_outcome", "unknown") or "unknown")
+                if active_operation_id is not None and tracker is not None:
+                    try:
+                        child_outcome = await tracker.fail(active_operation_id, exc)
+                    except Exception:
+                        child_outcome = "unknown"
+                    if child_outcome == "unknown":
+                        run_has_ambiguous_child = True
+                        abort_run = True
+                        ambiguous_child_operation_id = active_operation_id
+                    active_operation_id = None
                 failures.append(
-                    {"scope": "topic", "topic": key, "part": plan.part, "error": str(exc)}
+                    {
+                        "scope": "topic",
+                        "topic": key,
+                        "part": plan.part,
+                        "error": str(exc),
+                        "remote_outcome": outcome,
+                    }
                 )
+                part_record = entry_parts.get(plan.part)
+                pending = part_record.get("pending_create") if isinstance(part_record, dict) else None
+                if isinstance(pending, dict):
+                    pending["remote_outcome"] = outcome
+                    if persist:
+                        await session.rollback()
+                    pages[key] = _topic_entry(
+                        name,
+                        entry_parts,
+                        layout=planned_hash,
+                        planned=len(topic_items),
+                        links_complete=False,
+                    )
+                    row.topic_pages = dict(pages)
+                    if persist:
+                        await session.commit()
                 topic_failed = True
                 break
 
@@ -1676,6 +2320,8 @@ async def publish_telegraph_report(
                 "url": page.url or str(record.get("url") or ""),
                 "item_count": plan.item_count,
                 "bytes": size,
+                "content_hash": part_pair.value,
+                "content_hash_version": part_pair.version,
             }
             published_part.pop("pending_create", None)
             entry_parts[plan.part] = published_part
@@ -1751,9 +2397,39 @@ async def publish_telegraph_report(
                     break
                 try:
                     assert effective_client is not None
+                    _nav_pair = content_hash_for_version(nodes, version=2)
+                    _nav_hash = ledger_expected_hash(_nav_pair)
+                    _nav_op = None
+                    if tracker is not None:
+                        try:
+                            _nav_op = await tracker.begin(
+                                kind="part_navigation",
+                                target=_part_requirement_target(key, plan.part),
+                                path=str(entry_parts[plan.part]["path"]),
+                                expected_content_hash=_nav_hash,
+                            )
+                        except (OperationLedgerError, ScopeBlockedError) as exc:
+                            logger.error("Ledger refused navigation operation for topic %s part %s: %s", key, plan.part, exc)
+                            failures.append({"scope": "ledger", "topic": key, "part": plan.part, "error": str(exc)})
+                            run_has_ambiguous_child = False
+                            abort_run = True
+                            topic_failed = True
+                            break
+                    if abort_run:
+                        break
                     page = await effective_client.edit_page(
                         path=str(entry_parts[plan.part]["path"]), title=title, content=nodes
                     )
+                    if tracker is not None and _nav_op is not None and not abort_run:
+                        try:
+                            await tracker.succeed(_nav_op, path=str(entry_parts[plan.part]["path"]), url=page.url or "")
+                        except Exception as exc:
+                            logger.exception("Could not record navigation success in the ledger for slot %s.", label)
+                            failures.append({"scope": "ledger", "topic": key, "part": plan.part, "error": str(exc)})
+                            run_has_ambiguous_child = False
+                            abort_run = True
+                            topic_failed = True
+                            break
                 except Exception as exc:
                     logger.exception(
                         "Telegraph navigation failed for topic %s part %s in slot %s.",
@@ -1764,12 +2440,23 @@ async def publish_telegraph_report(
                     failures.append(
                         {"scope": "navigation", "topic": key, "part": plan.part, "error": str(exc)}
                     )
+                    if tracker is not None and _nav_op is not None:
+                        try:
+                            _no = await tracker.fail(_nav_op, exc)
+                            if _no == "unknown":
+                                run_has_ambiguous_child = True
+                                abort_run = True
+                                ambiguous_child_operation_id = _nav_op
+                        except Exception:
+                            pass
                     topic_failed = True
                     break
                 entry_parts[plan.part] = {
                     **entry_parts[plan.part],
                     "url": page.url or str(entry_parts[plan.part].get("url") or ""),
                     "bytes": size,
+                    "content_hash": _nav_pair.value,
+                    "content_hash_version": _nav_pair.version,
                 }
             if topic_failed:
                 pages[key] = _topic_entry(
@@ -1803,24 +2490,83 @@ async def publish_telegraph_report(
                 entry_parts.pop(number, None)
                 continue
             stub_title = f"{name} — بخش {fa_number(number)} (ادغام‌شده)"
+            retired_nodes = _retired_part_nodes(
+                len(planned),
+                str(entry_parts.get(1, {}).get("url") or ""),
+                index_url,
+            )
+            _retired_pair = content_hash_for_version(retired_nodes, version=2)
+            retired_hash = ledger_expected_hash(_retired_pair)
+            _retire_target = _part_requirement_target(key, number)
+            _retire_op: str | None = None
+            if tracker is not None:
+                try:
+                    _retire_op = await tracker.begin(
+                        kind="part_retire",
+                        target=_retire_target,
+                        path=stale_path,
+                        expected_content_hash=retired_hash,
+                    )
+                except ScopeBlockedError as exc:
+                    logger.error("Retire blocked by pending operation for topic %s part %s: %s", key, number, exc)
+                    failures.append(
+                        {"scope": "ledger", "topic": key, "part": number, "error": str(exc)}
+                    )
+                    run_has_ambiguous_child = False
+                    abort_run = True
+                    break
+                except OperationLedgerError as exc:
+                    logger.error("Ledger refused retire for topic %s part %s: %s", key, number, exc)
+                    failures.append(
+                        {"scope": "ledger", "topic": key, "part": number, "error": str(exc)}
+                    )
+                    abort_run = True
+                    break
             try:
                 assert effective_client is not None
                 await effective_client.edit_page(
                     path=stale_path,
                     title=stub_title,
-                    content=_retired_part_nodes(
-                        len(planned),
-                        str(entry_parts.get(1, {}).get("url") or ""),
-                        index_url,
-                    ),
+                    content=retired_nodes,
                 )
             except Exception as exc:
                 logger.exception("Could not retire part %s of topic %s.", number, key)
+                outcome = str(getattr(exc, "remote_outcome", "unknown") or "unknown")
+                if _retire_op is not None and tracker is not None:
+                    try:
+                        child_outcome = await tracker.fail(_retire_op, exc)
+                    except Exception:
+                        child_outcome = "unknown"
+                    if child_outcome == "unknown":
+                        run_has_ambiguous_child = True
+                        abort_run = True
+                        ambiguous_child_operation_id = _retire_op
                 failures.append(
-                    {"scope": "retire", "topic": key, "part": number, "error": str(exc)}
+                    {"scope": "retire", "topic": key, "part": number, "error": str(exc), "remote_outcome": outcome}
                 )
+                if abort_run:
+                    break
                 continue
+            if _retire_op is not None and tracker is not None:
+                try:
+                    await tracker.succeed(_retire_op, path=stale_path, url=str(entry_parts[number].get("url") or ""))
+                except Exception as exc:
+                    logger.exception("Could not finish retire operation for topic %s part %s.", number, key)
+                    failures.append(
+                        {"scope": "ledger", "topic": key, "part": number, "error": str(exc)}
+                    )
+                    run_has_ambiguous_child = False
+                    abort_run = True
+                    break
             entry_parts[number] = {**entry_parts[number], "retired": True, "item_count": 0}
+        if abort_run:
+            pages[key] = _topic_entry(
+                name, entry_parts, layout=planned_hash, planned=len(topic_items), links_complete=False
+            )
+            row.topic_pages = dict(pages)
+            if persist:
+                await session.commit()
+            break
 
         pages[key] = _topic_entry(
             name, entry_parts, layout=planned_hash, planned=len(topic_items), links_complete=True
@@ -1842,19 +2588,58 @@ async def publish_telegraph_report(
     else:
         try:
             assert effective_client is not None
-            if index_path:
-                index_page = await effective_client.edit_page(
-                    path=index_path, title=index_title, content=index_nodes
-                )
-            else:
-                index_page = await effective_client.create_page(
-                    title=index_title, content=index_nodes
-                )
-            index_path = index_page.path
-            index_url = index_page.url
+            _idx_pair = content_hash_for_version(index_nodes, version=2)
+            _idx_hash = ledger_expected_hash(_idx_pair)
+            _idx_op = None
+            if tracker is not None:
+                try:
+                    _idx_op = await tracker.begin(
+                        kind="index_content",
+                        target="index",
+                        path=index_path or "",
+                        expected_content_hash=_idx_hash,
+                    )
+                except (OperationLedgerError, ScopeBlockedError) as exc:
+                    logger.error(
+                        "Ledger refused the index operation for slot %s: %s", label, exc
+                    )
+                    failures.append({"scope": "ledger", "error": str(exc)})
+                    run_has_ambiguous_child = False
+                    abort_run = True
+                    _idx_op = None
+            if not abort_run:
+                if index_path:
+                    index_page = await effective_client.edit_page(
+                        path=index_path, title=index_title, content=index_nodes
+                    )
+                else:
+                    index_page = await effective_client.create_page(
+                        title=index_title, content=index_nodes
+                    )
+                index_path = index_page.path
+                index_url = index_page.url
+                if tracker is not None and _idx_op is not None:
+                    try:
+                        await tracker.succeed(_idx_op, path=index_path, url=index_url)
+                    except Exception as exc:
+                        logger.exception(
+                            "Could not record index success in the ledger for slot %s.", label
+                        )
+                        failures.append({"scope": "ledger", "error": str(exc)})
+                        run_has_ambiguous_child = False
+                        abort_run = True
         except Exception as exc:
             logger.exception("Telegraph index page failed for slot %s.", label)
             failures.append({"scope": "index", "error": str(exc)})
+            if tracker is not None and _idx_op is not None:
+                try:
+                    _idx_outcome = await tracker.fail(_idx_op, exc)
+                except Exception:
+                    _idx_outcome = "unknown"
+                if _idx_outcome == "unknown":
+                    run_has_ambiguous_child = True
+                    abort_run = True
+                    ambiguous_child_operation_id = _idx_op
 
     published_placements = sum(
         int(pages.get(key, {}).get("published_item_count") or 0)
@@ -1886,6 +2671,42 @@ async def publish_telegraph_report(
     row.status = status
     row.error_message = json.dumps(failures)[:2000] if failures else None
     row.updated_at = utcnow()
+
+    if ledger is not None and persist and not dry_run:
+        try:
+            if run_has_ambiguous_child:
+                await ledger.fail_run(
+                    run_id,
+                    outcome="unknown",
+                    error_code="ambiguous_outcome",
+                    failure_stage="ambiguous_outcome",
+                    event_id=ambiguous_child_operation_id
+                    or f"{run_id}:ambiguous",
+                )
+            elif failures:
+                await ledger.fail_run(
+                    run_id,
+                    outcome="failed",
+                    error_code="run_incomplete",
+                    failure_stage="confirmed_non_publication",
+                )
+            else:
+                await ledger.finish_run(
+                    run_id,
+                    result_ref=json.dumps(
+                        {
+                            "status": status,
+                            "run_id": run_id,
+                            "index_url": index_url,
+                            "index_path": index_path,
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
+        except Exception as exc:
+            logger.exception("Could not finalize publication run for slot %s.", label)
+            failures.append({"scope": "ledger", "error": str(exc)})
+
     if persist:
         await session.commit()
 
@@ -1928,6 +2749,8 @@ async def publish_telegraph_report(
         "window_end": window_end,
         "metadata": metadata,
         "sections": sections,
+        "run_has_ambiguous_child": run_has_ambiguous_child,
+        "aborted": abort_run,
     }
 
 
@@ -1955,4 +2778,11 @@ async def record_telegram_status(
 
 def notification_ready(result: dict[str, Any]) -> bool:
     """Whether a report has an index page worth notifying Telegram readers about."""
+    if result.get("run_has_ambiguous_child"):
+        return False
+    if result.get("aborted"):
+        return False
+    failures = result.get("failures") or []
+    if any(str(f.get("remote_outcome") or "") == "unknown" for f in failures if isinstance(f, dict)):
+        return False
     return bool(result.get("index_url")) and result.get("status") in _TELEGRAPH_FINAL_STATES

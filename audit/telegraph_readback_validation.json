@@ -1,0 +1,230 @@
+{
+  "status": "VALIDATED",
+  "path": "READBACK-VALIDATION-V3-20270101T081046Z-01-01",
+  "url": "https://telegra.ph/READBACK-VALIDATION-V3-20270101T081046Z-01-01",
+  "title": "READBACK-VALIDATION-V3-20270101T081046Z",
+  "prepared_hash": "sha256v2:c33bfd676d2e515388c0e742be00884f2090d7d3d4902492a2876cbc393a865e",
+  "readback_hash": "sha256v2:c33bfd676d2e515388c0e742be00884f2090d7d3d4902492a2876cbc393a865e",
+  "hashes_equal": true,
+  "verification_status": "VERIFIED_MATCH",
+  "verification_reason": "canonical_hash_equal",
+  "canonical_ok": true,
+  "canonical_error": null,
+  "node_diff": {
+    "prepared_count": 9,
+    "readback_count": 9,
+    "prepared": [
+      {
+        "tag": "h4",
+        "children": [
+          "عنوان آزمایشی اول READBACK-VALIDATION-V3"
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "متن ساده با ایموجی 📡 و unicode: café — naïve"
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "پاراگراف با ",
+          {
+            "tag": "b",
+            "children": [
+              "متن پررنگ"
+            ]
+          },
+          " در میانه."
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "📡 منبع: ",
+          {
+            "tag": "a",
+            "attrs": {
+              "href": "https://example.com/news"
+            },
+            "children": [
+              "مثال"
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "• ",
+          {
+            "tag": "a",
+            "attrs": {
+              "href": "https://example.com/topic"
+            },
+            "children": [
+              {
+                "tag": "b",
+                "children": [
+                  "موضوع لینک‌دار"
+                ]
+              }
+            ]
+          },
+          " — ۳ خبر"
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "بخش ",
+          {
+            "tag": "b",
+            "children": [
+              "بخش ۱"
+            ]
+          },
+          " | ",
+          {
+            "tag": "a",
+            "attrs": {
+              "href": "https://example.com/part2"
+            },
+            "children": [
+              "بخش ۲"
+            ]
+          },
+          " | ",
+          "بخش ۳"
+        ]
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "tag": "h4",
+        "children": [
+          "عنوان آزمایشی دوم — پایان"
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "پاراگراف پایانی."
+        ]
+      }
+    ],
+    "readback": [
+      {
+        "tag": "h4",
+        "attrs": {
+          "id": "عنوان-آزمایشی-اول-READBACK-VALIDATION-V3"
+        },
+        "children": [
+          "عنوان آزمایشی اول READBACK-VALIDATION-V3"
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "متن ساده با ایموجی 📡 و unicode: café — naïve"
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "پاراگراف با ",
+          {
+            "tag": "strong",
+            "children": [
+              "متن پررنگ"
+            ]
+          },
+          " در میانه."
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "📡 منبع: ",
+          {
+            "tag": "a",
+            "attrs": {
+              "href": "https://example.com/news",
+              "target": "_blank"
+            },
+            "children": [
+              "مثال"
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "• ",
+          {
+            "tag": "a",
+            "attrs": {
+              "href": "https://example.com/topic",
+              "target": "_blank"
+            },
+            "children": [
+              {
+                "tag": "strong",
+                "children": [
+                  "موضوع لینک‌دار"
+                ]
+              }
+            ]
+          },
+          " — ۳ خبر"
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "بخش ",
+          {
+            "tag": "strong",
+            "children": [
+              "بخش ۱"
+            ]
+          },
+          " | ",
+          {
+            "tag": "a",
+            "attrs": {
+              "href": "https://example.com/part2",
+              "target": "_blank"
+            },
+            "children": [
+              "بخش ۲"
+            ]
+          },
+          " | بخش ۳"
+        ]
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "tag": "h4",
+        "attrs": {
+          "id": "عنوان-آزمایشی-دوم-—-پایان"
+        },
+        "children": [
+          "عنوان آزمایشی دوم — پایان"
+        ]
+      },
+      {
+        "tag": "p",
+        "children": [
+          "پاراگراف پایانی."
+        ]
+      }
+    ]
+  },
+  "checked_at": "2027-01-01T08:10:59.136481+00:00"
+}

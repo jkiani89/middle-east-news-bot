@@ -275,6 +275,26 @@ async def test_two_walks_that_return_different_pages_are_unproven():
 
 
 @pytest.mark.asyncio
+async def test_two_walks_with_the_same_paths_but_different_titles_are_unproven():
+    """Same paths are not enough: a title change between walks must be caught too."""
+
+    def script(c, walk, offset, limit):
+        pages = [dict(page) for page in c.account]
+        if walk == 2:
+            pages = [{**page, "title": "changed-between-walks"} for page in pages]
+        return pages[offset : offset + limit], len(pages)
+
+    client = _PagedClient(400)
+    client.script = script
+
+    pages, complete = await client.list_pages_until_end()
+
+    assert len(pages) == 400
+    assert complete is False
+    assert client.walks == 2
+
+
+@pytest.mark.asyncio
 async def test_a_second_walk_that_cannot_prove_itself_is_unproven():
     """A proven first walk is not reused when the confirming walk is unproven."""
 

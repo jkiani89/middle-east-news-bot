@@ -23,7 +23,7 @@ SLOT_HOUR = 20
 def _pages(*keys, missing_hash_for=(), missing_url_for=(), missing_path_for=(), bad_part_for=()):
     pages = {}
     for key in keys:
-        parts = [{"part": 1, "path": f"{key}-path", "url": f"https://telegra.ph/{key}", "content_hash": "sha1:abc"}]
+        parts = [{"part": 1, "path": f"{key}-path", "url": f"https://telegra.ph/{key}", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
         if key in missing_hash_for:
             parts[0].pop("content_hash")
         if key in missing_path_for:
@@ -167,7 +167,7 @@ async def test_topic_with_invalid_part_number_is_fail_closed(patched):
 
 @pytest.mark.asyncio
 async def test_no_online_topics_is_fail_closed(patched):
-    patched.get_row.return_value = _row({"ir": {"name_fa": "ir", "url": "", "parts": [{"part": 1, "path": "", "content_hash": "sha1:x"}]}})
+    patched.get_row.return_value = _row({"ir": {"name_fa": "ir", "url": "", "parts": [{"part": 1, "path": "", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}})
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
     assert summary["sufficient"] is False
     assert "no_online_topic_pages" in summary["reasons"]
@@ -197,7 +197,7 @@ async def test_strict_part_number_rejects_non_int(patched):
             "ir": {
                 "name_fa": "ir",
                 "url": "https://telegra.ph/ir",
-                "parts": [{"part": bad, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"}],
+                "parts": [{"part": bad, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
             }
         }
         patched.get_row.return_value = _row(pages)
@@ -213,8 +213,8 @@ async def test_duplicate_part_number_is_fail_closed(patched):
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
             "parts": [
-                {"part": 1, "path": "ir-path-1", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
-                {"part": 1, "path": "ir-path-2", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path-1", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                {"part": 1, "path": "ir-path-2", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
             ],
         }
     }
@@ -231,8 +231,8 @@ async def test_one_healthy_part_does_not_hide_missing_path(patched):
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
             "parts": [
-                {"part": 1, "path": "ir-path-1", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
-                {"part": 2, "path": "", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path-1", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                {"part": 2, "path": "", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
             ],
         }
     }
@@ -248,7 +248,7 @@ async def test_invalid_part_url_is_fail_closed(patched):
         "ir": {
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
-            "parts": [{"part": 1, "path": "ir-path", "url": "not-a-url", "content_hash": "sha1:abc"}],
+            "parts": [{"part": 1, "path": "ir-path", "url": "not-a-url", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
         }
     }
     patched.get_row.return_value = _row(pages)
@@ -263,7 +263,7 @@ async def test_invalid_entry_url_is_fail_closed(patched):
         "ir": {
             "name_fa": "ir",
             "url": "ftp://bad",
-            "parts": [{"part": 1, "path": "ir-path", "url": "ftp://bad", "content_hash": "sha1:abc"}],
+            "parts": [{"part": 1, "path": "ir-path", "url": "ftp://bad", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
         }
     }
     patched.get_row.return_value = _row(pages)
@@ -294,7 +294,7 @@ async def test_raw_parts_none_member_is_fail_closed(patched):
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
             "parts": [
-                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
                 None,
             ],
         }
@@ -312,7 +312,7 @@ async def test_raw_parts_string_member_is_fail_closed(patched):
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
             "parts": [
-                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
                 "not-a-part",
             ],
         }
@@ -329,7 +329,7 @@ async def test_raw_part_invalid_number_string_is_fail_closed(patched):
         "ir": {
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
-            "parts": [{"part": "invalid", "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"}],
+            "parts": [{"part": "invalid", "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
         }
     }
     patched.get_row.return_value = _row(pages)
@@ -375,7 +375,7 @@ async def test_retired_part_invalid_string_is_fail_closed(patched):
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
             "parts": [
-                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
                 {"part": "invalid", "retired": True},
             ],
         }
@@ -393,7 +393,7 @@ async def test_retired_part_invalid_float_is_fail_closed(patched):
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
             "parts": [
-                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
                 {"part": 1.5, "retired": True},
             ],
         }
@@ -411,7 +411,7 @@ async def test_retired_part_without_number_is_allowed(patched):
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
             "parts": [
-                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
                 {"retired": True},
             ],
         }
@@ -429,7 +429,7 @@ async def test_active_valid_with_retired_invalid_is_fail_closed(patched):
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
             "parts": [
-                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
                 {"part": "invalid", "retired": True},
             ],
         }
@@ -447,7 +447,7 @@ async def test_retired_invalid_does_not_crash(patched):
             "name_fa": "ir",
             "url": "https://telegra.ph/ir",
             "parts": [
-                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha1:abc"},
+                {"part": 1, "path": "ir-path", "url": "https://telegra.ph/ir", "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
                 {"part": "invalid", "retired": True},
                 {"part": 1.5, "retired": True},
                 {"retired": True},
@@ -795,8 +795,11 @@ async def test_check_live_same_order_is_sufficient(patched, monkeypatch):
     monkeypatch.setattr(tr, "_canonical_page_content", lambda raw: raw)
 
     summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, True)
-    assert summary["sufficient"] is True
+    assert summary["sufficient"] is False
     assert "live_index_topic_order_mismatch" not in summary["reasons"]
+    assert "live_topic_part_hash_verification_unsupported" in summary["reasons"]
+    assert summary["live_index"]["live_topic_parts_checked"] is False
+    assert summary["live_index"]["live_topic_part_hash_verification"] == "unsupported"
     assert summary["live_index"]["stored_order_from_live_index"] == ["ir", "ye"]
 
 
@@ -852,3 +855,275 @@ def test_main_json_output_contains_claimed_at(monkeypatch, capsys):
     captured = capsys.readouterr().out
     data = json.loads(captured)
     assert data["slot"]["claimed_at"] == claimed.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_topic_with_malformed_content_hash_is_fail_closed(patched):
+    pages = _pages("ir")
+    pages["ir"]["parts"][0]["content_hash"] = "sha1:abc"
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["sufficient"] is False
+    assert "topic_pages_with_invalid_content_hash" in summary["reasons"]
+    assert summary["telegraph"]["topics_with_invalid_content_hash"] == ["ir"]
+    assert summary["telegraph"]["topics_without_content_hash"] == []
+
+
+@pytest.mark.asyncio
+async def test_missing_content_hash_is_distinct_from_malformed(patched):
+    pages = _pages("ir", missing_hash_for={"ir"})
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["telegraph"]["topics_without_content_hash"] == ["ir"]
+    assert summary["telegraph"]["topics_with_invalid_content_hash"] == []
+
+
+@pytest.mark.asyncio
+async def test_mixed_missing_and_malformed_hashes_report_both_categories(patched):
+    pages = {
+        "ir": {
+            "name_fa": "ir",
+            "url": "https://telegra.ph/ir",
+            "parts": [
+                {"part": 1, "path": "ir-1", "url": "https://telegra.ph/ir", "content_hash": "sha1:bad"},
+                {"part": 2, "path": "ir-2", "url": "https://telegra.ph/ir"},
+            ],
+        }
+    }
+    patched.get_row.return_value = _row(pages)
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False)
+    assert summary["telegraph"]["topics_without_content_hash"] == ["ir"]
+    assert summary["telegraph"]["topics_with_invalid_content_hash"] == ["ir"]
+    assert "topic_pages_without_content_hash" in summary["reasons"]
+    assert "topic_pages_with_invalid_content_hash" in summary["reasons"]
+    assert summary["sufficient"] is False
+
+
+# ---------------------------------------------------------------------------
+# 2T.8A live part verification (all clients are in-memory mocks)
+# ---------------------------------------------------------------------------
+
+
+def _live_nodes(text="خبر نخست"):
+    return [
+        {"tag": "p", "children": [text]},
+        {"tag": "h4", "children": ["تیتر خبر"]},
+    ]
+
+
+def _live_pages(path="ir-path", *, nodes=None, content_hash=""):
+    from app.reports.telegraph_content_hash import canonical_content_hash
+
+    if nodes is None:
+        nodes = _live_nodes()
+    part = {
+        "part": 1,
+        "path": path,
+        "url": f"https://telegra.ph/{path}",
+    }
+    if content_hash is not None:
+        part["content_hash"] = content_hash or canonical_content_hash(nodes)
+    entry = {"name_fa": "ir", "url": f"https://telegra.ph/{path}", "parts": [part]}
+    return {"ir": entry}, nodes
+
+
+class _LivePartsClient:
+    def __init__(
+        self,
+        *,
+        listed=None,
+        responses=None,
+        listing_complete=True,
+        listing_error=None,
+        get_errors=None,
+    ):
+        self.listed = listed if listed is not None else [{"path": "ir-path"}]
+        self.responses = responses or {}
+        self.listing_complete = listing_complete
+        self.listing_error = listing_error
+        self.get_errors = get_errors or {}
+        self.read_calls: list[tuple[str, bool]] = []
+
+    async def list_pages_until_end(self):
+        if self.listing_error is not None:
+            raise self.listing_error
+        return self.listed, self.listing_complete
+
+    async def get_page(self, path: str, return_content: bool = False):
+        self.read_calls.append((path, return_content))
+        if path in self.get_errors:
+            raise self.get_errors[path]
+        return self.responses[path]
+
+
+def _install_live_client(monkeypatch, client):
+    import app.reports.telegraph_client as tc
+
+    monkeypatch.setattr(tc, "build_client", lambda: client)
+
+
+@pytest.mark.asyncio
+async def test_verify_live_parts_all_match_is_sufficient_and_timestamped(
+    patched, monkeypatch
+):
+    from app.reports.telegraph_readback import VERIFIED_MATCH
+
+    pages, nodes = _live_pages()
+    patched.get_row.return_value = _row(pages)
+    client = _LivePartsClient(
+        responses={"ir-path": {"path": "ir-path", "content": nodes}}
+    )
+    _install_live_client(monkeypatch, client)
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False, True)
+
+    assert summary["sufficient"] is True
+    assert summary["sufficient_scope"] == "structural_and_live_content"
+    assert summary["live_parts_verified"] is True
+    live = summary["live_parts"]
+    assert live["listing_complete"] is True
+    assert live["all_verified"] is True
+    assert live["checked_at"]
+    part = live["parts"][0]
+    assert part["status"] == VERIFIED_MATCH
+    assert part["reason"] == "canonical_hash_equal"
+    assert part["observed_hash"] == part["expected_hash"]
+    assert part["checked_at"]
+    assert client.read_calls == [("ir-path", True)]
+
+
+@pytest.mark.asyncio
+async def test_verify_live_parts_mismatch_is_not_unknown_or_success(
+    patched, monkeypatch
+):
+    from app.reports.telegraph_readback import VERIFIED_MISMATCH
+
+    pages, nodes = _live_pages()
+    patched.get_row.return_value = _row(pages)
+    changed = _live_nodes("متن تغییر کرده")
+    client = _LivePartsClient(
+        responses={"ir-path": {"path": "ir-path", "content": changed}}
+    )
+    _install_live_client(monkeypatch, client)
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False, True)
+
+    part = summary["live_parts"]["parts"][0]
+    assert part["status"] == VERIFIED_MISMATCH
+    assert part["observed_hash"].startswith("sha256:")
+    assert part["observed_hash"] != part["expected_hash"]
+    assert summary["live_parts_verified"] is False
+    assert summary["sufficient"] is False
+    assert summary["repair_eligible"] is False
+    assert "live_topic_part_hash_mismatch" in summary["reasons"]
+    assert "live_topic_part_hash_unknown" not in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_verify_live_parts_api_error_is_unknown_not_mismatch(
+    patched, monkeypatch
+):
+    from app.reports.telegraph_readback import UNKNOWN
+
+    pages, _nodes = _live_pages()
+    patched.get_row.return_value = _row(pages)
+    client = _LivePartsClient(get_errors={"ir-path": RuntimeError("api down")})
+    _install_live_client(monkeypatch, client)
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False, True)
+
+    part = summary["live_parts"]["parts"][0]
+    assert part["status"] == UNKNOWN
+    assert part["reason"].startswith("readback_failed:")
+    assert part["observed_hash"] == ""
+    assert summary["live_parts_verified"] is False
+    assert summary["sufficient"] is False
+    assert "live_topic_part_hash_unknown" in summary["reasons"]
+    assert "live_topic_part_hash_mismatch" not in summary["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_verify_live_parts_incomplete_listing_is_unknown_and_not_read(
+    patched, monkeypatch
+):
+    from app.reports.telegraph_readback import UNKNOWN
+
+    pages, _nodes = _live_pages()
+    patched.get_row.return_value = _row(pages)
+    client = _LivePartsClient(listing_complete=False)
+    _install_live_client(monkeypatch, client)
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False, True)
+
+    assert client.read_calls == []
+    live = summary["live_parts"]
+    assert live["listing_complete"] is False
+    assert live["all_verified"] is False
+    assert live["parts"][0]["status"] == UNKNOWN
+    assert live["parts"][0]["reason"] == "listing_incomplete"
+    assert summary["live_parts_verified"] is False
+    assert summary["sufficient"] is False
+    assert "live_topic_part_hash_verification_incomplete" in summary["reasons"]
+    assert "live_topic_part_hash_mismatch" not in summary["reasons"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored_hash", "expected_status", "expected_reason"),
+    [
+        (None, "UNSUPPORTED", "missing_expected_hash"),
+        ("sha1:bad", "UNKNOWN", "invalid_expected_hash"),
+    ],
+)
+async def test_verify_live_parts_missing_or_malformed_hash_never_fakes_a_hash(
+    patched, monkeypatch, stored_hash, expected_status, expected_reason
+):
+    from app.reports.telegraph_readback import UNKNOWN, UNSUPPORTED
+
+    statuses = {"UNKNOWN": UNKNOWN, "UNSUPPORTED": UNSUPPORTED}
+    pages, nodes = _live_pages(content_hash=stored_hash)
+    patched.get_row.return_value = _row(pages)
+    client = _LivePartsClient(
+        responses={"ir-path": {"path": "ir-path", "content": nodes}}
+    )
+    _install_live_client(monkeypatch, client)
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False, True)
+
+    part = summary["live_parts"]["parts"][0]
+    assert part["status"] == statuses[expected_status]
+    assert part["reason"] == expected_reason
+    assert part["observed_hash"] == ""
+    assert summary["live_parts_verified"] is False
+    assert summary["sufficient"] is False
+
+
+@pytest.mark.asyncio
+async def test_verify_live_parts_html_readback_is_unsupported(patched, monkeypatch):
+    from app.reports.telegraph_readback import UNSUPPORTED
+
+    pages, _nodes = _live_pages()
+    patched.get_row.return_value = _row(pages)
+    client = _LivePartsClient(
+        responses={"ir-path": {"path": "ir-path", "content": "<p>HTML</p>"}}
+    )
+    _install_live_client(monkeypatch, client)
+
+    summary = await audit_module._audit(REPORT_DATE, SLOT_HOUR, False, True)
+
+    part = summary["live_parts"]["parts"][0]
+    assert part["status"] == UNSUPPORTED
+    assert part["reason"] == "html_readback_unsupported"
+    assert summary["live_parts_verified"] is False
+    assert "live_topic_part_hash_unsupported" in summary["reasons"]
+    assert "live_topic_part_hash_mismatch" not in summary["reasons"]
+
+
+def test_main_passes_verify_live_parts_flag(monkeypatch):
+    mocked = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(audit_module, "audit", mocked)
+    rc = audit_module.main(
+        ["--report-date", "2026-12-28", "--slot-hour", "20", "--verify-live-parts"]
+    )
+    assert rc == 0
+    assert mocked.await_args.args[3] is True

@@ -15,11 +15,17 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
 from app.config import settings
+from app.reports.telegraph_content_hash import (
+    ContentTooLargeError,
+    PreparedContent,
+    prepare_telegraph_content,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +43,25 @@ _SHORT_NAME_RE = re.compile(r"[^A-Za-z0-9_]")
 
 class TelegraphError(RuntimeError):
     """Any failure talking to the Telegraph API."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        category: str = "unknown",
+        method: str = "",
+        status_code: int | None = None,
+        remote_outcome: str = "unknown",
+        retryable: bool = False,
+        timestamp: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.category = category
+        self.method = method
+        self.status_code = status_code
+        self.remote_outcome = remote_outcome
+        self.retryable = retryable
+        self.timestamp = timestamp or datetime.now(UTC).isoformat()
 
 
 class TelegraphContentTooLargeError(TelegraphError):
@@ -68,6 +93,7 @@ class TelegraphPage:
     path: str
     url: str
     title: str
+    remote_outcome: str = "confirmed"
 
 
 def _truncate(value: str, limit: int) -> str:
@@ -89,7 +115,7 @@ def measure_content(nodes: list[dict[str, Any]]) -> int:
     return len(json.dumps([node for node in nodes if node], ensure_ascii=False).encode("utf-8"))
 
 
-def build_content(nodes: list[dict[str, Any]]) -> str:
+def build_content(nodes: PreparedContent | list[dict[str, Any]]) -> str:
     """Serialise node content verbatim and refuse an oversized page.
 
     There is no trimming here on purpose: every news block carries its title, summary,
@@ -98,12 +124,19 @@ def build_content(nodes: list[dict[str, Any]]) -> str:
     (:mod:`app.reports.telegraph_pagination`) and this function is the last guard that
     turns an unsplittable page into a visible failure.
     """
-    kept = [node for node in nodes if node]
-    serialised = json.dumps(kept, ensure_ascii=False)
-    size = len(serialised.encode("utf-8"))
-    if size > MAX_CONTENT_BYTES:
-        raise TelegraphContentTooLargeError(size, MAX_CONTENT_BYTES)
-    return serialised
+    if isinstance(nodes, PreparedContent):
+        return nodes.wire_json
+    try:
+        prepared = prepare_telegraph_content(nodes, max_bytes=MAX_CONTENT_BYTES)
+    except ContentTooLargeError as exc:
+        raise TelegraphContentTooLargeError(exc.size, exc.limit, detail=exc.detail) from exc
+    return prepared.wire_json
+
+
+def _prepared_wire_json(content: PreparedContent | list[dict[str, Any]]) -> str:
+    if isinstance(content, PreparedContent):
+        return content.wire_json
+    return build_content(content)
 
 
 class TelegraphClient:
@@ -116,97 +149,189 @@ class TelegraphClient:
         author_url: str | None = None,
         api_base: str | None = None,
         timeout: float | None = None,
+        allow_account_creation: bool = True,
     ) -> None:
         self.access_token = (access_token if access_token is not None else settings.telegraph_access_token) or ""
+        # Real publication passes False: a throwaway account cannot edit earlier
+        # pages, so a missing durable token must fail instead of creating one.
+        self.allow_account_creation = allow_account_creation
         self.author_name = author_name or settings.telegraph_author_name or ""
         self.author_url = author_url if author_url is not None else settings.telegraph_author_url or ""
         self.api_base = (api_base or settings.telegraph_api_base or "https://api.telegra.ph").rstrip("/")
         self.timeout = float(timeout if timeout is not None else settings.telegraph_timeout_seconds)
+        # After an ambiguous createAccount outcome, this client must never create another
+        # account automatically (or on a direct second call) during the same run.
+        self._account_creation_unknown = False
+
+    @staticmethod
+    def _side_effecting(method: str) -> bool:
+        return method in {"createPage", "editPage", "createAccount"}
 
     async def _call(self, method: str, **params: Any) -> Any:
         payload = {key: value for key, value in params.items() if value is not None}
         url = f"{self.api_base}/{method}"
+        side_effecting = self._side_effecting(method)
+        read_outcome = "unknown" if side_effecting else "not_applicable"
+        response = None
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.post(url, json=payload)
                 response.raise_for_status()
                 body = response.json()
+        except httpx.TimeoutException as exc:
+            raise TelegraphError(
+                f"Telegraph {method} request failed: {exc}",
+                category="timeout",
+                method=method,
+                remote_outcome=read_outcome,
+                retryable=True,
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            raise TelegraphError(
+                f"Telegraph {method} request failed: {exc}",
+                category="http_status",
+                method=method,
+                status_code=status_code,
+                remote_outcome=read_outcome,
+                retryable=bool(status_code and status_code >= 500),
+            ) from exc
         except httpx.HTTPError as exc:
-            raise TelegraphError(f"Telegraph {method} request failed: {exc}") from exc
+            # A connection error alone does not prove the request was never transmitted.
+            raise TelegraphError(
+                f"Telegraph {method} request failed: {exc}",
+                category="connection",
+                method=method,
+                remote_outcome=read_outcome,
+                retryable=True,
+            ) from exc
         except ValueError as exc:
-            raise TelegraphError(f"Telegraph {method} returned a non-JSON body") from exc
+            raise TelegraphError(
+                f"Telegraph {method} returned a non-JSON body",
+                category="invalid_json",
+                method=method,
+                status_code=response.status_code if response is not None else None,
+                remote_outcome=read_outcome,
+                retryable=False,
+            ) from exc
 
         if not isinstance(body, dict) or not body.get("ok"):
             error = body.get("error") if isinstance(body, dict) else body
-            raise TelegraphError(f"Telegraph {method} rejected the request: {error}")
+            raise TelegraphError(
+                f"Telegraph {method} rejected the request: {error}",
+                category="api_rejected",
+                method=method,
+                status_code=response.status_code if response is not None else None,
+                remote_outcome=read_outcome,
+                retryable=False,
+            )
         return body.get("result")
 
     async def create_account(self, short_name: str | None = None) -> str:
         """Create a Telegraph account and remember its token for this client."""
-        result = await self._call(
-            "createAccount",
-            short_name=author_short_name(short_name),
-            author_name=self.author_name or None,
-            author_url=self.author_url or None,
-        )
-        token = (result or {}).get("access_token") if isinstance(result, dict) else None
-        if not token:
-            raise TelegraphError("Telegraph createAccount returned no access_token")
-        self.access_token = str(token)
+        if not self.allow_account_creation:
+            raise TelegraphNotConfiguredError(
+                "TELEGRAPH_ACCESS_TOKEN is required; ephemeral account creation is disabled",
+                category="config",
+                method="createAccount",
+                remote_outcome="confirmed",
+            )
+        if self._account_creation_unknown:
+            raise TelegraphError(
+                "Telegraph createAccount outcome is unknown; refusing to create another account",
+                category="account_creation_unknown",
+                method="createAccount",
+                remote_outcome="unknown",
+                retryable=False,
+            )
+        try:
+            result = await self._call(
+                "createAccount",
+                short_name=author_short_name(short_name),
+                author_name=self.author_name or None,
+                author_url=self.author_url or None,
+            )
+        except TelegraphError as exc:
+            if getattr(exc, "remote_outcome", "unknown") == "unknown":
+                self._account_creation_unknown = True
+            raise
+        token = result.get("access_token") if isinstance(result, dict) else None
+        if not isinstance(token, str) or not token.strip():
+            self._account_creation_unknown = True
+            raise TelegraphError(
+                "Telegraph createAccount returned no access_token",
+                category="invalid_response",
+                method="createAccount",
+                remote_outcome="unknown",
+                retryable=False,
+            )
+        self.access_token = token.strip()
         logger.warning(
-            "Created a temporary Telegraph account. Persist TELEGRAPH_ACCESS_TOKEN=%s to stop "
-            "creating a new account on every run; pages made by a throwaway account cannot be "
-            "edited later.",
-            self.access_token,
+            "Created a temporary Telegraph account. Persist TELEGRAPH_ACCESS_TOKEN in the "
+            "environment to stop creating a new account on every run; pages made by a "
+            "throwaway account cannot be edited later."
         )
         return self.access_token
 
     async def ensure_token(self) -> str:
         if self.access_token:
             return self.access_token
+        if not self.allow_account_creation:
+            raise TelegraphNotConfiguredError(
+                "TELEGRAPH_ACCESS_TOKEN is required; ephemeral account creation is disabled",
+                category="config",
+                method="createAccount",
+                remote_outcome="confirmed",
+            )
+        if self._account_creation_unknown:
+            raise TelegraphError(
+                "Telegraph createAccount outcome is unknown; refusing to create another account",
+                category="account_creation_unknown",
+                method="createAccount",
+                remote_outcome="unknown",
+                retryable=False,
+            )
         return await self.create_account()
 
     async def create_page(
         self,
         title: str,
-        content: list[dict[str, Any]],
+        content: PreparedContent | list[dict[str, Any]],
         author_name: str | None = None,
         author_url: str | None = None,
     ) -> TelegraphPage:
         token = await self.ensure_token()
+        wire_json = _prepared_wire_json(content)
         result = await self._call(
             "createPage",
             access_token=token,
             title=_truncate(title, MAX_TITLE_CHARS),
             author_name=author_name or self.author_name or None,
             author_url=author_url or self.author_url or None,
-            content=build_content(content),
+            content=wire_json,
             return_content=False,
         )
-        return _page_from_result(result, title)
+        return _page_from_result(result, title, method="createPage", require_path=True)
 
     async def edit_page(
         self,
         path: str,
         title: str,
-        content: list[dict[str, Any]],
+        content: PreparedContent | list[dict[str, Any]],
         author_name: str | None = None,
     ) -> TelegraphPage:
         token = await self.ensure_token()
+        wire_json = _prepared_wire_json(content)
         result = await self._call(
             "editPage",
             access_token=token,
             path=path,
             title=_truncate(title, MAX_TITLE_CHARS),
             author_name=author_name or self.author_name or None,
-            content=build_content(content),
+            content=wire_json,
             return_content=False,
         )
-        page = _page_from_result(result, title)
-        # editPage may omit the path/url when only the title changed; keep the caller's path.
-        if not page.path:
-            return TelegraphPage(path=path, url=page.url, title=page.title)
-        return page
+        return _edit_page_from_result(result, path=path, title=title)
 
     async def get_page(self, path: str, return_content: bool = False) -> dict[str, Any]:
         result = await self._call(
@@ -307,6 +432,7 @@ class TelegraphClient:
         ``complete`` is False for every unproven case (missing or changing
         ``total_count``, a repeated path, the safety valve, differing walks, a failure of
         the second walk); the caller then refuses to publish on an unproven absence.
+        The two walks must agree on every page's path AND title, not only the path set.
         """
         first_pages, first_total, first_proven = await self._walk_page_list()
         if not first_proven:
@@ -332,11 +458,16 @@ class TelegraphClient:
                 second_total,
             )
             return first_pages, False
-        first_paths = {str(page.get("path") or "") for page in first_pages}
-        second_paths = {str(page.get("path") or "") for page in second_pages}
-        if first_paths != second_paths:
+        def _page_identity(pages: list[dict[str, Any]]) -> list[tuple[str, str]]:
+            return sorted(
+                (str(page.get("path") or ""), str(page.get("title") or ""))
+                for page in pages
+            )
+
+        if _page_identity(first_pages) != _page_identity(second_pages):
             logger.warning(
-                "The two getPageList walks returned different pages; the listing is unproven."
+                "The two getPageList walks returned different pages or titles; "
+                "the listing is unproven."
             )
             return first_pages, False
         return first_pages, True
@@ -366,12 +497,74 @@ class TelegraphClient:
         return pages
 
 
-def _page_from_result(result: Any, fallback_title: str) -> TelegraphPage:
+def _page_from_result(
+    result: Any,
+    fallback_title: str,
+    *,
+    method: str = "createPage",
+    require_path: bool = False,
+) -> TelegraphPage:
     if not isinstance(result, dict):
-        raise TelegraphError("Telegraph returned an unexpected page payload")
-    path = str(result.get("path") or "")
+        raise TelegraphError(
+            "Telegraph returned an unexpected page payload",
+            category="invalid_response",
+            method=method,
+            remote_outcome="unknown",
+            retryable=False,
+        )
+    path = str(result.get("path") or "").strip()
+    if require_path and not path:
+        raise TelegraphError(
+            "Telegraph createPage returned no page path",
+            category="invalid_response",
+            method=method,
+            remote_outcome="unknown",
+            retryable=False,
+        )
     url = str(result.get("url") or (f"https://telegra.ph/{path}" if path else ""))
-    return TelegraphPage(path=path, url=url, title=str(result.get("title") or fallback_title))
+    title = str(result.get("title") or fallback_title)
+    outcome = "confirmed_created" if require_path else "confirmed_updated"
+    return TelegraphPage(path=path, url=url, title=title, remote_outcome=outcome)
+
+
+def _edit_page_from_result(result: Any, *, path: str, title: str) -> TelegraphPage:
+    """Validate editPage success from raw API fields, never from local fallbacks."""
+    if not isinstance(result, dict):
+        raise TelegraphError(
+            "Telegraph editPage returned an unexpected page payload",
+            category="invalid_response",
+            method="editPage",
+            remote_outcome="unknown",
+            retryable=False,
+        )
+    raw_path = str(result.get("path") or "").strip()
+    raw_url = str(result.get("url") or "").strip()
+    raw_title = str(result.get("title") or "").strip()
+    if not (raw_path or raw_url or raw_title):
+        raise TelegraphError(
+            "Telegraph editPage returned no page identity evidence",
+            category="invalid_response",
+            method="editPage",
+            remote_outcome="unknown",
+            retryable=False,
+        )
+    if raw_path and raw_path != path:
+        raise TelegraphError(
+            "Telegraph editPage returned a different page path",
+            category="invalid_response",
+            method="editPage",
+            remote_outcome="unknown",
+            retryable=False,
+        )
+    final_path = raw_path or path
+    final_url = raw_url or f"https://telegra.ph/{final_path}"
+    final_title = raw_title or title
+    return TelegraphPage(
+        path=final_path,
+        url=final_url,
+        title=final_title,
+        remote_outcome="confirmed_updated",
+    )
 
 
 def build_client() -> TelegraphClient | None:

@@ -41,12 +41,14 @@ from app.reports.daily_report import (
     mark_slot_telegraph,
     release_slot,
     report_slot_hours,
+    report_window,
     slot_candidates,
     slot_label,
     slot_report_date,
     slot_status,
 )
 from app.reports.persian_dates import format_jalali_long
+from app.reports.queue_drain import wait_for_queue_drain
 from app.reports.telegraph_report import (
     TELEGRAM_FAILED,
     TELEGRAM_PENDING,
@@ -398,6 +400,22 @@ async def publish_slot_briefing(
             "error": None,
         }
 
+    # Queue-drain gate: do not silently publish an incomplete report.
+    # Fail-closed: an eval error is treated as "not drained".
+    _rd, _ws, _we = report_window(rep_date, slot_hour)
+    _drained, _qd_inputs, _qd_reason = await wait_for_queue_drain(
+        session, _ws, _we, rep_date, slot_hour,
+        max_wait_seconds=getattr(settings, "queue_drain_max_wait_seconds", 120),
+        poll_interval=30,
+    )
+    queue_drain_complete = bool(_drained)
+    queue_drain_reason = _qd_reason
+    if not queue_drain_complete:
+        logger.warning(
+            "Queue not drained for briefing %s of %s before finalization: %s",
+            label, rep_date, queue_drain_reason,
+        )
+
     rep_date, sections, text, metadata = await generate_slot_bulletins(
         report_date=rep_date, slot_hour=slot_hour
     )
@@ -419,8 +437,11 @@ async def publish_slot_briefing(
     # Another run may be delivering this slot right now. The claim is written before the
     # first external call, so it also covers a run that died mid-delivery: after the
     # timeout the next run is allowed to retry instead of the slot being stuck forever.
+    _fence_token = None
     if not dry_run and not force:
         outcome = await claim_slot(session, rep_date, slot_hour)
+        if outcome == SLOT_CLAIMED:
+            _fence_token = (await slot_status(session, rep_date, slot_hour) or {}).get("claimed_at")
         if outcome == SLOT_PUBLISHED:
             logger.info("Briefing %s for %s was delivered by another run; skipping.", label, rep_date)
             return {
@@ -445,7 +466,30 @@ async def publish_slot_briefing(
                 "error": None,
             }
 
+    metadata["queue_drain_complete"] = queue_drain_complete
+    metadata["queue_drain_reason"] = queue_drain_reason
+    if _qd_inputs is not None:
+        metadata["queue_drain_parked_recoverable"] = getattr(
+            _qd_inputs, "parked_recoverable", 0
+        )
+        metadata["queue_drain_parked_terminal"] = getattr(
+            _qd_inputs, "parked_terminal", 0
+        )
     content_quality = metadata.get("content_quality", "real")
+
+    # Fencing: if another run stole the claim (timeout expired), abort before any
+    # external write, so two workers never publish the same slot.
+    if _fence_token is not None:
+        _cur = await slot_status(session, rep_date, slot_hour) or {}
+        if _cur.get("claimed_at") != _fence_token:
+            logger.warning("Claim lost for %s of %s before Telegraph; aborting.", label, rep_date)
+            return {
+                "messages": 0,
+                "telegram_status": "claim_lost",
+                "telegraph_status": None,
+                "skipped": "claim_lost",
+                "error": "claim stolen",
+            }
 
     # 1) Telegraph: the full report lives here. Failure here is recorded, never masked by
     #    a successful Telegram send.
@@ -458,6 +502,7 @@ async def publish_slot_briefing(
             dry_run=dry_run,
             force=force,
             persist=not dry_run,
+            ledger_factory=SessionLocal if not dry_run else None,
         )
     except Exception as exc:
         logger.exception("Telegraph publication failed for briefing %s of %s.", label, rep_date)
@@ -524,30 +569,38 @@ async def publish_slot_briefing(
         error = f"report index unavailable (telegraph status: {telegraph_status})"
         logger.error("Skipping the Telegram notification for %s of %s: %s", label, rep_date, error)
     else:
-        try:
-            sent = await publish_report(
-                report_date=rep_date,
-                items=items,
-                content_quality=content_quality,
-                report_text=report_text,
-                bot=bot,
-                dry_run=dry_run,
-                persist=False,
-                # The admin already receives the dedicated full report below; skip the
-                # generic operational summary so it is never sent twice.
-                send_admin_summary=False,
-            )
-            message_ids = [entry["message_id"] for entry in sent if entry.get("message_id")]
-            messages = len(sent)
-            telegram_status = TELEGRAM_SENT
-        except MockPublishRefusedError as exc:
+        _claim_lost = False
+        if _fence_token is not None:
+            _cur = await slot_status(session, rep_date, slot_hour) or {}
+            if _cur.get("claimed_at") != _fence_token:
+                logger.warning("Claim lost for %s of %s before Telegram; aborting.", label, rep_date)
+                _claim_lost = True
+        if _claim_lost:
             telegram_status = TELEGRAM_FAILED
-            error = str(exc)
-            logger.warning("Telegram notification refused for %s of %s: %s", label, rep_date, exc)
-        except Exception as exc:
-            logger.exception("Telegram notification failed for %s of %s.", label, rep_date)
-            telegram_status = TELEGRAM_FAILED
-            error = str(exc)
+            error = "claim stolen"
+        else:
+            try:
+                sent = await publish_report(
+                    report_date=rep_date,
+                    items=items,
+                    content_quality=content_quality,
+                    report_text=report_text,
+                    bot=bot,
+                    dry_run=dry_run,
+                    persist=False,
+                    send_admin_summary=False,
+                )
+                message_ids = [entry["message_id"] for entry in sent if entry.get("message_id")]
+                messages = len(sent)
+                telegram_status = TELEGRAM_SENT
+            except MockPublishRefusedError as exc:
+                telegram_status = TELEGRAM_FAILED
+                error = str(exc)
+                logger.warning("Telegram notification refused for %s of %s: %s", label, rep_date, exc)
+            except Exception as exc:
+                logger.exception("Telegram notification failed for %s of %s.", label, rep_date)
+                telegram_status = TELEGRAM_FAILED
+                error = str(exc)
 
     # Fail-safe admin delivery: this runs after the public send and is fully isolated, so
     # any admin error can never prevent or undo the public channel delivery.
@@ -594,14 +647,23 @@ async def publish_slot_briefing(
     )
 
     if telegram_status == TELEGRAM_SENT:
-        await record_telegram_status(
-            session,
-            rep_date,
-            slot_hour,
-            TELEGRAM_SENT,
-            message_ids[0] if message_ids else None,
-        )
-        await mark_slot_published(session, rep_date, slot_hour, message_ids)
+        # Re-check ownership before recording delivery: if the claim was stolen
+        # mid-flight, do not mark this run as the publisher.
+        _still_owner = True
+        if _fence_token is not None:
+            _cur = await slot_status(session, rep_date, slot_hour) or {}
+            _still_owner = _cur.get("claimed_at") == _fence_token
+        if _still_owner:
+            await record_telegram_status(
+                session,
+                rep_date,
+                slot_hour,
+                TELEGRAM_SENT,
+                message_ids[0] if message_ids else None,
+            )
+            await mark_slot_published(session, rep_date, slot_hour, message_ids)
+        else:
+            logger.warning("Claim lost after Telegram send for %s of %s; not marking published.", label, rep_date)
     else:
         await record_telegram_status(
             session, rep_date, slot_hour, TELEGRAM_FAILED, None, error

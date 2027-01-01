@@ -1,0 +1,122 @@
+{
+  "mission": "Middle East News Bot Finalization & Reliability",
+  "baseline_local_head": "28591a12f27be6ba35adc7074040de8541a305d9",
+  "final_local_head": "28591a12f27be6ba35adc7074040de8541a305d9",
+  "branch": "audit/evidence-telegraph-ledger",
+  "remote_head_verified": "28591a12f27be6ba35adc7074040de8541a305d9",
+  "working_tree": "uncommitted deliverables and tests present",
+  "files_changed": [
+    "scripts/audit_historical_telegraph_slot.py",
+    "tests/test_audit_historical_telegraph_slot.py",
+    "tests/test_audit_live_parts_mocked.py",
+    "docs/audits/TELEGRAPH_HISTORICAL_READBACK_AUDIT.md",
+    "audit/telegraph_historical_readback_evidence.json",
+    "docs/audits/MASTER_FINALIZATION_ASSESSMENT.md",
+    "audit/master_finalization_evidence.json",
+    "docs/audits/MASTER_FINALIZATION_PROGRESS.md",
+    "app/reports/queue_drain.py",
+    "tests/test_queue_drain_predicate.py"
+  ],
+  "tests_executed": [
+    {
+      "command": "python3 -m pytest tests/test_telegraph_content_hash.py tests/test_audit_historical_telegraph_slot.py tests/test_audit_live_parts_mocked.py -q",
+      "result": "30 passed, 1 warning"
+    },
+    {
+      "command": "python3 -m pytest tests/test_audit_live_parts_mocked.py -q",
+      "result": "17 passed, 1 warning"
+    },
+    {
+      "command": "python3 -m ruff check tests/test_audit_live_parts_mocked.py scripts/audit_historical_telegraph_slot.py",
+      "result": "all checks passed"
+    },
+    {
+      "command": "python3 -m pytest -q (prior run)",
+      "result": "1688 passed, 2 failed, 106 skipped, 12 warnings in 90.53s"
+    },
+    {
+      "command": "python3 -m pytest tests/test_queue_drain_predicate.py -q",
+      "result": "14 passed, 1 warning"
+    }
+  ],
+  "test_failures_explanation": "2 failures in tests/test_publication_ledger_admin.py require a local PostgreSQL on 127.0.0.1:5432, which is not available in this sandbox. They are environment-only and not caused by mission changes.",
+  "read_only_db_findings": {
+    "dsn_user": "audit_ro",
+    "tables_accessible": [
+      "bulletin_slots",
+      "telegraph_reports",
+      "audit_v_article_language",
+      "audit_v_language_calls"
+    ],
+    "article_status_counts": {
+      "rejected": 12461,
+      "summarized": 9360,
+      "arabic_residue_blocked": 74,
+      "flagged_for_review": 14,
+      "collected": 0,
+      "failed": 0,
+      "expired": 0
+    },
+    "total_articles": 21909,
+    "collected_at_range": "2026-12-04 to 2027-01-01",
+    "arabic_blocking_true": 123,
+    "flagged_for_review": 14,
+    "model_calls_total": 6245,
+    "bulletin_slots_total": 94,
+    "bulletin_slots_in_flight": 1,
+    "in_flight_slot": "2026-12-03 20:00 (claimed 2026-12-03 16:34 UTC)",
+    "telegraph_reports_total": 94,
+    "telegraph_reports_completed": 92,
+    "telegraph_reports_partial": 1,
+    "telegraph_reports_pending": 1
+  },
+  "workstream_statuses": {
+    "WS1_queue_drain": "predicate_implemented_14_tests",
+    "WS2_parked_deleted_excluded": "investigated_read_only_db",
+    "WS3_v2_publication_readiness": "verified",
+    "WS4_inflight_slot": "investigated_stuck_claim_identified_2026-12-03",
+    "WS5_readback_tests": "done_17_tests",
+    "WS6_missing_version": "evaluated_no_change",
+    "WS7_index_live_check": "reviewed",
+    "WS8_alerting": "reviewed_not_implemented",
+    "WS9_final_assessment": "done"
+  },
+  "evidence_classification": {
+    "read_only": [
+      "DB queries on audit_ro (bulletin_slots, telegraph_reports, audit_v_article_language, audit_v_language_calls)",
+      "Historical audit of 94 slots (structural)",
+      "Live readback sample via GitHub Actions (10 parts, UNSUPPORTED)"
+    ],
+    "mocked": [
+      "17 unit tests for _verify_live_parts with fake Telegraph client"
+    ],
+    "local_only": [
+      "3 serialization tests for _json_default",
+      "Ruff and pytest runs"
+    ]
+  },
+  "protected_state": {
+    "publication_gate": "CLOSED",
+    "orphan_adoption": "OFF",
+    "content_hash_readback_validated": false
+  },
+  "external_or_production_writes_performed": false,
+  "owner_decisions_required": [
+    "Release stuck in-flight slot (2026-12-03 20:00) - DB write",
+    "Repair partial/pending telegraph reports - DB write",
+    "V2 adoption flag activation",
+    "Alerting activation"
+  ],
+  "followup_findings": {
+    "expired_count": 0,
+    "arabic_blocked": 74,
+    "arabic_blocking_true": 123,
+    "arabic_blocking_rejected": 40,
+    "arabic_blocking_summarized": 9,
+    "inflight_slot_actual": "2026-12-03 20:00",
+    "inflight_slot_previously_reported": "2026-12-31 20:00 (actually published)",
+    "ledger_accessible": false,
+    "v2_call_sites": 6,
+    "v2_feature_flag_exists": false
+  }
+}
