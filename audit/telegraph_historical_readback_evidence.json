@@ -51,6 +51,22 @@
     "in_flight": 1
   },
   "live_check_performed": false,
+  "live_readback_sample_performed": true,
+  "live_readback_sample": {
+    "report_date": "2026-12-20",
+    "slot_hour": 20,
+    "method": "GitHub Actions read-only run, --verify-live-parts (slot sample)",
+    "parts_checked": 10,
+    "status_counts": {
+      "VERIFIED_MATCH": 0,
+      "VERIFIED_MISMATCH": 0,
+      "UNKNOWN": 0,
+      "UNSUPPORTED": 10
+    },
+    "listing_complete": true,
+    "live_parts_verified": false,
+    "reason": "topic_pages_without_content_hash (all historical parts are V1 without content_hash)"
+  },
   "telegraph_mutations_performed": false,
   "telegraph_row_present_interpretation": "all 94 slots had a Telegraph row; no absence case",
   "protected_state": {

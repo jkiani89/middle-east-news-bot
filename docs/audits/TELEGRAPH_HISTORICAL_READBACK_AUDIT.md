@@ -8,7 +8,7 @@
 
 - Script: `scripts/audit_historical_telegraph_slot.py`
 - Command: `python3 scripts/audit_historical_telegraph_slot.py --report-date <date> --slot-hour <8|20>` (run for all 94 stored slots, 2026-11-15 to 2027-01-01).
-- Live flags (`--check-live`, `--verify-live-parts`): not run. `TELEGRAPH_ACCESS_TOKEN` is not configured, and these flags contact the Telegraph API.
+- Live flags (`--check-live`, `--verify-live-parts`): the 94-slot structural audit did not run them. A separate read-only sample run later executed `--verify-live-parts` via GitHub Actions (slot 2026-12-20 20:00) using the repository secret `TELEGRAPH_ACCESS_TOKEN`.
 - Database: read-only connection verified with `SET TRANSACTION READ ONLY` (audit_ro user on Aiven PostgreSQL).
 - Read-only was established for every slot.
 
@@ -55,13 +55,23 @@ Structural audit passed for 94 slots. All stored Telegraph topic parts are V1 (n
 - Historical data is entirely V1. No V2 hashes exist yet, which is expected because V2 adoption has not been enabled.
 - No malformed or invalid content hashes were found.
 - One slot (2026-12-31 20:00) is `in_flight` with missing index path/URLs; this is a data-quality issue, not a hash issue.
-- Live Telegraph readback (`--check-live`, `--verify-live-parts`) was not run. `TELEGRAPH_ACCESS_TOKEN` is not configured, so these checks cannot execute.
+- Live Telegraph readback sample (slot 2026-12-20 20:00, 10 parts): all parts `UNSUPPORTED` (`topic_pages_without_content_hash`); listing complete. No `VERIFIED_MATCH` or `VERIFIED_MISMATCH`. Historical V1 data has no `content_hash`, so content comparison is not possible.
 
 ## Limitations
 
-- Live Telegraph readback was not performed; only structural database audit was done.
+- Live Telegraph readback on historical V1 data cannot verify content (no `content_hash`); sample run returned `UNSUPPORTED` for all 10 parts.
 - One slot has incomplete data (`in_flight`).
 - No V2 hashes exist to compare against V1.
+
+## Live Readback Sample (read-only)
+
+- Slot: 2026-12-20 20:00.
+- Method: GitHub Actions, `--verify-live-parts` only (no `--check-live`), repository secret `TELEGRAPH_ACCESS_TOKEN`.
+- Parts checked: 10.
+- Status counts: `VERIFIED_MATCH` 0, `VERIFIED_MISMATCH` 0, `UNKNOWN` 0, `UNSUPPORTED` 10.
+- Listing complete: yes.
+- `live_parts_verified`: false.
+- Reason: `topic_pages_without_content_hash` (all historical parts are V1 without `content_hash`).
 
 ## Protected State (unchanged)
 
