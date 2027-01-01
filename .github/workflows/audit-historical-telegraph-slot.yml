@@ -24,6 +24,12 @@ on:
         default: true
         type: boolean
 
+      verify_live_parts:
+        description: 'Also verify each live Telegraph part hash (read-only)'
+        required: true
+        default: false
+        type: boolean
+
 concurrency:
   group: audit-historical-telegraph-slot
   cancel-in-progress: false
@@ -44,6 +50,7 @@ jobs:
       REPORT_DATE: ${{ inputs.report_date }}
       SLOT_HOUR: ${{ inputs.slot_hour }}
       CHECK_LIVE: ${{ inputs.check_live }}
+      VERIFY_LIVE_PARTS: ${{ inputs.verify_live_parts }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -65,14 +72,14 @@ jobs:
         # TELEGRAPH_ACCESS_TOKEN is only required/passed when check_live=true.
         env:
           DATABASE_URL: ${{ secrets.AUDIT_DATABASE_URL }}
-          TELEGRAPH_ACCESS_TOKEN: ${{ inputs.check_live && secrets.TELEGRAPH_ACCESS_TOKEN || '' }}
+          TELEGRAPH_ACCESS_TOKEN: ${{ (inputs.check_live || inputs.verify_live_parts) && secrets.TELEGRAPH_ACCESS_TOKEN || '' }}
         run: |
           set -euo pipefail
           if [ -z "${DATABASE_URL:-}" ]; then
             echo "::error::Missing repository secret AUDIT_DATABASE_URL (read-only DSN for audit_ro)" >&2
             exit 1
           fi
-          if [ "$CHECK_LIVE" = "true" ]; then
+          if [ "$CHECK_LIVE" = "true" ] || [ "$VERIFY_LIVE_PARTS" = "true" ]; then
             if [ -z "${TELEGRAPH_ACCESS_TOKEN:-}" ]; then
               echo "::error::Missing repository secret TELEGRAPH_ACCESS_TOKEN" >&2
               exit 1
@@ -84,6 +91,9 @@ jobs:
           args=(--report-date "$REPORT_DATE" --slot-hour "$SLOT_HOUR")
           if [ "$CHECK_LIVE" = "true" ]; then
             args+=(--check-live)
+          fi
+          if [ "$VERIFY_LIVE_PARTS" = "true" ]; then
+            args+=(--verify-live-parts)
           fi
           # JSON is written only to the file; it is not printed to the log.
           python scripts/audit_historical_telegraph_slot.py "${args[@]}" > audit_result.json
