@@ -606,6 +606,8 @@ def _json_default(value: Any) -> Any:
     ``date``. Both are emitted as ISO 8601 strings. Any other unsupported value
     raises ``TypeError`` instead of being silently coerced.
     """
+    if value is MISSING_VERSION:
+        return None
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, date):
