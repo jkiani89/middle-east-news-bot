@@ -47,7 +47,7 @@ def test_stale_inflight_blocks():
 
 def test_eligible_omitted_blocks():
     result = evaluate_queue_drain(
-        QueueDrainInputs(eligible_total=10, report_included=7)
+        QueueDrainInputs(eligible_total=10, report_included=7, report_inclusion_verified=True)
     )
     assert result.complete is False
     assert result.eligible_omitted == 3
@@ -56,7 +56,7 @@ def test_eligible_omitted_blocks():
 
 def test_eligible_omitted_clamped_at_zero():
     result = evaluate_queue_drain(
-        QueueDrainInputs(eligible_total=5, report_included=10)
+        QueueDrainInputs(eligible_total=5, report_included=10, report_inclusion_verified=True)
     )
     assert result.eligible_omitted == 0
 
@@ -101,7 +101,7 @@ def test_missed_run_impact_many_runs_expiry_risk():
 
 def test_multiple_blockers_combined():
     result = evaluate_queue_drain(
-        QueueDrainInputs(pending_collected=2, in_flight_stale=1, eligible_total=5, report_included=4)
+        QueueDrainInputs(pending_collected=2, in_flight_stale=1, eligible_total=5, report_included=4, report_inclusion_verified=True)
     )
     assert result.complete is False
     assert len(result.reasons) == 3

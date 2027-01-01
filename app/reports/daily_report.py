@@ -1504,6 +1504,11 @@ async def generate_and_save_daily_report(
                 max_wait_seconds=getattr(settings, "queue_drain_max_wait_seconds", 120),
                 poll_interval=30,
             )
+            # Re-fetch report items after the drain wait so the report reflects
+            # articles processed during the wait instead of the stale snapshot.
+            rep_date, items, metadata = await fetch_report_items(
+                session, report_date=rep_date, min_importance=min_importance
+            )
             metadata["queue_drain_complete"] = bool(_drained)
             metadata["queue_drain_reason"] = _reason
             if _inputs is not None:
@@ -1513,9 +1518,15 @@ async def generate_and_save_daily_report(
                 metadata["queue_drain_parked_terminal"] = getattr(
                     _inputs, "parked_terminal", 0
                 )
-                metadata["queue_drain_eligible_omitted"] = getattr(
-                    _inputs, "eligible_total", 0
-                ) - getattr(_inputs, "report_included", 0)
+                metadata["queue_drain_eligible_omitted"] = (
+                    getattr(_inputs, "eligible_total", 0)
+                    - getattr(_inputs, "report_included", 0)
+                    if getattr(_inputs, "report_inclusion_verified", False)
+                    else 0
+                )
+                metadata["queue_drain_report_inclusion_verified"] = bool(
+                    getattr(_inputs, "report_inclusion_verified", False)
+                )
         except Exception as _exc:
             metadata["queue_drain_complete"] = False
             metadata["queue_drain_reason"] = f"eval_error: {_exc}"

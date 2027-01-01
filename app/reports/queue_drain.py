@@ -10,6 +10,9 @@ been processed and is either included in the report or explicitly accounted
 for as terminal/rejected/parked.  Queue emptiness alone is not sufficient,
 because work can still be in-flight, waiting for retry, not yet enqueued, or
 parked in a recoverable state.
+
+Note: this module proves queue state only.  Report membership is not
+verified here; report_inclusion_verified stays False by default.
 """
 
 from __future__ import annotations
@@ -57,6 +60,20 @@ class QueueDrainInputs:
     report_included: int = 0
     """Eligible articles actually included in the generated report."""
 
+    report_inclusion_verified: bool = False
+    """Whether report_included was actually measured against a report snapshot.
+
+    A zero that was never verified (unknown membership) must not be treated as a
+    verified zero.
+    """
+
+    resolved_count: int = 0
+    """Eligible articles that have left blocking queue states (pending/retryable/in-flight).
+
+    This is derived from queue state, not from report membership. It must not be
+    presented as proof that the items are in the report.
+    """
+
     oldest_pending_age_hours: float | None = None
     """Age in hours of the oldest pending item (for reporting)."""
 
@@ -95,11 +112,16 @@ def evaluate_queue_drain(inputs: QueueDrainInputs) -> QueueDrainResult:
     if inputs.in_flight_stale > 0:
         reasons.append(f"in_flight_stale={inputs.in_flight_stale}")
 
-    eligible_omitted = inputs.eligible_total - inputs.report_included
-    if eligible_omitted < 0:
+    # Report inclusion is informational only and does not block completion
+    # unless it has been explicitly verified.
+    if inputs.report_inclusion_verified:
+        eligible_omitted = inputs.eligible_total - inputs.report_included
+        if eligible_omitted < 0:
+            eligible_omitted = 0
+        if eligible_omitted > 0:
+            reasons.append(f"eligible_omitted={eligible_omitted}")
+    else:
         eligible_omitted = 0
-    if eligible_omitted > 0:
-        reasons.append(f"eligible_omitted={eligible_omitted}")
 
     complete = len(reasons) == 0
 
@@ -112,6 +134,8 @@ def evaluate_queue_drain(inputs: QueueDrainInputs) -> QueueDrainResult:
         "parked_terminal": inputs.parked_terminal,
         "eligible_total": inputs.eligible_total,
         "report_included": inputs.report_included,
+        "report_inclusion_verified": int(bool(inputs.report_inclusion_verified)),
+        "resolved_count": inputs.resolved_count,
     }
 
     return QueueDrainResult(
@@ -229,15 +253,12 @@ async def collect_queue_drain_inputs(
             else:
                 in_flight_live += 1
 
-    # report_included: items that have reached a decided state (not still pending,
-    # retryable-failed, or in-flight). Parked items are accounted separately but
-    # are treated as included for the omission check, since they are visible in the
-    # report or explicitly accounted for as terminal.
-    report_included = int(eligible_total) - int(pending_collected) - int(
+    # resolved_count: items that have left blocking queue states.
+    resolved_count = int(eligible_total) - int(pending_collected) - int(
         pending_failed_retryable
     ) - int(in_flight_live) - int(in_flight_stale)
-    if report_included < 0:
-        report_included = 0
+    if resolved_count < 0:
+        resolved_count = 0
 
     return QueueDrainInputs(
         pending_collected=int(pending_collected),
@@ -247,7 +268,8 @@ async def collect_queue_drain_inputs(
         parked_recoverable=int(parked_recoverable),
         parked_terminal=int(parked_terminal),
         eligible_total=int(eligible_total),
-        report_included=report_included,
+        report_included=0,
+        resolved_count=resolved_count,
     )
 
 
