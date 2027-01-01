@@ -5,14 +5,9 @@ function.  It is intentionally pure: it takes already-collected counts and
 returns a structured result.  It performs no database writes and no external
 calls, so it can be unit-tested without PostgreSQL or network access.
 
-A reporting window is considered *complete* only when every eligible item has
-been processed and is either included in the report or explicitly accounted
-for as terminal/rejected/parked.  Queue emptiness alone is not sufficient,
-because work can still be in-flight, waiting for retry, not yet enqueued, or
-parked in a recoverable state.
-
-Note: this module proves queue state only.  Report membership is not
-verified here; report_inclusion_verified stays False by default.
+A reporting window is *drained* when no collected, retryable, or in-flight
+work remains.  Queue emptiness alone is not sufficient, because work can
+still be in-flight, waiting for retry, not yet enqueued, or parked.
 """
 
 from __future__ import annotations
@@ -57,16 +52,6 @@ class QueueDrainInputs:
     eligible_total: int = 0
     """Total articles eligible for this reporting window."""
 
-    report_included: int = 0
-    """Eligible articles actually included in the generated report."""
-
-    report_inclusion_verified: bool = False
-    """Whether report_included was actually measured against a report snapshot.
-
-    A zero that was never verified (unknown membership) must not be treated as a
-    verified zero.
-    """
-
     oldest_pending_age_hours: float | None = None
     """Age in hours of the oldest pending item (for reporting)."""
 
@@ -83,16 +68,10 @@ class QueueDrainResult:
 
 
 def evaluate_queue_drain(inputs: QueueDrainInputs) -> QueueDrainResult:
-    """Evaluate whether a reporting window is fully drained.
+    """Evaluate whether a reporting window's queue is fully drained.
 
-    Returns a result with ``complete=True`` only when:
-    - no eligible collected articles remain,
-    - no retryable failed articles remain,
-    - no stale in-flight claims remain,
-    - no in-flight work is still live,
-    - no eligible item was omitted from the report.
-    Parked recoverable items are reported but do not by themselves block
-    completion; they must be visible in the counts.
+    Returns ``complete=True`` only when no collected, retryable, live, or stale
+    in-flight work remains. Parked items are reported but do not block.
     """
     reasons: list[str] = []
 
@@ -105,16 +84,7 @@ def evaluate_queue_drain(inputs: QueueDrainInputs) -> QueueDrainResult:
     if inputs.in_flight_stale > 0:
         reasons.append(f"in_flight_stale={inputs.in_flight_stale}")
 
-    # Report inclusion is informational only and does not block completion
-    # unless it has been explicitly verified.
-    if inputs.report_inclusion_verified:
-        eligible_omitted = inputs.eligible_total - inputs.report_included
-        if eligible_omitted < 0:
-            eligible_omitted = 0
-        if eligible_omitted > 0:
-            reasons.append(f"eligible_omitted={eligible_omitted}")
-    else:
-        eligible_omitted = 0
+    eligible_omitted = 0
 
     complete = len(reasons) == 0
 
@@ -126,8 +96,6 @@ def evaluate_queue_drain(inputs: QueueDrainInputs) -> QueueDrainResult:
         "parked_recoverable": inputs.parked_recoverable,
         "parked_terminal": inputs.parked_terminal,
         "eligible_total": inputs.eligible_total,
-        "report_included": inputs.report_included,
-        "report_inclusion_verified": int(bool(inputs.report_inclusion_verified)),
     }
 
     return QueueDrainResult(
@@ -253,7 +221,6 @@ async def collect_queue_drain_inputs(
         parked_recoverable=int(parked_recoverable),
         parked_terminal=int(parked_terminal),
         eligible_total=int(eligible_total),
-        report_included=0,
     )
 
 

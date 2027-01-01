@@ -65,8 +65,8 @@ Full suite: not completed in this run (timeout); prior baseline 1688 passed / 2 
 - `queue_drain_complete` reflects queue state only (no pending/retryable/in-flight work). It does not prove report membership.
 - On any pending/in-flight/retryable item or evaluation error, it is `False` and the reason is recorded in metadata.
 - The completion predicate blocks on `pending_collected`, `pending_failed_retryable`, `in_flight_live`, and `in_flight_stale`.
-- `eligible_omitted` blocks completion only when `report_inclusion_verified` is True. When unverified, it is `None` in metadata and does not block.
-- `report_inclusion_verified` is False by default. Both formatters show a warning when the queue is drained but inclusion is unverified.
+- `eligible_omitted` is always 0; report inclusion is not verified here.
+- Queue drain proves queue state only; metadata keeps `queue_drain_complete` and `queue_drain_reason`.
 - The legacy path re-fetches report items after the drain wait so newly processed articles are included.
 - Fail-closed on DB errors (returns `eval_error`, `complete=False`).
 

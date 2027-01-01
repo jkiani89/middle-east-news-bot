@@ -475,15 +475,6 @@ async def publish_slot_briefing(
         metadata["queue_drain_parked_terminal"] = getattr(
             _qd_inputs, "parked_terminal", 0
         )
-        metadata["queue_drain_eligible_omitted"] = (
-            getattr(_qd_inputs, "eligible_total", 0)
-            - getattr(_qd_inputs, "report_included", 0)
-            if getattr(_qd_inputs, "report_inclusion_verified", False)
-            else None
-        )
-        metadata["queue_drain_report_inclusion_verified"] = bool(
-            getattr(_qd_inputs, "report_inclusion_verified", False)
-        )
     content_quality = metadata.get("content_quality", "real")
 
     # Fencing: if another run stole the claim (timeout expired), abort before any

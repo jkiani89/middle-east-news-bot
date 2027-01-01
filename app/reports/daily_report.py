@@ -1518,15 +1518,6 @@ async def generate_and_save_daily_report(
                 metadata["queue_drain_parked_terminal"] = getattr(
                     _inputs, "parked_terminal", 0
                 )
-                metadata["queue_drain_eligible_omitted"] = (
-                    getattr(_inputs, "eligible_total", 0)
-                    - getattr(_inputs, "report_included", 0)
-                    if getattr(_inputs, "report_inclusion_verified", False)
-                    else None
-                )
-                metadata["queue_drain_report_inclusion_verified"] = bool(
-                    getattr(_inputs, "report_inclusion_verified", False)
-                )
         except Exception as _exc:
             metadata["queue_drain_complete"] = False
             metadata["queue_drain_reason"] = f"eval_error: {_exc}"

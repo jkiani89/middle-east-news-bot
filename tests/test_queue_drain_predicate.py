@@ -45,22 +45,6 @@ def test_stale_inflight_blocks():
     assert any("in_flight_stale=1" in r for r in result.reasons)
 
 
-def test_eligible_omitted_blocks():
-    result = evaluate_queue_drain(
-        QueueDrainInputs(eligible_total=10, report_included=7, report_inclusion_verified=True)
-    )
-    assert result.complete is False
-    assert result.eligible_omitted == 3
-    assert any("eligible_omitted=3" in r for r in result.reasons)
-
-
-def test_eligible_omitted_clamped_at_zero():
-    result = evaluate_queue_drain(
-        QueueDrainInputs(eligible_total=5, report_included=10, report_inclusion_verified=True)
-    )
-    assert result.eligible_omitted == 0
-
-
 def test_parked_recoverable_does_not_block_but_visible():
     result = evaluate_queue_drain(QueueDrainInputs(parked_recoverable=4))
     assert result.complete is True
@@ -79,7 +63,7 @@ def test_oldest_pending_age_reported():
 
 def test_counts_dict_complete():
     result = evaluate_queue_drain(
-        QueueDrainInputs(pending_collected=1, parked_recoverable=2, eligible_total=5, report_included=5)
+        QueueDrainInputs(pending_collected=1, parked_recoverable=2, eligible_total=5)
     )
     assert result.counts["pending_collected"] == 1
     assert result.counts["parked_recoverable"] == 2
@@ -101,10 +85,10 @@ def test_missed_run_impact_many_runs_expiry_risk():
 
 def test_multiple_blockers_combined():
     result = evaluate_queue_drain(
-        QueueDrainInputs(pending_collected=2, in_flight_stale=1, eligible_total=5, report_included=4, report_inclusion_verified=True)
+        QueueDrainInputs(pending_collected=2, in_flight_stale=1)
     )
     assert result.complete is False
-    assert len(result.reasons) == 3
+    assert len(result.reasons) == 2
 
 
 
