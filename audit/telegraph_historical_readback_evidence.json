@@ -6,7 +6,7 @@
   "live_flags_run": false,
   "read_only_verified": false,
   "result": "BLOCKED",
-  "blocker": "connection_refused: no PostgreSQL instance reachable at localhost:5432 (asyncpg OSError, Errno 111). _enforce_read_only and SET TRANSACTION READ ONLY were never reached.",
+  "blocker": "connection_refused: no PostgreSQL instance reachable at localhost:5432 (asyncpg OSError, Errno 111). _enforce_read_only was called and attempted SET TRANSACTION READ ONLY, but the connection failed before success.",
   "audit_script_output": {
     "reasons": ["database_not_read_only"],
     "repair_eligible": false,

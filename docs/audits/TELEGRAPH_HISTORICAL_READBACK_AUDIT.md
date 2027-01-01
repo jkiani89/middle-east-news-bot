@@ -10,13 +10,13 @@
 - Command: `python3 scripts/audit_historical_telegraph_slot.py --report-date 2027-01-01 --slot-hour 8`
 - Live flags (`--check-live`, `--verify-live-parts`): not run, because read-only could not be established.
 - Independent connection test: `asyncpg.connect("postgresql://newsbot:...@localhost:5432/newsbot")` failed with `OSError` (Errno 111, connection refused on `127.0.0.1:5432` and `::1:5432`).
-- `_enforce_read_only` calls `SET TRANSACTION READ ONLY`; it was never reached.
+- `_enforce_read_only` was called and attempted `session.execute("SET TRANSACTION READ ONLY")`; the connection failed before the command could succeed in PostgreSQL.
 
 ## Result
 
 **BLOCKED**
 
-Reason: no PostgreSQL instance reachable at `localhost:5432`. The audit script caught the connection failure inside `_enforce_read_only` and returned `database_not_read_only`.
+Reason: no PostgreSQL instance reachable at `localhost:5432`. `_enforce_read_only` was called and attempted `SET TRANSACTION READ ONLY`, but the connection failed before success. The script returned `database_not_read_only`.
 
 ## Audit Script Output
 
@@ -42,7 +42,7 @@ Reason: no PostgreSQL instance reachable at `localhost:5432`. The audit script c
 ## Limitations
 
 - Database connection is required for any historical audit.
-- `SET TRANSACTION READ ONLY` could not be verified.
+- `SET TRANSACTION READ ONLY` was attempted but could not be verified, because the connection failed.
 - No read-only or write access was attempted beyond the failed connection.
 
 ## Protected State (unchanged)
