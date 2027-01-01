@@ -272,6 +272,8 @@ def _validate_mapping(
     topic_pages: Any,
     proposed: list[PartMapping],
     live_hashes: dict[tuple[str, int, str], str],
+    *,
+    allow_overwrite: bool = False,
 ) -> tuple[list[tuple[str, int, str]], dict[tuple[str, int, str], dict]]:
     db_entries = _index_db_parts(topic_pages)
     db_keys = [key for key, _part in db_entries]
@@ -300,14 +302,15 @@ def _validate_mapping(
             details.append(f"unexpected DB parts: {extra}")
         raise BackfillError("; ".join(details) or "DB part mapping does not match proposal")
 
-    # Refuse any existing hash.
-    for key in proposed_keys:
-        part = db_index[key]
-        if _stored_hash_is_present(part):
-            raise BackfillError(
-                f"refusing to overwrite existing content hash for {key[0]} part {key[1]}: "
-                f"{part.get('content_hash')!r}"
-            )
+    # Refuse any existing hash unless this is an explicitly authorized corrective write.
+    if not allow_overwrite:
+        for key in proposed_keys:
+            part = db_index[key]
+            if _stored_hash_is_present(part):
+                raise BackfillError(
+                    f"refusing to overwrite existing content hash for {key[0]} part {key[1]}: "
+                    f"{part.get('content_hash')!r}"
+                )
 
     # Optional live-hash comparison.
     for item in proposed:
@@ -380,6 +383,7 @@ async def backfill_v1_content_hashes(
     proposed_hashes: Any,
     live_hashes: Any = None,
     dry_run: bool = True,
+    allow_overwrite: bool = False,
     before_write: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Run the authorized one-slot backfill inside one transaction.
@@ -417,7 +421,7 @@ async def backfill_v1_content_hashes(
     topic_pages = row.topic_pages if isinstance(row.topic_pages, dict) else {}
     baseline_topic_pages = copy.deepcopy(topic_pages)
 
-    _validate_mapping(topic_pages, proposed, live_index)
+    _validate_mapping(topic_pages, proposed, live_index, allow_overwrite=allow_overwrite)
 
     # Optimistic guard: if the JSONB changed between review and write, stop.
     if copy.deepcopy(row.topic_pages if isinstance(row.topic_pages, dict) else {}) != baseline_topic_pages:
