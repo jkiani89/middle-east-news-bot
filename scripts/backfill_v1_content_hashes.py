@@ -81,7 +81,7 @@ def _load_proposed(evidence_path: Path) -> list[dict[str, Any]]:
     return proposed
 
 
-async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path: Path) -> int:
+async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path: Path, overwrite_existing: bool = False) -> int:
     _refuse_readonly_dsn()
     proposed = _load_proposed(evidence_path)
 
@@ -132,6 +132,7 @@ async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path
             proposed_hashes=proposed,
             live_hashes=live_hashes,
             dry_run=False,
+            allow_overwrite=overwrite_existing,
         )
 
     # Fresh read-only verification in a separate session after commit.
@@ -176,11 +177,24 @@ async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true", help="perform the database write")
+    parser.add_argument(
+        "--overwrite-existing",
+        action="store_true",
+        help="allow overwriting existing content hashes in an authorized corrective write",
+    )
     parser.add_argument("--evidence", type=Path, default=DEFAULT_EVIDENCE)
     parser.add_argument("--before-output", type=Path, default=DEFAULT_BEFORE)
     parser.add_argument("--after-output", type=Path, default=DEFAULT_AFTER)
     args = parser.parse_args()
-    return asyncio.run(_run(args.execute, args.evidence, args.before_output, args.after_output))
+    return asyncio.run(
+        _run(
+            args.execute,
+            args.evidence,
+            args.before_output,
+            args.after_output,
+            args.overwrite_existing,
+        )
+    )
 
 
 if __name__ == "__main__":
