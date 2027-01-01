@@ -84,5 +84,6 @@
       }
     ]
   },
-  "post_commit_verification": "passed"
+  "post_commit_verification": "passed",
+  "stage": "corrective_post_write"
 }

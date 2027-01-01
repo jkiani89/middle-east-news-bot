@@ -195,6 +195,8 @@ def _normalize_live_hashes(live_hashes: Any) -> dict[tuple[str, int, str], str]:
             entry.get("live_hash")
             or entry.get("observed_hash")
             or entry.get("calculated_hash")
+            or entry.get("content_hash")
+            or entry.get("stored_content_hash")
             or mapping.proposed_hash
         ).strip()
         result[(mapping.topic_key, mapping.part, mapping.path)] = live_hash
@@ -274,6 +276,7 @@ def _validate_mapping(
     live_hashes: dict[tuple[str, int, str], str],
     *,
     allow_overwrite: bool = False,
+    expected_previous_hashes: dict[tuple[str, int, str], str] | None = None,
 ) -> tuple[list[tuple[str, int, str]], dict[tuple[str, int, str], dict]]:
     db_entries = _index_db_parts(topic_pages)
     db_keys = [key for key, _part in db_entries]
@@ -310,6 +313,18 @@ def _validate_mapping(
                 raise BackfillError(
                     f"refusing to overwrite existing content hash for {key[0]} part {key[1]}: "
                     f"{part.get('content_hash')!r}"
+                )
+    else:
+        if not expected_previous_hashes:
+            raise BackfillError("allow_overwrite requires expected_previous_hashes")
+        for key in proposed_keys:
+            part = db_index[key]
+            expected_hash = str(expected_previous_hashes.get(key, "")).strip()
+            stored_hash = str(part.get("content_hash") or "").strip()
+            if expected_hash != stored_hash:
+                raise BackfillError(
+                    f"previous hash mismatch for {key[0]} part {key[1]}: "
+                    f"expected={expected_hash!r}, actual={stored_hash!r}"
                 )
 
     # Optional live-hash comparison.
@@ -384,6 +399,7 @@ async def backfill_v1_content_hashes(
     live_hashes: Any = None,
     dry_run: bool = True,
     allow_overwrite: bool = False,
+    expected_previous_hashes: Any = None,
     before_write: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Run the authorized one-slot backfill inside one transaction.
@@ -421,7 +437,13 @@ async def backfill_v1_content_hashes(
     topic_pages = row.topic_pages if isinstance(row.topic_pages, dict) else {}
     baseline_topic_pages = copy.deepcopy(topic_pages)
 
-    _validate_mapping(topic_pages, proposed, live_index, allow_overwrite=allow_overwrite)
+    _validate_mapping(
+        topic_pages,
+        proposed,
+        live_index,
+        allow_overwrite=allow_overwrite,
+        expected_previous_hashes=_normalize_live_hashes(expected_previous_hashes),
+    )
 
     # Optimistic guard: if the JSONB changed between review and write, stop.
     if copy.deepcopy(row.topic_pages if isinstance(row.topic_pages, dict) else {}) != baseline_topic_pages:

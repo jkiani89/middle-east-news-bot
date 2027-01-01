@@ -84,6 +84,16 @@ def _load_proposed(evidence_path: Path) -> list[dict[str, Any]]:
 async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path: Path, overwrite_existing: bool = False) -> int:
     _refuse_readonly_dsn()
     proposed = _load_proposed(evidence_path)
+    expected_previous_hashes = None
+    if overwrite_existing:
+        evidence_payload = json.loads(evidence_path.read_text(encoding="utf-8"))
+        expected_previous_hashes = {
+            (str(part["topic_key"]).strip(), int(part["part"]), str(part["path"]).strip()): str(
+                part.get("stored_content_hash") or ""
+            ).strip()
+            for part in evidence_payload.get("parts", [])
+            if isinstance(part, dict)
+        }
 
     # Preflight uses a read-only-ish session; keep it separate from the write session.
     async with SessionLocal() as preflight_session:
@@ -117,6 +127,7 @@ async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path
                 await asyncio.sleep(0.5)
 
         before_state = sanitized_before_state(row, topic_pages)
+        before_state["stage"] = "corrective_pre_write"
         before_path.parent.mkdir(parents=True, exist_ok=True)
         before_path.write_text(json.dumps(before_state, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -133,6 +144,7 @@ async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path
             live_hashes=live_hashes,
             dry_run=False,
             allow_overwrite=overwrite_existing,
+            expected_previous_hashes=expected_previous_hashes,
         )
 
     # Fresh read-only verification in a separate session after commit.

@@ -157,5 +157,6 @@
     "status_ok": true,
     "telegram_status_ok": true,
     "valid": true
-  }
+  },
+  "stage": "corrective_pre_write"
 }
