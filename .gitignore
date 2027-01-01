@@ -20,3 +20,6 @@ diff_*.txt
 # Agent-generated runtime artifacts (should not be committed)
 data/gemini_keys.db
 data/
+
+# Generated audit evidence (keep out of PRs)
+audit/*.json
