@@ -29,7 +29,7 @@ jobs:
       TELEGRAPH_ENABLED: 'true'
       # The only code commit allowed to run in the validation step.  The workflow
       # checks this commit out explicitly and verifies HEAD before any secret is used.
-      APPROVED_VALIDATION_SHA: 'c2b58785834abe1f563b358c714e16c2678ba7f9'
+      APPROVED_VALIDATION_SHA: '84f362618e22db50dbb30d9e77c83747bf679d69'
     steps:
       - name: Reject re-run of this workflow
         # concurrency only blocks overlap.  A later re-run (run_attempt > 1) is
