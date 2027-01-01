@@ -12,6 +12,11 @@ on:
         description: 'Type RUN to confirm one real test page will be created'
         required: true
         type: string
+      read_existing:
+        description: 'Read an existing probe page instead of creating a new one'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: validate-telegraph-readback
@@ -29,7 +34,7 @@ jobs:
       TELEGRAPH_ENABLED: 'true'
       # The only code commit allowed to run in the validation step.  The workflow
       # checks this commit out explicitly and verifies HEAD before any secret is used.
-      APPROVED_VALIDATION_SHA: '84f362618e22db50dbb30d9e77c83747bf679d69'
+      APPROVED_VALIDATION_SHA: '78c6c59280c5c584f49dca3a5333c7d2374f472e'
     steps:
       - name: Reject re-run of this workflow
         # concurrency only blocks overlap.  A later re-run (run_attempt > 1) is
@@ -97,13 +102,18 @@ jobs:
         # The secret is scoped to this step only.  No other step can read it.
         env:
           TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
+          READ_EXISTING: ${{ inputs.read_existing }}
         run: |
           set -euo pipefail
           if [ -z "${TELEGRAPH_ACCESS_TOKEN:-}" ]; then
             echo "::error::Missing repository secret TELEGRAPH_ACCESS_TOKEN" >&2
             exit 1
           fi
-          python scripts/validate_telegraph_readback.py
+          if [ "${READ_EXISTING:-false}" = "true" ]; then
+            python scripts/validate_telegraph_readback.py --read-existing
+          else
+            python scripts/validate_telegraph_readback.py
+          fi
 
       - name: Upload validation evidence
         # Upload even when the script reports MISMATCH / CREATE_UNKNOWN / failure.

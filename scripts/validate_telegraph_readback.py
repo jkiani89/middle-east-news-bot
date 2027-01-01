@@ -176,6 +176,7 @@ async def validate_with_client(
     client: Any,
     *,
     evidence_path: Path = EVIDENCE_PATH,
+    read_existing: bool = False,
 ) -> tuple[dict[str, Any], int]:
     """Run one validation against ``client``.  Returns ``(evidence, exit_code)``.
 
@@ -218,34 +219,48 @@ async def validate_with_client(
         return evidence, 1
 
     existing = _probe_pages(pages)
-    if existing:
-        evidence = {
-            "status": "ALREADY_EXISTS",
-            "existing_probe_pages": existing,
-            "prepared_hash": prepared_hash,
-            "title": title,
-            "checked_at": datetime.now(UTC).isoformat(),
-        }
-        _write_evidence(evidence, evidence_path)
-        return evidence, 1
 
-    try:
-        page = await client.create_page(title=title, content=prepared)
-    except Exception as exc:  # noqa: BLE001 - report, never crash, never retry
-        info = safe_error(exc)
-        status = "CREATE_UNKNOWN" if info.get("remote_outcome") == "unknown" else "CREATE_FAILED"
-        evidence = {
-            "status": status,
-            "error": info,
-            "prepared_hash": prepared_hash,
-            "title": title,
-            "checked_at": datetime.now(UTC).isoformat(),
-        }
-        _write_evidence(evidence, evidence_path)
-        return evidence, 1
-
-    path = page.path
-    url = page.url
+    if read_existing:
+        if not existing:
+            evidence = {
+                "status": "NO_EXISTING_PROBE",
+                "prepared_hash": prepared_hash,
+                "title": title,
+                "checked_at": datetime.now(UTC).isoformat(),
+            }
+            _write_evidence(evidence, evidence_path)
+            return evidence, 1
+        chosen = existing[0]
+        path = chosen["path"]
+        url = chosen["url"]
+        title = chosen["title"]
+    else:
+        if existing:
+            evidence = {
+                "status": "ALREADY_EXISTS",
+                "existing_probe_pages": existing,
+                "prepared_hash": prepared_hash,
+                "title": title,
+                "checked_at": datetime.now(UTC).isoformat(),
+            }
+            _write_evidence(evidence, evidence_path)
+            return evidence, 1
+        try:
+            page = await client.create_page(title=title, content=prepared)
+        except Exception as exc:  # noqa: BLE001 - report, never crash, never retry
+            info = safe_error(exc)
+            status = "CREATE_UNKNOWN" if info.get("remote_outcome") == "unknown" else "CREATE_FAILED"
+            evidence = {
+                "status": status,
+                "error": info,
+                "prepared_hash": prepared_hash,
+                "title": title,
+                "checked_at": datetime.now(UTC).isoformat(),
+            }
+            _write_evidence(evidence, evidence_path)
+            return evidence, 1
+        path = page.path
+        url = page.url
 
     try:
         full = await client.get_page(path, return_content=True)
@@ -295,10 +310,23 @@ async def validate_with_client(
         "canonical_ok": canonical_ok,
         "canonical_error": canonical_error,
         "node_diff": node_diff,
+        "read_existing": read_existing,
         "checked_at": datetime.now(UTC).isoformat(),
     }
     _write_evidence(evidence, evidence_path)
     return evidence, 0 if matched else 1
+
+
+def _parse_args(argv: list[str] | None = None) -> Any:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Validate Telegraph readback")
+    parser.add_argument(
+        "--read-existing",
+        action="store_true",
+        help="Read an existing probe page instead of creating a new one.",
+    )
+    return parser.parse_args(argv)
 
 
 async def main(
@@ -306,8 +334,11 @@ async def main(
     client_factory: Any = None,
     evidence_path: Path = EVIDENCE_PATH,
     env: dict[str, str] | None = None,
+    read_existing: bool = False,
 ) -> int:
     source = env if env is not None else os.environ
+    if source.get("READBACK_READ_EXISTING", "").strip().lower() in {"1", "true", "yes"}:
+        read_existing = True
     token = (source.get("TELEGRAPH_ACCESS_TOKEN") or "").strip()
     if not token:
         print("ERROR: TELEGRAPH_ACCESS_TOKEN is not set. No network call made.")
@@ -318,10 +349,13 @@ async def main(
     else:
         client = client_factory(token)
 
-    evidence, code = await validate_with_client(client, evidence_path=evidence_path)
+    evidence, code = await validate_with_client(
+        client, evidence_path=evidence_path, read_existing=read_existing
+    )
     print(json.dumps(safe_summary(evidence), indent=2, ensure_ascii=False))
     return code
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    args = _parse_args()
+    raise SystemExit(asyncio.run(main(read_existing=args.read_existing)))
