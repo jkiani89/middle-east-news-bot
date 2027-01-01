@@ -30,7 +30,12 @@ if env_file.is_file():
 from app.config import settings  # noqa: E402
 from app.database.connection import SessionLocal  # noqa: E402
 from app.reports.telegraph_client import TelegraphClient  # noqa: E402
-from app.reports.telegraph_content_hash import canonical_content_hash  # noqa: E402
+from app.reports.telegraph_readback import (  # noqa: E402
+    ReadbackFormatError,
+    canonical_hash_from_snapshot,
+    normalize_readback_nodes,
+    readback_page_snapshot,
+)
 from app.reports.telegraph_report import get_report_row, normalize_topic_entry  # noqa: E402
 from app.reports.v1_content_hash_backfill import (  # noqa: E402
     backfill_v1_content_hashes,
@@ -115,39 +120,6 @@ def _active_parts(topic_pages: Any):
     return out
 
 
-async def _preflight(proposed: list[dict[str, Any]]) -> tuple[Any, dict[str, Any], list[dict[str, Any]]]:
-    async with SessionLocal() as session:
-        row = await get_report_row(session, TARGET_DATE, TARGET_HOUR)
-        if row is None:
-            raise SystemExit("target report row is missing")
-        topic_pages = row.topic_pages if isinstance(row.topic_pages, dict) else {}
-        normalized_pages = {
-            str(key): normalize_topic_entry(value)
-            for key, value in topic_pages.items()
-            if isinstance(value, dict)
-        }
-
-        # Live re-read and hash comparison.
-        client = TelegraphClient(allow_account_creation=False)
-        live_hashes = {}
-        for topic_key, entry in normalized_pages.items():
-            for part in entry.get("parts") or []:
-                if not isinstance(part, dict) or part.get("retired"):
-                    continue
-                path = str(part.get("path") or "").strip()
-                if not path:
-                    raise SystemExit(f"missing path for {topic_key}")
-                response = await client.get_page(path, return_content=True)
-                content = response.get("content") if isinstance(response, dict) else None
-                if not isinstance(content, list):
-                    raise SystemExit(f"invalid live content for {path}")
-                live_hashes[(topic_key, part.get("part"), path)] = canonical_content_hash(content)
-                await asyncio.sleep(0.5)
-
-        before_state = _sanitized_before(row, topic_pages)
-        return row, before_state, proposed, live_hashes
-
-
 async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path: Path) -> int:
     _refuse_readonly_dsn()
     proposed = _load_proposed(evidence_path)
@@ -174,10 +146,13 @@ async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path
                 if not path:
                     raise SystemExit(f"missing path for {topic_key}")
                 response = await client.get_page(path, return_content=True)
-                content = response.get("content") if isinstance(response, dict) else None
-                if not isinstance(content, list):
-                    raise SystemExit(f"invalid live content for {path}")
-                live_hashes[(topic_key, part.get("part"), path)] = canonical_content_hash(content)
+                try:
+                    snapshot = readback_page_snapshot(response, path)
+                except ReadbackFormatError as exc:
+                    raise SystemExit(f"invalid live content for {path}: {exc}") from exc
+                live_hashes[(topic_key, part.get("part"), path)] = canonical_hash_from_snapshot(
+                    normalize_readback_nodes(snapshot)
+                )
                 await asyncio.sleep(0.5)
 
         before_state = _sanitized_before(row, topic_pages)
@@ -198,10 +173,38 @@ async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path
             dry_run=False,
         )
 
+    # Fresh read-only verification in a separate session after commit.
+    async with SessionLocal() as verify_session:
+        verify_row = await get_report_row(verify_session, TARGET_DATE, TARGET_HOUR)
+        if verify_row is None:
+            raise SystemExit("post-commit verification: target report row is missing")
+        verify_pages = verify_row.topic_pages if isinstance(verify_row.topic_pages, dict) else {}
+        verify_parts = _active_parts(verify_pages)
+        if len(verify_parts) != len(proposed):
+            raise SystemExit(
+                f"post-commit verification: expected {len(proposed)} active parts, found {len(verify_parts)}"
+            )
+        expected_by_key = {
+            (str(item["topic_key"]), item["part"], str(item["path"]).strip()): item["proposed_v1_hash"]
+            for item in proposed
+        }
+        for topic_key, part in verify_parts:
+            path = str(part.get("path") or "").strip()
+            key = (str(topic_key), part.get("part"), path)
+            if key not in expected_by_key:
+                raise SystemExit(f"post-commit verification: unexpected part {key}")
+            if str(part.get("content_hash") or "").strip() != expected_by_key[key]:
+                raise SystemExit(f"post-commit verification: hash mismatch for {key}")
+            if type(part.get("content_hash_version")) is not int or part.get("content_hash_version") != 1:
+                raise SystemExit(f"post-commit verification: bad version for {key}")
+        if str(verify_row.status or "") != "telegraph_completed" or str(verify_row.telegram_status or "") != "sent":
+            raise SystemExit("post-commit verification: slot status changed")
+
     after_state = {
         "generated_at": datetime.now(UTC).isoformat(),
         "slot": "2026-12-20 20:00",
         "result": result,
+        "post_commit_verification": "passed",
     }
     after_path.parent.mkdir(parents=True, exist_ok=True)
     after_path.write_text(json.dumps(after_state, ensure_ascii=False, indent=2), encoding="utf-8")
