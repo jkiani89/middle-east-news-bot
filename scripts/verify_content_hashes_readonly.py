@@ -1,4 +1,4 @@
-"""Read-only verification of V1 content hashes against Telegraph pages.
+"""Read-only verification of V1 and V2 content hashes against Telegraph pages.
 
 This script never writes to the database.  It uses the read-only audit DSN and a
 read-only transaction.

@@ -1,4 +1,4 @@
-name: Read-only V1 content-hash verification
+name: Read-only content-hash verification
 
 on:
   schedule:
@@ -19,12 +19,12 @@ on:
         type: string
 
 concurrency:
-  group: v1-readonly-verification
+  group: readonly-verification
   cancel-in-progress: false
 
 jobs:
   verify:
-    name: Verify V1 content hashes (read-only)
+    name: Verify content hashes (read-only)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -81,7 +81,7 @@ jobs:
           SLOT_HOUR: ${{ steps.resolve.outputs.slot }}
         run: |
           set -euo pipefail
-          python scripts/verify_v1_content_hashes_readonly.py \
+          python scripts/verify_content_hashes_readonly.py \
             --report-date "$REPORT_DATE" \
             --slot-hour "$SLOT_HOUR" \
             --output audit/v1_readonly_verification.json
@@ -102,7 +102,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: v1-readonly-verification
+          name: readonly-verification
           path: audit/v1_readonly_verification.json
           if-no-files-found: ignore
           retention-days: 14
