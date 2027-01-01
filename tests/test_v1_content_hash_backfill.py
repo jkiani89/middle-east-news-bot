@@ -491,7 +491,7 @@ async def test_duplicate_active_part_is_refused(integration_db):
             "content_hash_version": None,
             "extra_field": part["extra_field"],
         }
-        for part in parts[2:9]
+        for part in parts[2:]
     ]
     proposed = _proposed(parts)
 
