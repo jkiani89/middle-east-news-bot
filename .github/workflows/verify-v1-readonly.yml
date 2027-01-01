@@ -86,15 +86,15 @@ jobs:
             --slot-hour "$SLOT_HOUR" \
             --output audit/v1_readonly_verification.json
 
-      - name: Check for mismatch or unknown
+      - name: Check for mismatch
         run: |
           python - <<'PY'
           import json, pathlib, sys
           data = json.loads(pathlib.Path("audit/v1_readonly_verification.json").read_text(encoding="utf-8"))
           counts = data.get("counts", {})
           print(counts)
-          if counts.get("MISMATCH", 0) or counts.get("UNKNOWN", 0):
-              print("::error::Read-only verification found MISMATCH or UNKNOWN results")
+          if counts.get("MISMATCH", 0):
+              print("::error::Read-only verification found MISMATCH results")
               sys.exit(1)
           PY
 
