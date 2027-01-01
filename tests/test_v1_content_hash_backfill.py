@@ -456,3 +456,72 @@ async def test_extra_db_part_is_refused(integration_db):
             )
         )
         await session.commit()
+
+
+async def test_duplicate_active_part_is_refused(integration_db):
+    parts = _parts()
+    topic_pages = _topic_pages(parts)
+    # 10 active entries: one duplicated key, one unique key omitted.
+    topic_pages["il"]["parts"] = [
+        {
+            "part": 1,
+            "path": "path-il-1",
+            "url": "https://telegra.ph/path-il-1",
+            "item_count": 3,
+            "content_hash": None,
+            "content_hash_version": None,
+            "extra_field": "keep-1",
+        },
+        {
+            "part": 1,
+            "path": "path-il-1",
+            "url": "https://telegra.ph/path-il-1",
+            "item_count": 3,
+            "content_hash": None,
+            "content_hash_version": None,
+            "extra_field": "duplicate",
+        },
+    ] + [
+        {
+            "part": part["part"],
+            "path": part["path"],
+            "url": f"https://telegra.ph/{part['path']}",
+            "item_count": 3,
+            "content_hash": None,
+            "content_hash_version": None,
+            "extra_field": part["extra_field"],
+        }
+        for part in parts[2:9]
+    ]
+    proposed = _proposed(parts)
+
+    async with integration_db() as session:
+        row = TelegraphReport(
+            report_date=REPORT_DATE,
+            slot_hour=SLOT_HOUR,
+            status="telegraph_completed",
+            telegram_status="sent",
+            topic_pages=topic_pages,
+            index_path="index-path",
+        )
+        session.add(row)
+        await session.commit()
+
+    with pytest.raises(BackfillError, match="duplicate active DB parts"):
+        async with integration_db() as session:
+            await backfill_v1_content_hashes(
+                session,
+                report_date=REPORT_DATE,
+                slot_hour=SLOT_HOUR,
+                proposed_hashes=proposed,
+                dry_run=True,
+            )
+
+    async with integration_db() as session:
+        await session.execute(
+            TelegraphReport.__table__.delete().where(
+                TelegraphReport.report_date == REPORT_DATE,
+                TelegraphReport.slot_hour == SLOT_HOUR,
+            )
+        )
+        await session.commit()

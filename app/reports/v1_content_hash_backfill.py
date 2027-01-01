@@ -217,8 +217,11 @@ def _active_parts(topic_pages: Any) -> list[tuple[str, dict]]:
     return result
 
 
-def _index_db_parts(topic_pages: Any) -> dict[tuple[str, int, str], dict]:
-    index: dict[tuple[str, int, str], dict] = {}
+def _index_db_parts(
+    topic_pages: Any,
+) -> list[tuple[tuple[str, int, str], dict]]:
+    """Collect active parts as a list so duplicate keys stay visible."""
+    entries: list[tuple[tuple[str, int, str], dict]] = []
     for topic_key, part in _active_parts(topic_pages):
         part_number = _normalize_part_number(part.get("part"))
         path = _clean_path(part.get("path"))
@@ -226,8 +229,8 @@ def _index_db_parts(topic_pages: Any) -> dict[tuple[str, int, str], dict]:
             # Keep malformed parts visible under a sentinel key so counts still work.
             part_number = part_number if part_number is not None else -1
             path = path or ""
-        index.setdefault((topic_key, part_number, path), part)
-    return index
+        entries.append(((topic_key, part_number, path), part))
+    return entries
 
 
 def _stored_hash_is_present(part: dict) -> bool:
@@ -244,8 +247,8 @@ def _validate_mapping(
     proposed: list[PartMapping],
     live_hashes: dict[tuple[str, int, str], str],
 ) -> tuple[list[tuple[str, int, str]], dict[tuple[str, int, str], dict]]:
-    db_index = _index_db_parts(topic_pages)
-    db_keys = set(db_index)
+    db_entries = _index_db_parts(topic_pages)
+    db_keys = [key for key, _part in db_entries]
 
     # Malformed active parts (missing number/path) are represented with -1/"" keys.
     # They still count as unexpected parts and must fail the count check.
@@ -255,9 +258,15 @@ def _validate_mapping(
         raise BackfillError(
             f"expected exactly {TARGET_PART_COUNT} active DB parts, found {len(db_keys)}"
         )
-    if db_keys != proposed_keys:
-        missing = sorted(proposed_keys - db_keys)
-        extra = sorted(db_keys - proposed_keys)
+    if len(set(db_keys)) != len(db_keys):
+        duplicates = sorted({key for key in db_keys if db_keys.count(key) > 1})
+        raise BackfillError(f"duplicate active DB parts: {duplicates}")
+
+    db_index = dict(db_entries)
+    db_key_set = set(db_keys)
+    if db_key_set != proposed_keys:
+        missing = sorted(proposed_keys - db_key_set)
+        extra = sorted(db_key_set - proposed_keys)
         details: list[str] = []
         if missing:
             details.append(f"missing DB parts: {missing}")
