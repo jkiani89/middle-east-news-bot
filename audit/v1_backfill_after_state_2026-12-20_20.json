@@ -1,0 +1,89 @@
+{
+  "generated_at": "2027-01-01T17:48:34.510063+00:00",
+  "slot": "2026-12-20 20:00",
+  "result": {
+    "report_date": "2026-12-20",
+    "slot_hour": 20,
+    "dry_run": false,
+    "executed": true,
+    "transaction": "committed",
+    "updated_count": 10,
+    "before_hash_count": 10,
+    "after_hash_count": 10,
+    "target_part_count": 10,
+    "parts": [
+      {
+        "topic_key": "il",
+        "part": 1,
+        "path": "اسرائیل--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵--بخش-۱-از-۲-12-20",
+        "proposed_hash": "sha256:37c5eb717c34571b6f863265e8fd16d20502a96a109d3812ae550fddd6f2aec8",
+        "version": 1
+      },
+      {
+        "topic_key": "il",
+        "part": 2,
+        "path": "اسرائیل--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵--بخش-۲-از-۲-12-20",
+        "proposed_hash": "sha256:83f94827087ded9ceb15de8dd18ff154a0a27b0bb1d8fd753300b35101b8fac3",
+        "version": 1
+      },
+      {
+        "topic_key": "ir",
+        "part": 1,
+        "path": "ایران-و-آمریکا--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+        "proposed_hash": "sha256:c3b253b6115ee0668a8266e6003282af6daff9b089af5da7ab0841bda774fc2b",
+        "version": 1
+      },
+      {
+        "topic_key": "me",
+        "part": 1,
+        "path": "تحولات-خاورمیانه--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵--بخش-۱-از-۲-12-20",
+        "proposed_hash": "sha256:8228d8d7212e0f217deb6997c3c95a9996ab1da661704ffabc83c424dec9546b",
+        "version": 1
+      },
+      {
+        "topic_key": "me",
+        "part": 2,
+        "path": "تحولات-خاورمیانه--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵--بخش-۲-از-۲-12-20",
+        "proposed_hash": "sha256:06513c1da5b1da267613e71068401e0941e3a597d0b94a134e11da634799f4bf",
+        "version": 1
+      },
+      {
+        "topic_key": "other",
+        "part": 1,
+        "path": "سایر-تحولات--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+        "proposed_hash": "sha256:1bb9c2c25e747299987fb08e724fb760ad20dabcbd63587c54e6ef4217cadeb2",
+        "version": 1
+      },
+      {
+        "topic_key": "ru-ua",
+        "part": 1,
+        "path": "روسیه-و-اوکراین--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+        "proposed_hash": "sha256:bbfa10260e0c2f16d8e326453ee37f643b28943a68798e7c142fab376a8dc3d4",
+        "version": 1
+      },
+      {
+        "topic_key": "us",
+        "part": 1,
+        "path": "سیاست-داخلی-آمریکا--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+        "proposed_hash": "sha256:033a5195aabeb43ffb3cd25348fc7bae0a2549db69612b72dc6ed4363495db55",
+        "version": 1
+      },
+      {
+        "topic_key": "us-cn",
+        "part": 1,
+        "path": "آمریکا-و-چین--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+        "proposed_hash": "sha256:ac9e203232bfb435b22ac869aff3ddf724bf99e040277c2e399fd549940d950e",
+        "version": 1
+      },
+      {
+        "topic_key": "ye",
+        "part": 1,
+        "path": "عربستان-و-یمن--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+        "proposed_hash": "sha256:ffc7d8d65569974d58581aaafa9a11c922ea8bc31fe7f767893275c8a80b30dd",
+        "version": 1
+      }
+    ]
+  },
+  "post_commit_verification": "passed",
+  "stage": "corrective_post_write"
+}
