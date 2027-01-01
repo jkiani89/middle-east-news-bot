@@ -107,7 +107,7 @@ async def verify_slot_readonly(
                     except Exception:  # noqa: BLE001 - diagnostic, no retry
                         status, reason = UNKNOWN, "telegraph_parse_failed"
 
-                if path and fetch_ok and parse_ok:
+                if fetch_ok and parse_ok:
                     # Compute observed hash using the version-appropriate
                     # normalization.  Each version keeps its own independent
                     # algorithm; hashes are never converted.
@@ -125,7 +125,6 @@ async def verify_slot_readonly(
                             else:
                                 observed_hash = digest_value
                         except Exception:  # noqa: BLE001 - diagnostic, no retry
-                            observed_hash = ""
                             parse_ok = False
                             status, reason = UNKNOWN, "telegraph_normalization_failed"
 

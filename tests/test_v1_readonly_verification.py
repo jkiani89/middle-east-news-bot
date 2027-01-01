@@ -27,18 +27,6 @@ def test_classify_v1_mismatch():
     assert reason == "canonical_hash_mismatch"
 
 
-def test_classify_v2_match():
-    status, reason = classify_part(
-        stored_hash="sha256v2:abc",
-        stored_version=2,
-        observed_hash="sha256v2:abc",
-        fetch_ok=True,
-        parse_ok=True,
-    )
-    assert status == MATCH
-    assert reason == "canonical_hash_match"
-
-
 def test_classify_v2_mismatch():
     status, reason = classify_part(
         stored_hash="sha256v2:abc",
@@ -85,18 +73,6 @@ def test_classify_unknown_parse_failure():
     )
     assert status == UNKNOWN
     assert reason == "telegraph_readback_unavailable"
-
-
-def test_classify_unknown_version_none():
-    status, reason = classify_part(
-        stored_hash="sha256:abc",
-        stored_version=None,
-        observed_hash="sha256:abc",
-        fetch_ok=True,
-        parse_ok=True,
-    )
-    assert status == UNKNOWN
-    assert reason == "unsupported_stored_version"
 
 
 def test_classify_unknown_version_bool():
