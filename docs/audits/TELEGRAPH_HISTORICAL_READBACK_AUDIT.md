@@ -2,49 +2,66 @@
 
 ## Base Commit
 
-`774a39f3a7903326c4cc054c88457e7c0f7320a9` on branch `audit/evidence-telegraph-ledger`.
+`d27d4ca` on branch `audit/evidence-telegraph-ledger`.
 
 ## Run Method
 
 - Script: `scripts/audit_historical_telegraph_slot.py`
-- Command: `python3 scripts/audit_historical_telegraph_slot.py --report-date 2027-01-01 --slot-hour 8`
-- Live flags (`--check-live`, `--verify-live-parts`): not run, because read-only could not be established.
-- Independent connection test: `asyncpg.connect("postgresql://newsbot:...@localhost:5432/newsbot")` failed with `OSError` (Errno 111, connection refused on `127.0.0.1:5432` and `::1:5432`).
-- `_enforce_read_only` was called and attempted `session.execute("SET TRANSACTION READ ONLY")`; the connection failed before the command could succeed in PostgreSQL.
+- Command: `python3 scripts/audit_historical_telegraph_slot.py --report-date <date> --slot-hour <8|20>` (run for all 94 stored slots, 2026-11-15 to 2027-01-01).
+- Live flags (`--check-live`, `--verify-live-parts`): not run. `TELEGRAPH_ACCESS_TOKEN` is not configured, and these flags contact the Telegraph API.
+- Database: read-only connection verified with `SET TRANSACTION READ ONLY` (audit_ro user on Aiven PostgreSQL).
+- Read-only was established for every slot.
 
 ## Result
 
-**BLOCKED**
+**PASS WITH CONDITIONS**
 
-Reason: no PostgreSQL instance reachable at `localhost:5432`. `_enforce_read_only` was called and attempted `SET TRANSACTION READ ONLY`, but the connection failed before success. The script returned `database_not_read_only`.
+Structural audit passed for 94 slots. All stored Telegraph topic parts are V1 (no `content_hash`). No invalid content hashes were found. Live Telegraph readback was not performed.
 
-## Audit Script Output
+## Scope
 
-```json
-{
-  "reasons": ["database_not_read_only"],
-  "repair_eligible": false,
-  "report_date": "2027-01-01",
-  "slot_hour": 8,
-  "sufficient": false,
-  "sufficient_scope": "structural_data_only",
-  "telegraph_row_present": false
-}
-```
+- Slots checked: 94 (48 at hour 08, 46 at hour 20).
+- Slots with a Telegraph row: 94.
+- Slot status counts: `published` 93, `in_flight` 1.
+- Telegram status counts: `sent` 94.
+- Already complete: 92.
+- Topics checked: 733.
+- Active parts checked: 929.
+- Topics without `content_hash` (V1): 733 (all topics).
+- Parts without `content_hash` (V1): 929 (all active parts).
+- Parts with `content_hash` (V2): 0.
+- Content-hash version values present: none (all V1).
+- Topics with invalid content hash: 0.
+- Topics without URL: 2.
+- Topics without path: 2.
+- Topics with invalid part URL: 2.
+- Topics with invalid part number: 0.
+- Topics with invalid parts structure: 0.
+- Flat legacy topic entries: 48.
 
-Note: `telegraph_row_present: false` is the default error-path value. It does not prove that a historical record is absent; the record was not checked.
+## Reasons Recorded
+
+- `topic_pages_without_content_hash`: 93 slots.
+- `slot_status_in_flight`: 1 slot.
+- `no_message_ids`: 1 slot.
+- `missing_index_path`: 1 slot.
+- `no_online_topic_pages`: 1 slot.
+- `topic_pages_without_url`: 1 slot.
+- `topic_pages_without_path`: 1 slot.
+- `topic_pages_with_invalid_part_url`: 1 slot.
 
 ## Findings
 
-- No historical records were read.
-- No V1/V2 hash comparison was performed.
-- No live Telegraph readback was performed.
-- No mismatch or match counts are available.
+- Historical data is entirely V1. No V2 hashes exist yet, which is expected because V2 adoption has not been enabled.
+- No malformed or invalid content hashes were found.
+- One slot (2026-12-31 20:00) is `in_flight` with missing index path/URLs; this is a data-quality issue, not a hash issue.
+- Live Telegraph readback (`--check-live`, `--verify-live-parts`) was not run. `TELEGRAPH_ACCESS_TOKEN` is not configured, so these checks cannot execute.
 
 ## Limitations
 
-- Database connection is required for any historical audit.
-- `SET TRANSACTION READ ONLY` was attempted but could not be verified, because the connection failed.
+- Live Telegraph readback was not performed; only structural database audit was done.
+- One slot has incomplete data (`in_flight`).
+- No V2 hashes exist to compare against V1.
 
 ## Protected State (unchanged)
 
@@ -55,4 +72,4 @@ Note: `telegraph_row_present: false` is the default error-path value. It does no
 
 ## Next Prerequisite
 
-A running PostgreSQL instance with the project schema and data, reachable via the configured `DATABASE_URL`, with read-only access verified by `SET TRANSACTION READ ONLY`.
+Configure `TELEGRAPH_ACCESS_TOKEN` and run `--verify-live-parts` for a sample of slots to validate live readback before considering V2 adoption.
