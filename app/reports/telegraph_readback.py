@@ -9,14 +9,20 @@ other metadata.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
-import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from app.reports.telegraph_content_hash import canonical_hash_from_snapshot
+from app.reports.telegraph_content_hash import (
+    MISSING_VERSION,
+    ContentHash,
+    ContentHashError,
+    canonical_hash_from_snapshot,
+    normalize_nodes_v2,
+)
 
 VERIFIED_MATCH = "VERIFIED_MATCH"
 VERIFIED_MISMATCH = "VERIFIED_MISMATCH"
@@ -26,10 +32,17 @@ UNSUPPORTED = "UNSUPPORTED"
 READBACK_STATUSES = frozenset(
     {VERIFIED_MATCH, VERIFIED_MISMATCH, UNKNOWN, UNSUPPORTED}
 )
-_CONTENT_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _MAX_JSON_DEPTH = 64
 # Version of the evidence-confirmed readback normalisation contract.
 READBACK_NORMALIZATION_VERSION = 1
+
+
+def normalization_label(content_hash_version: int) -> int:
+    if content_hash_version == 1:
+        return READBACK_NORMALIZATION_VERSION
+    if content_hash_version == 2:
+        return 2
+    raise ContentHashError("invalid_hash_version")
 
 
 class ReadbackFormatError(ValueError):
@@ -56,6 +69,8 @@ class ReadbackVerification:
     expected_hash: str = ""
     observed_hash: str = ""
     nodes: list[dict[str, Any]] | None = None
+    content_hash_version: int | None = None
+    normalization_version: int | None = None
     checked_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
 
@@ -229,92 +244,175 @@ def canonicalize_page_readback(
     return canonicalize_readback(response.get("content"))
 
 
-def _expected_hash_problem(expected_hash: Any) -> ReadbackVerification | None:
-    if not isinstance(expected_hash, str) or not expected_hash.strip():
-        return ReadbackVerification(
-            status=UNSUPPORTED,
-            reason="missing_expected_hash",
-            checked_at=_now(),
-        )
-    if not _CONTENT_HASH_RE.fullmatch(expected_hash):
-        return ReadbackVerification(
-            status=UNKNOWN,
-            reason="invalid_expected_hash",
-            expected_hash=str(expected_hash),
-            checked_at=_now(),
-        )
-    return None
+
+def _coerce_expected_hash(expected: Any, expected_hash: Any) -> ContentHash:
+    if isinstance(expected, ContentHash):
+        return expected
+    candidate = expected if expected is not None else expected_hash
+    if candidate is None:
+        candidate = ""
+    return ContentHash.from_stored(candidate, MISSING_VERSION)
+
+
+def readback_snapshot(raw: Any) -> list[dict[str, Any]]:
+    if raw is None:
+        raise ReadbackFormatError(UNKNOWN, "content_missing")
+    if isinstance(raw, str):
+        stripped = raw.lstrip(" \t\r\n\ufeff")
+        if not stripped:
+            raise ReadbackFormatError(UNKNOWN, "empty_content")
+        if stripped.startswith("<"):
+            raise ReadbackFormatError(UNSUPPORTED, "html_readback_unsupported")
+        parsed = _parse_strict_json(raw)
+        if isinstance(parsed, str) and parsed.lstrip().startswith("<"):
+            raise ReadbackFormatError(UNSUPPORTED, "html_readback_unsupported")
+        if not isinstance(parsed, list):
+            raise ReadbackFormatError(UNKNOWN, "content_not_node_list")
+        return _validated_nodes(parsed)
+    if isinstance(raw, list):
+        return _validated_nodes(raw)
+    raise ReadbackFormatError(UNKNOWN, "content_not_node_list")
+
+
+def readback_page_snapshot(response: Any, expected_path: str) -> list[dict[str, Any]]:
+    if not isinstance(expected_path, str) or not expected_path.strip():
+        raise ReadbackFormatError(UNKNOWN, "invalid_expected_path")
+    if not isinstance(response, dict):
+        raise ReadbackFormatError(UNKNOWN, "invalid_get_page_response")
+    actual_path = response.get("path")
+    if not isinstance(actual_path, str) or not actual_path:
+        raise ReadbackFormatError(UNKNOWN, "response_path_missing")
+    if actual_path != expected_path:
+        raise ReadbackFormatError(UNKNOWN, "response_path_mismatch")
+    if "content" not in response or response.get("content") is None:
+        raise ReadbackFormatError(UNKNOWN, "content_missing")
+    return readback_snapshot(response.get("content"))
+
+
+def normalize_snapshot(snapshot: Any, version: int) -> list[dict[str, Any]]:
+    if type(version) is not int or version not in (1, 2):
+        raise ContentHashError("invalid_hash_version")
+    if version == 1:
+        return copy.deepcopy(normalize_readback_nodes(snapshot))
+    return copy.deepcopy(normalize_nodes_v2(snapshot))
 
 
 def verify_canonical_snapshot(
-    nodes: list[dict[str, Any]], *, expected_hash: Any
+    snapshot: Any,
+    expected: Any = None,
+    *,
+    expected_hash: Any = None,
 ) -> ReadbackVerification:
-    """Compare an already strict node snapshot with the expected content hash."""
-
-    problem = _expected_hash_problem(expected_hash)
-    if problem is not None:
-        return problem
     try:
-        observed_hash = canonical_hash_from_snapshot(nodes)
-    except (TypeError, ValueError):
+        expected_pair = _coerce_expected_hash(expected, expected_hash)
+    except ContentHashError as exc:
+        candidate = expected if expected is not None else expected_hash
+        status = UNSUPPORTED if exc.reason == "missing_expected_hash" else UNKNOWN
+        return ReadbackVerification(
+            status=status,
+            reason=exc.reason,
+            expected_hash=str(candidate or ""),
+            checked_at=_now(),
+        )
+    try:
+        normalized = normalize_snapshot(snapshot, expected_pair.version)
+    except (TypeError, ValueError, ContentHashError):
         return ReadbackVerification(
             status=UNKNOWN,
             reason="invalid_content_snapshot",
-            expected_hash=str(expected_hash),
+            expected_hash=expected_pair.value,
+            content_hash_version=expected_pair.version,
+            normalization_version=normalization_label(expected_pair.version),
             checked_at=_now(),
         )
-    if observed_hash == expected_hash:
+    observed_digest_value = canonical_hash_from_snapshot(normalized)
+    if expected_pair.version == 2:
+        observed_value = "sha256v2:" + observed_digest_value[len("sha256:"):]
+    else:
+        observed_value = observed_digest_value
+    if observed_value == expected_pair.value:
         return ReadbackVerification(
             status=VERIFIED_MATCH,
             reason="canonical_hash_equal",
-            expected_hash=str(expected_hash),
-            observed_hash=observed_hash,
-            nodes=nodes,
+            expected_hash=expected_pair.value,
+            observed_hash=observed_value,
+            nodes=snapshot if isinstance(snapshot, list) else None,
+            content_hash_version=expected_pair.version,
+            normalization_version=normalization_label(expected_pair.version),
             checked_at=_now(),
         )
     return ReadbackVerification(
         status=VERIFIED_MISMATCH,
         reason="canonical_hash_mismatch",
-        expected_hash=str(expected_hash),
-        observed_hash=observed_hash,
-        nodes=nodes,
+        expected_hash=expected_pair.value,
+        observed_hash=observed_value,
+        nodes=snapshot if isinstance(snapshot, list) else None,
+        content_hash_version=expected_pair.version,
+        normalization_version=normalization_label(expected_pair.version),
         checked_at=_now(),
     )
 
 
-def verify_readback(raw: Any, *, expected_hash: Any) -> ReadbackVerification:
-    """Canonicalize raw readback content and compare it to ``expected_hash``."""
-
-    problem = _expected_hash_problem(expected_hash)
-    if problem is not None:
-        return problem
+def verify_readback(
+    raw: Any,
+    expected: Any = None,
+    *,
+    expected_hash: Any = None,
+) -> ReadbackVerification:
     try:
-        nodes = canonicalize_readback(raw)
+        expected_pair = _coerce_expected_hash(expected, expected_hash)
+    except ContentHashError as exc:
+        candidate = expected if expected is not None else expected_hash
+        status = UNSUPPORTED if exc.reason == "missing_expected_hash" else UNKNOWN
+        return ReadbackVerification(
+            status=status,
+            reason=exc.reason,
+            expected_hash=str(candidate or ""),
+            checked_at=_now(),
+        )
+    try:
+        nodes = readback_snapshot(raw)
     except ReadbackFormatError as exc:
         return ReadbackVerification(
             status=exc.status,
             reason=exc.reason,
-            expected_hash=str(expected_hash),
+            expected_hash=expected_pair.value,
+            content_hash_version=expected_pair.version,
+            normalization_version=normalization_label(expected_pair.version),
             checked_at=_now(),
         )
-    return verify_canonical_snapshot(nodes, expected_hash=expected_hash)
+    return verify_canonical_snapshot(nodes, expected_pair)
 
 
 def verify_page_readback(
-    response: Any, *, expected_path: str, expected_hash: Any
+    response: Any,
+    *,
+    expected_path: str,
+    expected: Any = None,
+    expected_hash: Any = None,
 ) -> ReadbackVerification:
-    """Verify a full ``getPage`` response against path and content hash."""
-
-    problem = _expected_hash_problem(expected_hash)
-    if problem is not None:
-        return problem
+    # Support both old keyword order: verify_page_readback(response, expected_path=..., expected_hash=...)
+    # and new: verify_page_readback(response, expected_path=..., expected=...)
     try:
-        nodes = canonicalize_page_readback(response, expected_path=expected_path)
+        expected_pair = _coerce_expected_hash(expected, expected_hash)
+    except ContentHashError as exc:
+        candidate = expected if expected is not None else expected_hash
+        status = UNSUPPORTED if exc.reason == "missing_expected_hash" else UNKNOWN
+        return ReadbackVerification(
+            status=status,
+            reason=exc.reason,
+            expected_hash=str(candidate or ""),
+            checked_at=_now(),
+        )
+    try:
+        nodes = readback_page_snapshot(response, expected_path)
     except ReadbackFormatError as exc:
         return ReadbackVerification(
             status=exc.status,
             reason=exc.reason,
-            expected_hash=str(expected_hash),
+            expected_hash=expected_pair.value,
+            content_hash_version=expected_pair.version,
+            normalization_version=normalization_label(expected_pair.version),
             checked_at=_now(),
         )
-    return verify_canonical_snapshot(nodes, expected_hash=expected_hash)
+    return verify_canonical_snapshot(nodes, expected_pair)

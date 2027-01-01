@@ -118,7 +118,7 @@ def test_existing_probe_page_blocks_create(tmp_path, capsys):
             {
                 "path": "old-probe",
                 "url": "https://telegra.ph/old-probe",
-                "title": "READBACK-VALIDATION-20260101T000000Z",
+                "title": "READBACK-VALIDATION-V2-20260101T000000Z",
             }
         ]
     )
@@ -193,7 +193,7 @@ def test_probe_page_on_later_listing_page_blocks_create(tmp_path, monkeypatch):
         {
             "path": "p3",
             "url": "https://telegra.ph/p3",
-            "title": "READBACK-VALIDATION-20260101T000000Z",
+            "title": "READBACK-VALIDATION-V2-20260101T000000Z",
         },
     ]
 
@@ -368,3 +368,14 @@ def test_workflow_static_safety_guards():
     # Evidence upload runs even on failure.
     assert "if: always()" in text
     assert "actions/upload-artifact@v4" in text
+    # The workflow pins execution to one approved commit and verifies it before
+    # any secret-bearing step.
+    assert "APPROVED_VALIDATION_SHA:" in text
+    assert "ref: ${{ env.APPROVED_VALIDATION_SHA }}" in text
+    assert "Verify checked-out commit matches approved SHA" in text
+    verify_pos = text.index("Verify checked-out commit matches approved SHA")
+    run_pos = text.index("Run readback validation (one page)")
+    assert verify_pos < run_pos
+    # The secret is only in the run step; the verify step must not reference it.
+    between = text[verify_pos:run_pos]
+    assert "TELEGRAPH_ACCESS_TOKEN" not in between

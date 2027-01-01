@@ -11,8 +11,11 @@ boundary against deliberate low-level techniques such as ``object.__setattr__`` 
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import re
+from dataclasses import dataclass
 from typing import Any
 
 MAX_CONTENT_BYTES = 64 * 1024
@@ -162,3 +165,138 @@ def prepare_telegraph_content(
     """Build one immutable wire snapshot and its canonical content hash."""
     wire_json = _dump_wire_json(_normalized_nodes(nodes))
     return PreparedContent(wire_json=wire_json, max_bytes=max_bytes)
+
+
+MISSING_VERSION = object()
+
+_FULL_HASH_RE = re.compile(r"^(?:sha256|sha256v2):[0-9a-f]{64}$")
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+class ContentHashError(ValueError):
+    """Typed error for invalid stored hash/version pairs."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+@dataclass(frozen=True)
+class ContentHash:
+    value: str
+    version: int
+
+    def __post_init__(self) -> None:
+        if type(self.version) is not int or self.version not in (1, 2):
+            raise ContentHashError("invalid_hash_version")
+        if not isinstance(self.value, str) or not _FULL_HASH_RE.fullmatch(self.value):
+            raise ContentHashError("invalid_expected_hash")
+        expected_prefix = "sha256:" if self.version == 1 else "sha256v2:"
+        if not self.value.startswith(expected_prefix):
+            raise ContentHashError("hash_version_prefix_mismatch")
+
+    @classmethod
+    def from_stored(cls, hash_value: Any, version_value: Any) -> ContentHash:
+        if (
+            hash_value is None
+            or not isinstance(hash_value, str)
+            or not hash_value.strip()
+        ):
+            raise ContentHashError("missing_expected_hash")
+        if not _FULL_HASH_RE.fullmatch(hash_value):
+            raise ContentHashError("invalid_expected_hash")
+        if version_value is MISSING_VERSION:
+            if hash_value.startswith("sha256v2:"):
+                raise ContentHashError("hash_version_prefix_mismatch")
+            return cls(value=hash_value, version=1)
+        if type(version_value) is not int or version_value not in (1, 2):
+            raise ContentHashError("invalid_hash_version")
+        expected_prefix = "sha256:" if version_value == 1 else "sha256v2:"
+        if not hash_value.startswith(expected_prefix):
+            raise ContentHashError("hash_version_prefix_mismatch")
+        return cls(value=hash_value, version=version_value)
+
+
+def normalize_nodes_v2(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _normalize_list(items: list[Any]) -> list[Any]:
+        normalized_items: list[Any] = []
+        for item in items:
+            if isinstance(item, dict):
+                normalized_items.append(_normalize_node(item))
+            elif isinstance(item, list):
+                normalized_items.append(_normalize_list(item))
+            else:
+                normalized_items.append(item)
+        merged: list[Any] = []
+        for item in normalized_items:
+            if isinstance(item, str) and merged and isinstance(merged[-1], str):
+                merged[-1] = merged[-1] + item
+            else:
+                merged.append(item)
+        return merged
+
+    def _normalize_node(node: dict[str, Any]) -> dict[str, Any]:
+        out = dict(node)
+        tag = out.get("tag")
+        if tag == "strong":
+            out["tag"] = "b"
+            tag = "b"
+        attrs = out.get("attrs")
+        if isinstance(attrs, dict):
+            new_attrs = dict(attrs)
+            changed = False
+            if (
+                tag == "h4"
+                and set(new_attrs.keys()) == {"id"}
+                and isinstance(new_attrs.get("id"), str)
+                and bool(new_attrs.get("id"))
+            ):
+                new_attrs.pop("id")
+                changed = True
+            if tag == "a" and new_attrs.get("target") == "_blank":
+                new_attrs.pop("target")
+                changed = True
+            if changed:
+                if new_attrs:
+                    out["attrs"] = new_attrs
+                else:
+                    out.pop("attrs", None)
+        children = out.get("children")
+        if isinstance(children, list):
+            out["children"] = _normalize_list(children)
+        return out
+
+    return [_normalize_node(node) for node in nodes]
+
+
+def content_hash_for_version(
+    nodes: list[dict[str, Any]], *, version: int = 2
+) -> ContentHash:
+    if version != 2:
+        raise ContentHashError("unsupported_hash_version")
+    kept = _normalized_nodes(nodes)
+    normalized = normalize_nodes_v2(copy.deepcopy(kept))
+    digest_value = _canonical_hash_from_snapshot(normalized)
+    if not digest_value.startswith("sha256:"):
+        raise ContentHashError("invalid_expected_hash")
+    digest = digest_value[len("sha256:"):]
+    if not _DIGEST_RE.fullmatch(digest):
+        raise ContentHashError("invalid_expected_hash")
+    return ContentHash(value=f"sha256v2:{digest}", version=2)
+
+
+def ledger_expected_hash(pair: ContentHash) -> str:
+    if not isinstance(pair, ContentHash):
+        raise ContentHashError("invalid_expected_hash")
+    # Re-validate through the constructor rules.
+    ContentHash(value=pair.value, version=pair.version)
+    if pair.version == 1:
+        expected_prefix = "sha256:"
+    else:
+        expected_prefix = "sha256v2:"
+    if not pair.value.startswith(expected_prefix):
+        raise ContentHashError("hash_version_prefix_mismatch")
+    digest = pair.value[len(expected_prefix):]
+    if not _DIGEST_RE.fullmatch(digest):
+        raise ContentHashError("invalid_expected_hash")
+    return "sha256:" + digest

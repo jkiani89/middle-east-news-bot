@@ -32,11 +32,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.reports.telegraph_client import TelegraphClient, TelegraphError  # noqa: E402
 from app.reports.telegraph_content_hash import (  # noqa: E402
     canonical_content_hash,
+    content_hash_for_version,
     prepare_telegraph_content,
 )
 from app.reports.telegraph_readback import (  # noqa: E402
     ReadbackFormatError,
-    canonicalize_page_readback,
+    readback_page_snapshot,
     verify_canonical_snapshot,
 )
 
@@ -186,6 +187,8 @@ async def validate_with_client(
     prepared = prepare_telegraph_content(_test_nodes())
     prepared_hash = prepared.content_hash
     prepared_wire = prepared.wire_json
+    prepared_nodes = prepared.to_nodes()
+    v2_pair = content_hash_for_version(prepared_nodes, version=2)
 
     title = f"{PROBE_TITLE_PREFIX}{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
 
@@ -266,9 +269,9 @@ async def validate_with_client(
     canonical_ok = True
     canonical_error = None
     try:
-        parsed = canonicalize_page_readback(full, expected_path=path)
+        parsed = readback_page_snapshot(full, expected_path=path)
         readback_hash = canonical_content_hash(parsed)
-        verification = verify_canonical_snapshot(parsed, expected_hash=prepared_hash)
+        verification = verify_canonical_snapshot(parsed, v2_pair)
     except Exception as exc:  # noqa: BLE001 - report, never crash
         canonical_ok = False
         canonical_error = safe_error(exc)

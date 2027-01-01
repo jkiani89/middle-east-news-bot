@@ -23,7 +23,10 @@ from app.reports.telegraph_client import (
     TelegraphPage,
     build_content,
 )
-from app.reports.telegraph_content_hash import PreparedContent, canonical_content_hash
+from app.reports.telegraph_content_hash import (
+    PreparedContent,
+    content_hash_for_version,
+)
 from app.reports.telegraph_pagination import plan_topic_parts
 from app.reports.telegraph_report import (
     SUMMARY_MISSING_LABEL,
@@ -728,9 +731,12 @@ async def test_publish_persists_part_content_hash_and_no_topic_hash():
     )
     entry = session.row.topic_pages["ir"]
     part = entry["parts"][0]
-    assert part["content_hash"].startswith("sha256:")
-    assert len(part["content_hash"]) == len("sha256:") + 64
-    assert part["content_hash"] == canonical_content_hash(client.contents[part["path"]])
+    assert part["content_hash"].startswith("sha256v2:")
+    assert len(part["content_hash"]) == len("sha256v2:") + 64
+    assert part["content_hash"] == content_hash_for_version(
+        client.contents[part["path"]], version=2
+    ).value
+    assert part["content_hash_version"] == 2
     assert "content_hash" not in entry
 
 
@@ -754,7 +760,8 @@ async def test_pending_create_stores_content_hash_before_create_page():
         session, report_date=date(2026, 11, 14), slot_hour=8, client=client, items=items
     )
     pending = captured["pending"]
-    assert pending["content_hash"].startswith("sha256:")
+    assert pending["content_hash"].startswith("sha256v2:")
+    assert pending.get("content_hash_version") == 2
     assert session.row.topic_pages["ir"]["parts"][0]["content_hash"] == pending["content_hash"]
 
 
@@ -772,7 +779,8 @@ async def test_unknown_create_preserves_pending_marker_and_blocks_retry_create()
         session, report_date=rep_date, slot_hour=8, client=_UnknownCreateClient(), items=items
     )
     part = session.row.topic_pages["ir"]["parts"][0]
-    assert part["pending_create"]["content_hash"].startswith("sha256:")
+    assert part["pending_create"]["content_hash"].startswith("sha256v2:")
+    assert part["pending_create"].get("content_hash_version") == 2
     assert part["pending_create"]["remote_outcome"] == "unknown"
     assert part["pending_create"]["content_hash"] != ""
 
@@ -802,7 +810,9 @@ async def test_edit_updates_part_content_hash():
     )
     part = session.row.topic_pages["ir"]["parts"][0]
     assert part["content_hash"] != first_hash
-    assert part["content_hash"] == canonical_content_hash(retry.contents[part["path"]])
+    assert part["content_hash"] == content_hash_for_version(
+        retry.contents[part["path"]], version=2
+    ).value
 
 
 @pytest.mark.asyncio
@@ -819,7 +829,8 @@ async def test_pending_create_commit_failure_prevents_create_page():
     assert session.needs_rollback is False
     assert "ir" not in (session.states_at_failure[0] or {})
     committed_part = session.committed_topic_pages["ir"]["parts"][0]
-    assert committed_part["pending_create"]["content_hash"].startswith("sha256:")
+    assert committed_part["pending_create"]["content_hash"].startswith("sha256v2:")
+    assert committed_part["pending_create"].get("content_hash_version") == 2
     assert committed_part["pending_create"]["remote_outcome"] == "unknown"
     assert committed_part["path"] == ""
 

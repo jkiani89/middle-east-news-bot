@@ -27,6 +27,9 @@ jobs:
     timeout-minutes: 15
     env:
       TELEGRAPH_ENABLED: 'true'
+      # The only code commit allowed to run in the validation step.  The workflow
+      # checks this commit out explicitly and verifies HEAD before any secret is used.
+      APPROVED_VALIDATION_SHA: '8397c123196f748c68528593ef97da53b5980968'
     steps:
       - name: Reject re-run of this workflow
         # concurrency only blocks overlap.  A later re-run (run_attempt > 1) is
@@ -50,8 +53,33 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout repository
+      - name: Check approved SHA format
+        env:
+          APPROVED_SHA: ${{ env.APPROVED_VALIDATION_SHA }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$APPROVED_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::APPROVED_VALIDATION_SHA must be a 40-char lowercase commit SHA" >&2
+            exit 1
+          fi
+
+      - name: Checkout approved validation commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APPROVED_VALIDATION_SHA }}
+
+      - name: Verify checked-out commit matches approved SHA
+        # Runs before any secret-bearing step.  A mismatch stops the run here.
+        env:
+          APPROVED_SHA: ${{ env.APPROVED_VALIDATION_SHA }}
+        run: |
+          set -euo pipefail
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          if [ "$ACTUAL_SHA" != "$APPROVED_SHA" ]; then
+            echo "::error::Checked-out commit $ACTUAL_SHA does not match approved SHA $APPROVED_SHA" >&2
+            exit 1
+          fi
+          echo "Verified validation commit: $ACTUAL_SHA"
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5

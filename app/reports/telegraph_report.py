@@ -22,6 +22,7 @@ A failed notification therefore only retries the notification; completed pages a
 
 from __future__ import annotations
 
+import copy
 import html
 import json
 import logging
@@ -71,7 +72,14 @@ from app.reports.telegraph_client import (
     TelegraphError,
     build_client,
 )
-from app.reports.telegraph_content_hash import canonical_content_hash
+from app.reports.telegraph_content_hash import (
+    MISSING_VERSION,
+    ContentHash,
+    ContentHashError,
+    canonical_content_hash,
+    content_hash_for_version,
+    ledger_expected_hash,
+)
 from app.reports.telegraph_pagination import (
     LAYOUT_VERSION,
     PAGE_CONTENT_BUDGET_BYTES,
@@ -86,7 +94,7 @@ from app.reports.telegraph_readback import (
     VERIFIED_MATCH,
     VERIFIED_MISMATCH,
     ReadbackFormatError,
-    canonicalize_page_readback,
+    readback_page_snapshot,
     verify_canonical_snapshot,
 )
 from app.telegram.publisher import country_flags
@@ -1396,7 +1404,7 @@ async def _recover_pending_page(
         return {"orphan": path, "url": url, "reason": f"getPage failed: {exc}"}
 
     try:
-        parsed = canonicalize_page_readback(full, expected_path=path)
+        parsed = readback_page_snapshot(full, expected_path=path)
     except ReadbackFormatError as exc:
         logger.warning("Could not read orphan candidate %s: %s", path, exc)
         return {"orphan": path, "url": url, "reason": f"getPage failed: {exc}"}
@@ -1431,8 +1439,14 @@ async def _recover_pending_page(
     if h4_count != int(expected_items):
         return {"orphan": path, "url": url, "reason": f"h4 count {h4_count} != expected {expected_items}"}
 
-    pending_hash = str(pending.get("content_hash") or "").strip()
-    verification = verify_canonical_snapshot(parsed, expected_hash=pending_hash)
+    try:
+        pending_pair = ContentHash.from_stored(
+            pending.get("content_hash"),
+            pending.get("content_hash_version", MISSING_VERSION),
+        )
+    except ContentHashError as exc:
+        return {"adopted_hash_invalid": exc.reason}
+    verification = verify_canonical_snapshot(parsed, pending_pair)
     if verification.status == UNSUPPORTED:
         return {"orphan": path, "url": url, "reason": "valid content_hash missing from pending marker"}
     elif verification.status == UNKNOWN:
@@ -1868,7 +1882,8 @@ async def publish_telegraph_report(
             try:
                 assert effective_client is not None
                 part_target = _part_requirement_target(key, plan.part)
-                part_hash = canonical_content_hash(nodes)
+                part_pair = content_hash_for_version(nodes, version=2)
+                part_hash = ledger_expected_hash(part_pair)
                 if page_path:
                     if tracker is not None:
                         active_operation_id = await tracker.begin(
@@ -1905,31 +1920,170 @@ async def publish_telegraph_report(
                         expected_layout_hash=part_layout_hash(plan.items),
                     )
                     if attempt and attempt.get("adopted"):
-                        record.update({"path": attempt["path"], "url": attempt["url"]})
-                        record.pop("orphan", None)
-                        recovered += 1
-                        if tracker is not None:
-                            active_operation_id = await tracker.begin(
-                                kind="part_content",
-                                target=part_target,
-                                path=str(attempt.get("path") or ""),
-                                expected_content_hash=part_hash,
-                            )
-                        page = await effective_client.edit_page(
-                            path=attempt["path"], title=title, content=nodes
-                        )
-                        if tracker is not None and active_operation_id is not None:
+                        adopted_path = str(attempt.get("path") or "")
+                        adopted_url = str(attempt.get("url") or "")
+                        pending_marker = record.get("pending_create") if isinstance(record, dict) else None
+                        pending_pair = None
+                        if isinstance(pending_marker, dict):
                             try:
-                                await tracker.succeed(active_operation_id, path=page.path or str(attempt.get("path")), url=page.url or "")
-                            except Exception as exc:
-                                logger.exception("Could not record part content success in the ledger for slot %s.", label)
-                                failures.append({"scope": "ledger", "topic": key, "part": plan.part, "error": str(exc)})
-                                run_has_ambiguous_child = False
-                                abort_run = True
-                                active_operation_id = None
+                                pending_pair = ContentHash.from_stored(
+                                    pending_marker.get("content_hash"),
+                                    pending_marker.get("content_hash_version", MISSING_VERSION),
+                                )
+                            except ContentHashError as exc:
+                                failures.append(
+                                    {
+                                        "scope": "adopted_hash_invalid",
+                                        "topic": key,
+                                        "part": plan.part,
+                                        "error": exc.reason,
+                                    }
+                                )
                                 topic_failed = True
                                 break
+                        if pending_pair is None:
+                            failures.append(
+                                {
+                                    "scope": "adopted_hash_invalid",
+                                    "topic": key,
+                                    "part": plan.part,
+                                    "error": "pending marker missing",
+                                }
+                            )
+                            topic_failed = True
+                            break
+
+                        if pending_pair.version == 2:
+                            candidate_pair = content_hash_for_version(nodes, version=2)
+                        else:
+                            candidate_pair = ContentHash(
+                                value=canonical_content_hash(nodes), version=1
+                            )
+                        if candidate_pair != pending_pair:
+                            failures.append(
+                                {
+                                    "scope": "adopted_content_mismatch",
+                                    "topic": key,
+                                    "part": plan.part,
+                                    "error": "current nodes differ from pending page",
+                                }
+                            )
+                            topic_failed = True
+                            break
+
+                        if tracker is None:
+                            failures.append(
+                                {"scope": "ledger", "topic": key, "part": plan.part, "error": "missing ledger"}
+                            )
+                            topic_failed = True
+                            break
+
+                        active_operation_id = await tracker.begin(
+                            kind="part_content",
+                            target=part_target,
+                            path=adopted_path,
+                            expected_content_hash=ledger_expected_hash(pending_pair),
+                        )
+
+                        published_part = {
+                            **record,
+                            "part": plan.part,
+                            "path": adopted_path,
+                            "url": adopted_url or str(record.get("url") or ""),
+                            "item_count": plan.item_count,
+                            "bytes": size,
+                            "content_hash": pending_pair.value,
+                            "content_hash_version": pending_pair.version,
+                        }
+                        published_part.pop("pending_create", None)
+                        published_part.pop("orphan", None)
+
+                        saved_entry_parts = {
+                            k: (copy.deepcopy(v) if isinstance(v, dict) else v)
+                            for k, v in entry_parts.items()
+                        }
+                        saved_pages = copy.deepcopy(pages)
+                        saved_topic_pages = copy.deepcopy(row.topic_pages)
+
+                        entry_parts[plan.part] = published_part
+                        pages[key] = _topic_entry(
+                            name,
+                            entry_parts,
+                            layout=planned_hash,
+                            planned=len(topic_items),
+                            links_complete=False,
+                        )
+                        row.topic_pages = dict(pages)
+                        commit_failed = False
+                        commit_exc = None
+                        if persist:
+                            try:
+                                await session.commit()
+                            except Exception as exc:  # noqa: BLE001
+                                commit_exc = exc
+                                commit_failed = True
+                                await session.rollback()
+
+                        if commit_failed and commit_exc is not None:
+                            entry_parts.clear()
+                            entry_parts.update(saved_entry_parts)
+                            pages.clear()
+                            pages.update(saved_pages)
+                            row.topic_pages = saved_topic_pages
+                            fail_exc = commit_exc
+                            fail_exc.remote_outcome = "not_sent"
+                            try:
+                                await tracker.fail(active_operation_id, fail_exc)
+                            except Exception:
+                                run_has_ambiguous_child = True
+                                abort_run = True
+                                ambiguous_child_operation_id = active_operation_id
+                            failures.append(
+                                {
+                                    "scope": "ledger",
+                                    "topic": key,
+                                    "part": plan.part,
+                                    "error": str(commit_exc),
+                                }
+                            )
                             active_operation_id = None
+                            topic_failed = True
+                            abort_run = True
+                            break
+
+                        try:
+                            await tracker.succeed(
+                                active_operation_id,
+                                path=str(published_part["path"]),
+                                url=str(published_part["url"]),
+                            )
+                        except Exception as exc:
+                            logger.exception(
+                                "Could not record part content success in the ledger for slot %s.",
+                                label,
+                            )
+                            failures.append(
+                                {"scope": "ledger", "topic": key, "part": plan.part, "error": str(exc)}
+                            )
+                            active_operation_id = None
+                            topic_failed = True
+                            abort_run = True
+                            break
+                        active_operation_id = None
+                        recovered += 1
+                        updated += 1
+                        continue
+                    if attempt and attempt.get("adopted_hash_invalid"):
+                        failures.append(
+                            {
+                                "scope": "adopted_hash_invalid",
+                                "topic": key,
+                                "part": plan.part,
+                                "error": str(attempt.get("adopted_hash_invalid")),
+                            }
+                        )
+                        topic_failed = True
+                        break
                     elif attempt is not None:
                         # Identity could not be proven: record the page as an orphan and
                         # write nothing, so a suspected page is never rewritten and a
@@ -2023,7 +2177,8 @@ async def publish_telegraph_report(
                                 "part": plan.part,
                                 "item_count": plan.item_count,
                                 "layout_hash": part_layout_hash(plan.items),
-                                "content_hash": canonical_content_hash(nodes),
+                                "content_hash": part_pair.value,
+                                "content_hash_version": part_pair.version,
                                 "at": utcnow().isoformat(),
                             },
                         }
@@ -2142,7 +2297,8 @@ async def publish_telegraph_report(
                 "url": page.url or str(record.get("url") or ""),
                 "item_count": plan.item_count,
                 "bytes": size,
-                "content_hash": canonical_content_hash(nodes),
+                "content_hash": part_pair.value,
+                "content_hash_version": part_pair.version,
             }
             published_part.pop("pending_create", None)
             entry_parts[plan.part] = published_part
@@ -2218,7 +2374,8 @@ async def publish_telegraph_report(
                     break
                 try:
                     assert effective_client is not None
-                    _nav_hash = canonical_content_hash(nodes)
+                    _nav_pair = content_hash_for_version(nodes, version=2)
+                    _nav_hash = ledger_expected_hash(_nav_pair)
                     _nav_op = None
                     if tracker is not None:
                         try:
@@ -2275,6 +2432,8 @@ async def publish_telegraph_report(
                     **entry_parts[plan.part],
                     "url": page.url or str(entry_parts[plan.part].get("url") or ""),
                     "bytes": size,
+                    "content_hash": _nav_pair.value,
+                    "content_hash_version": _nav_pair.version,
                 }
             if topic_failed:
                 pages[key] = _topic_entry(
@@ -2313,7 +2472,8 @@ async def publish_telegraph_report(
                 str(entry_parts.get(1, {}).get("url") or ""),
                 index_url,
             )
-            retired_hash = canonical_content_hash(retired_nodes)
+            _retired_pair = content_hash_for_version(retired_nodes, version=2)
+            retired_hash = ledger_expected_hash(_retired_pair)
             _retire_target = _part_requirement_target(key, number)
             _retire_op: str | None = None
             if tracker is not None:
@@ -2405,7 +2565,8 @@ async def publish_telegraph_report(
     else:
         try:
             assert effective_client is not None
-            _idx_hash = canonical_content_hash(index_nodes)
+            _idx_pair = content_hash_for_version(index_nodes, version=2)
+            _idx_hash = ledger_expected_hash(_idx_pair)
             _idx_op = None
             if tracker is not None:
                 try:

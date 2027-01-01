@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import re
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -42,6 +41,11 @@ from sqlalchemy import text  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.database.connection import SessionLocal, engine  # noqa: E402
 from app.reports.daily_report import report_slot_hours, slot_status  # noqa: E402
+from app.reports.telegraph_content_hash import (  # noqa: E402
+    MISSING_VERSION,
+    ContentHash,
+    ContentHashError,
+)
 from app.reports.telegraph_readback import (  # noqa: E402
     READBACK_STATUSES,
     UNKNOWN,
@@ -62,8 +66,6 @@ from app.reports.telegraph_report import (  # noqa: E402
     get_report_row,
     normalize_topic_entry,
 )
-
-_CONTENT_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 _KNOWN_TELEGRAPH_STATUSES = frozenset(
     {
@@ -144,6 +146,7 @@ def _initial_live_parts(pages: dict, online_keys: list[str]) -> dict[str, Any]:
                     "part": part.get("part"),
                     "path": str(part.get("path") or "").strip(),
                     "expected_hash": str(part.get("content_hash") or "").strip(),
+                    "content_hash_version": part.get("content_hash_version", MISSING_VERSION),
                     "observed_hash": "",
                     "status": UNKNOWN,
                     "reason": "not_checked",
@@ -215,10 +218,19 @@ async def _verify_live_parts(client, pages: dict, online_keys: list[str]) -> dic
             row["status"] = UNKNOWN
             row["reason"] = f"readback_failed: {exc}"
             continue
+        try:
+            expected_pair = ContentHash.from_stored(
+                row["expected_hash"], row.get("content_hash_version", MISSING_VERSION)
+            )
+        except ContentHashError as exc:
+            row["status"] = UNSUPPORTED if exc.reason == "missing_expected_hash" else UNKNOWN
+            row["reason"] = exc.reason
+            row["checked_at"] = datetime.now(UTC).isoformat()
+            continue
         verification = verify_page_readback(
             response,
             expected_path=path,
-            expected_hash=row["expected_hash"],
+            expected=expected_pair,
         )
         row["status"] = verification.status
         row["reason"] = verification.reason
@@ -402,7 +414,19 @@ async def _audit(
         hash_values = [str(part.get("content_hash") or "").strip() for part in active_parts]
         if any(not value for value in hash_values):
             topics_without_content_hash.append(key)
-        if any(value and not _CONTENT_HASH_RE.fullmatch(value) for value in hash_values):
+        invalid_hash = False
+        for part in active_parts:
+            value = str(part.get("content_hash") or "").strip()
+            if not value:
+                continue
+            try:
+                ContentHash.from_stored(
+                    value,
+                    part.get("content_hash_version", MISSING_VERSION),
+                )
+            except ContentHashError:
+                invalid_hash = True
+        if invalid_hash:
             topics_with_invalid_content_hash.append(key)
 
     result["telegraph"] = {

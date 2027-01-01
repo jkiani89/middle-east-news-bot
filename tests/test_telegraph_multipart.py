@@ -18,7 +18,11 @@ from app.reports.telegraph_client import (
     TelegraphError,
     TelegraphPage,
 )
-from app.reports.telegraph_content_hash import PreparedContent, canonical_content_hash
+from app.reports.telegraph_content_hash import (
+    PreparedContent,
+    canonical_content_hash,
+    content_hash_for_version,
+)
 from app.reports.telegraph_pagination import (
     PAGE_CONTENT_BUDGET_BYTES,
     layout_hash,
@@ -443,7 +447,7 @@ async def test_a_verified_orphan_is_adopted_instead_of_duplicated():
     assert retry.edited == []
     assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
     assert session.row.topic_pages["ir"]["parts"][0]["path"] == ""
-    assert "content_hash" in session.row.topic_pages["ir"]["parts"][0]["orphan"]["reason"]
+    assert any(f["scope"] == "adopted_hash_invalid" for f in second["failures"])
     assert second["status"] == TELEGRAPH_PARTIAL
 
 
@@ -1367,3 +1371,19 @@ async def test_retire_ledger_begin_failure_scope_blocked_prevents_http():
     assert result.get("aborted") is True
     from app.reports.telegraph_report import notification_ready
     assert notification_ready(result) is False
+
+
+@pytest.mark.asyncio
+async def test_navigation_second_pass_stores_v2_hash():
+    session = _Session()
+    items = [_item(n) for n in range(1, 31)]
+    client = _Client()
+    await _publish(client, items, session)
+
+    assert len(session.row.topic_pages["ir"]["parts"]) > 1
+    part = session.row.topic_pages["ir"]["parts"][0]
+    assert part["content_hash"].startswith("sha256v2:")
+    assert part.get("content_hash_version") == 2
+    assert part["content_hash"] == content_hash_for_version(
+        client.contents[part["path"]], version=2
+    ).value
