@@ -399,44 +399,70 @@ async def backfill_v1_content_hashes(
     if before_write is not None:
         before_write()
 
-    # Apply.
-    row.topic_pages = new_topic_pages
-    await session.flush()
+    # Apply, read back, and commit inside one guarded block so any failure rolls
+    # back the session before it propagates.
+    try:
+        # Apply.
+        row.topic_pages = new_topic_pages
+        await session.flush()
 
-    # Read back from the database in the same transaction.
-    readback_result = await session.execute(
-        select(TelegraphReport.topic_pages).where(
-            TelegraphReport.report_date == report_date_value,
-            TelegraphReport.slot_hour == slot_hour_value,
+        # Read back from the database in the same transaction.
+        readback_result = await session.execute(
+            select(TelegraphReport.topic_pages).where(
+                TelegraphReport.report_date == report_date_value,
+                TelegraphReport.slot_hour == slot_hour_value,
+            )
         )
-    )
-    readback_pages = readback_result.scalar_one_or_none()
-    if not isinstance(readback_pages, dict):
-        raise BackfillError("read-back did not return topic_pages")
+        readback_pages = readback_result.scalar_one_or_none()
+        if not isinstance(readback_pages, dict):
+            raise BackfillError("read-back did not return topic_pages")
 
-    # Optimistic guard after flush.
-    if readback_pages != new_topic_pages:
-        raise BackfillError("read-back topic_pages differs from intended update")
+        # Optimistic guard after flush.
+        if readback_pages != new_topic_pages:
+            raise BackfillError("read-back topic_pages differs from intended update")
 
-    _verify_readback(readback_pages, proposed)
+        _verify_readback(readback_pages, proposed)
 
-    after_count = sum(
-        1
-        for _topic, part in _active_parts(readback_pages)
-        if _stored_hash_is_present(part)
-    )
+        after_count = sum(
+            1
+            for _topic, part in _active_parts(readback_pages)
+            if _stored_hash_is_present(part)
+        )
 
-    if dry_run:
-        await session.rollback()
+        if dry_run:
+            await session.rollback()
+            return {
+                "report_date": report_date_value.isoformat(),
+                "slot_hour": slot_hour_value,
+                "dry_run": True,
+                "executed": False,
+                "transaction": "rolled_back",
+                "updated_count": 0,
+                "before_hash_count": before_count,
+                "after_hash_count": before_count,
+                "target_part_count": TARGET_PART_COUNT,
+                "parts": [
+                    {
+                        "topic_key": item.topic_key,
+                        "part": item.part,
+                        "path": item.path,
+                        "proposed_hash": item.proposed_hash,
+                        "version": 1,
+                    }
+                    for item in proposed
+                ],
+            }
+
+        await session.commit()
         return {
             "report_date": report_date_value.isoformat(),
             "slot_hour": slot_hour_value,
-            "dry_run": True,
-            "executed": False,
-            "transaction": "rolled_back",
-            "updated_count": 0,
+            "dry_run": False,
+            "executed": True,
+            "transaction": "committed",
+            "updated_count": TARGET_PART_COUNT,
             "before_hash_count": before_count,
-            "after_hash_count": before_count,
+            "after_hash_count": after_count,
             "target_part_count": TARGET_PART_COUNT,
             "parts": [
                 {
@@ -449,29 +475,9 @@ async def backfill_v1_content_hashes(
                 for item in proposed
             ],
         }
-
-    await session.commit()
-    return {
-        "report_date": report_date_value.isoformat(),
-        "slot_hour": slot_hour_value,
-        "dry_run": False,
-        "executed": True,
-        "transaction": "committed",
-        "updated_count": TARGET_PART_COUNT,
-        "before_hash_count": before_count,
-        "after_hash_count": after_count,
-        "target_part_count": TARGET_PART_COUNT,
-        "parts": [
-            {
-                "topic_key": item.topic_key,
-                "part": item.part,
-                "path": item.path,
-                "proposed_hash": item.proposed_hash,
-                "version": 1,
-            }
-            for item in proposed
-        ],
-    }
+    except Exception:  # noqa: BLE001 - rollback before re-raising
+        await session.rollback()
+        raise
 
 
 # Compatibility aliases for callers and tests.
