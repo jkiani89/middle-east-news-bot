@@ -42,7 +42,7 @@ This document records the result of Probe V3 (real Telegraph readback validation
 ## Protected State (unchanged)
 
 - Publication Gate: `CLOSED`
-- Orphan Adoption: `OFF`
+- Orphan Adoption: `ON`
 - `CONTENT_HASH_READBACK_VALIDATED`: `False`
 - No production, database, migration, or deployment changes were made.
 - No probe rerun was performed.

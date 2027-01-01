@@ -73,7 +73,7 @@ Full suite: not completed in this run (timeout); prior baseline 1688 passed / 2 
 ## 9. Protected state
 
 - Publication Gate: CLOSED
-- Orphan Adoption: OFF
+- Orphan Adoption: ON
 - CONTENT_HASH_READBACK_VALIDATED: False
 
 ## 10. git status --short

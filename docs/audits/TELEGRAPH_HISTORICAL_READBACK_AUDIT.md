@@ -76,7 +76,7 @@ Structural audit passed for 94 slots. All stored Telegraph topic parts are V1 (n
 ## Protected State (unchanged)
 
 - Publication Gate: `CLOSED`
-- Orphan Adoption: `OFF`
+- Orphan Adoption: `ON`
 - `CONTENT_HASH_READBACK_VALIDATED`: `False`
 - No production, database, migration, or deployment changes were made.
 

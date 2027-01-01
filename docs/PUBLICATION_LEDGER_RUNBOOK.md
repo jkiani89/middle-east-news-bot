@@ -8,7 +8,7 @@
 
 - Run Finalization: CLOSED / PASS
 - Publication Gate: CLOSED
-- Orphan Adoption: OFF
+- Orphan Adoption: ON
 - Backfill: FAIL-CLOSED
 - Phase C: NOT AUTHORIZED
 - `publication_operations`: تنها منبع حقیقت برای عملیات انتشار
@@ -77,6 +77,6 @@
 ## ۹. وضعیت
 
 - Publication Gate: CLOSED
-- Orphan Adoption: OFF
+- Orphan Adoption: ON
 - Phase C: NOT AUTHORIZED
 - هیچ تغییر کد/migration/schema/زیرساختی در تدوین این سند انجام نشده است.
