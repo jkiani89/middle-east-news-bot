@@ -38,8 +38,10 @@ from app.reports.telegraph_readback import (  # noqa: E402
 )
 from app.reports.telegraph_report import get_report_row, normalize_topic_entry  # noqa: E402
 from app.reports.v1_content_hash_backfill import (  # noqa: E402
+    _active_parts,
     backfill_v1_content_hashes,
     normalize_proposed_hashes,
+    sanitized_before_state,
 )
 
 TARGET_DATE = date(2026, 12, 20)
@@ -79,47 +81,6 @@ def _load_proposed(evidence_path: Path) -> list[dict[str, Any]]:
     return proposed
 
 
-def _sanitized_before(row: Any, topic_pages: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "generated_at": datetime.now(UTC).isoformat(),
-        "slot": "2026-12-20 20:00",
-        "report_date": TARGET_DATE.isoformat(),
-        "slot_hour": TARGET_HOUR,
-        "status": str(row.status or ""),
-        "telegram_status": str(row.telegram_status or ""),
-        "index_path": str(row.index_path or ""),
-        "telegram_message_id": getattr(row, "telegram_message_id", None),
-        "active_part_count": sum(
-            1 for _topic, part in _active_parts(topic_pages)
-        ),
-        "parts": [
-            {
-                "topic_key": topic,
-                "part": part.get("part"),
-                "path": str(part.get("path") or "").strip(),
-                "stored_content_hash": part.get("content_hash"),
-                "stored_content_hash_version": part.get("content_hash_version"),
-            }
-            for topic, part in _active_parts(topic_pages)
-        ],
-    }
-
-
-def _active_parts(topic_pages: Any):
-    if not isinstance(topic_pages, dict):
-        return []
-    out = []
-    for topic_key, raw in topic_pages.items():
-        entry = raw if isinstance(raw, dict) else {}
-        parts = entry.get("parts")
-        if not isinstance(parts, list):
-            continue
-        for part in parts:
-            if isinstance(part, dict) and not part.get("retired"):
-                out.append((str(topic_key), part))
-    return out
-
-
 async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path: Path) -> int:
     _refuse_readonly_dsn()
     proposed = _load_proposed(evidence_path)
@@ -155,7 +116,7 @@ async def _run(execute: bool, evidence_path: Path, before_path: Path, after_path
                 )
                 await asyncio.sleep(0.5)
 
-        before_state = _sanitized_before(row, topic_pages)
+        before_state = sanitized_before_state(row, topic_pages)
         before_path.parent.mkdir(parents=True, exist_ok=True)
         before_path.write_text(json.dumps(before_state, ensure_ascii=False, indent=2), encoding="utf-8")
 
