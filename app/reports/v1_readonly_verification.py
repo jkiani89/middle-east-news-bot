@@ -1,7 +1,10 @@
-"""Read-only verification of stored V1 content hashes against Telegraph pages.
+"""Read-only verification of stored content hashes against Telegraph pages.
 
 This module never writes to the database.  It compares each stored hash with the
-hash calculated from the current Telegraph readback.
+hash calculated from the current Telegraph readback.  Both V1 (sha256:) and V2
+(sha256v2:) content-hash versions are supported; each version uses its own
+official normalization and hash algorithm.  Hashes are never converted or
+rewritten.
 """
 
 from __future__ import annotations
@@ -11,10 +14,10 @@ from datetime import date
 from typing import Any
 
 from app.reports.telegraph_client import TelegraphClient
+from app.reports.telegraph_content_hash import canonical_hash_from_snapshot
 from app.reports.telegraph_readback import (
     ReadbackFormatError,
-    canonical_hash_from_snapshot,
-    normalize_readback_nodes,
+    normalize_snapshot,
     readback_page_snapshot,
 )
 from app.reports.telegraph_report import get_report_row, normalize_topic_entry
@@ -52,7 +55,7 @@ def classify_part(
     stored = str(stored_hash or "").strip()
     if not stored:
         return UNKNOWN, "missing_stored_hash"
-    if type(stored_version) is not int or stored_version != 1:
+    if type(stored_version) is not int or stored_version not in (1, 2):
         return UNKNOWN, "unsupported_stored_version"
     if observed_hash == stored:
         return MATCH, "canonical_hash_match"
@@ -98,9 +101,6 @@ async def verify_slot_readonly(
                 if fetch_ok:
                     try:
                         snapshot = readback_page_snapshot(response, path)
-                        observed_hash = canonical_hash_from_snapshot(
-                            normalize_readback_nodes(snapshot)
-                        )
                         parse_ok = True
                     except ReadbackFormatError as exc:
                         status, reason = UNKNOWN, exc.reason
@@ -108,13 +108,35 @@ async def verify_slot_readonly(
                         status, reason = UNKNOWN, "telegraph_parse_failed"
 
                 if path and fetch_ok and parse_ok:
-                    status, reason = classify_part(
-                        stored_hash=stored_hash,
-                        stored_version=stored_version,
-                        observed_hash=observed_hash,
-                        fetch_ok=True,
-                        parse_ok=True,
+                    # Compute observed hash using the version-appropriate
+                    # normalization.  Each version keeps its own independent
+                    # algorithm; hashes are never converted.
+                    version = (
+                        stored_version
+                        if type(stored_version) is int and stored_version in (1, 2)
+                        else None
                     )
+                    if version is not None:
+                        try:
+                            normalized = normalize_snapshot(snapshot, version)
+                            digest_value = canonical_hash_from_snapshot(normalized)
+                            if version == 2:
+                                observed_hash = "sha256v2:" + digest_value[len("sha256:"):]
+                            else:
+                                observed_hash = digest_value
+                        except Exception:  # noqa: BLE001 - diagnostic, no retry
+                            observed_hash = ""
+                            parse_ok = False
+                            status, reason = UNKNOWN, "telegraph_normalization_failed"
+
+                    if parse_ok:
+                        status, reason = classify_part(
+                            stored_hash=stored_hash,
+                            stored_version=stored_version,
+                            observed_hash=observed_hash,
+                            fetch_ok=True,
+                            parse_ok=True,
+                        )
 
             results.append(
                 PartVerification(
