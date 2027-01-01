@@ -16,7 +16,7 @@
 
 **PASS WITH CONDITIONS**
 
-Structural audit passed for 94 slots. All stored Telegraph topic parts are V1 (no `content_hash`). No invalid content hashes were found. Live Telegraph readback was not performed.
+Structural audit passed for 94 slots. All stored Telegraph topic parts are V1 (no `content_hash`). No invalid content hashes were found. A read-only live sample was performed for 10 parts. All returned UNSUPPORTED because historical V1 parts have no content_hash; no content match or mismatch was established.
 
 ## Scope
 
@@ -82,4 +82,4 @@ Structural audit passed for 94 slots. All stored Telegraph topic parts are V1 (n
 
 ## Next Prerequisite
 
-Configure `TELEGRAPH_ACCESS_TOKEN` and run `--verify-live-parts` for a sample of slots to validate live readback before considering V2 adoption.
+Historical V1 content remains unverifiable without stored hashes. Do not enable Adoption or mark readback validation complete based on this sample.
