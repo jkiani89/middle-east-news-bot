@@ -1,0 +1,91 @@
+name: Read-only V1 content-hash verification
+
+on:
+  schedule:
+    # 08:30 and 20:30 Asia/Tehran, after the two briefing slots.
+    - cron: '0 5 * * *'
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+    inputs:
+      report_date:
+        description: 'Report date (YYYY-MM-DD); empty = current Tehran date'
+        required: false
+        default: ''
+        type: string
+      slot_hour:
+        description: 'Briefing slot hour (8 or 20); empty = slot now due'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: v1-readonly-verification
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify V1 content hashes (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_ENV: production
+      AUDIT_DATABASE_URL: ${{ secrets.AUDIT_DATABASE_URL }}
+      POSTGRES_SSLROOTCERT: g5_handoff/aiven-ca.pem
+      TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Resolve report date and slot
+        id: resolve
+        run: |
+          if [ -n "${{ inputs.report_date }}" ]; then
+            echo "date=${{ inputs.report_date }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "date=$(TZ='Asia/Tehran' date +%F)" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "${{ inputs.slot_hour }}" ]; then
+            echo "slot=${{ inputs.slot_hour }}" >> "$GITHUB_OUTPUT"
+          else
+            h=$(TZ='Asia/Tehran' date +%H)
+            if [ "$h" -lt 14 ]; then echo "slot=8" >> "$GITHUB_OUTPUT"; else echo "slot=20" >> "$GITHUB_OUTPUT"; fi
+          fi
+
+      - name: Run read-only verifier
+        run: |
+          python scripts/verify_v1_content_hashes_readonly.py \
+            --report-date "${{ steps.resolve.outputs.date }}" \
+            --slot-hour "${{ steps.resolve.outputs.slot }}" \
+            --output audit/v1_readonly_verification.json
+
+      - name: Check for mismatch or unknown
+        run: |
+          python - <<'PY'
+          import json, pathlib, sys
+          data = json.loads(pathlib.Path("audit/v1_readonly_verification.json").read_text(encoding="utf-8"))
+          counts = data.get("counts", {})
+          print(counts)
+          if counts.get("MISMATCH", 0) or counts.get("UNKNOWN", 0):
+              print("::error::Read-only verification found MISMATCH or UNKNOWN results")
+              sys.exit(1)
+          PY
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v1-readonly-verification
+          path: audit/v1_readonly_verification.json
+          if-no-files-found: ignore
+          retention-days: 14
