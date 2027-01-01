@@ -130,6 +130,11 @@ class _FakeSession:
     async def scalar(self, stmt: object) -> object:
         return None
 
+    async def execute(self, stmt: object) -> object:
+        result = type("_R", (), {})()
+        result.scalars = lambda: type("_S", (), {"all": lambda self: []})()
+        return result
+
     async def commit(self) -> None:
         self.commits += 1
 

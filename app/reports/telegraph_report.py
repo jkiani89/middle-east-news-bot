@@ -1011,6 +1011,8 @@ def format_public_channel_report(
         )
     else:
         lines.append("📖 لینک گزارش کامل در دسترس نیست.")
+    if metadata and metadata.get("queue_drain_complete") is False:
+        lines.append("⚠️ این گزارش ناقص است (صف پردازش کامل تخلیه نشد).")
     return "\n".join(lines)
 
 
@@ -1093,6 +1095,12 @@ def format_admin_report(
         f"🔗 {link_html}",
         "🛡 خبرهای تک‌منبعی و بدون خلاصه با برچسب شفاف در گزارش باقی مانده‌اند.",
     ]
+    if metadata.get("queue_drain_complete") is False:
+        reason = metadata.get("queue_drain_reason") or "unknown"
+        lines.append(
+            f"⚠️ هشدار: صف پردازش در زمان انتشار کامل تخلیه نشد ({reason}). "
+            "این گزارش ناقص است."
+        )
     return "\n".join(lines)
 
 

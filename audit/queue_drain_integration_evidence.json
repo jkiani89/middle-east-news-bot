@@ -1,0 +1,64 @@
+{
+  "mission": "Complete Queue Drain Integration and 12-Hour Report Freshness",
+  "baseline_local_head": "28591a12f27be6ba35adc7074040de8541a305d9",
+  "final_local_head": "28591a12f27be6ba35adc7074040de8541a305d9",
+  "branch": "audit/evidence-telegraph-ledger",
+  "remote_head_verified": "28591a12f27be6ba35adc7074040de8541a305d9",
+  "working_tree": "uncommitted",
+  "files_changed": [
+    "app/reports/queue_drain.py",
+    "app/scheduler/jobs.py",
+    "app/reports/daily_report.py",
+    "tests/test_queue_drain_predicate.py",
+    "tests/test_audit_live_parts_mocked.py",
+    "docs/audits/QUEUE_DRAIN_INTEGRATION_FINAL_ASSESSMENT.md",
+    "audit/queue_drain_integration_evidence.json"
+  ],
+  "tests_executed": [
+    {
+      "command": "python3 -m pytest tests/test_queue_drain_predicate.py tests/test_audit_live_parts_mocked.py tests/test_audit_historical_telegraph_slot.py tests/test_telegraph_content_hash.py -q",
+      "result": "70 passed, 1 warning (targeted 5 files)"
+    },
+    {
+      "command": "python3 -m ruff check app/scheduler/jobs.py app/reports/daily_report.py app/reports/queue_drain.py tests/test_queue_drain_predicate.py tests/test_audit_live_parts_mocked.py scripts/audit_historical_telegraph_slot.py",
+      "result": "all checks passed"
+    },
+    {
+      "command": "python3 -m py_compile app/scheduler/jobs.py app/reports/daily_report.py app/reports/queue_drain.py",
+      "result": "passed"
+    },
+    {
+      "command": "python3 -m pytest tests/test_slot_bulletin.py -q",
+      "result": "18 passed, 1 warning"
+    }
+  ],
+  "queue_drain_integration": {
+    "half_day_path": "publish_slot_briefing (app/scheduler/jobs.py)",
+    "legacy_path": "generate_and_save_daily_report (app/reports/daily_report.py)",
+    "gate_function": "wait_for_queue_drain / evaluate_queue_drain_for_session",
+    "bounded_wait_seconds": 120,
+    "poll_interval_seconds": 30,
+    "fail_closed": true,
+    "metadata_fields": [
+      "queue_drain_complete",
+      "queue_drain_reason"
+    ]
+  },
+  "protected_state": {
+    "publication_gate": "CLOSED",
+    "orphan_adoption": "OFF",
+    "content_hash_readback_validated": false
+  },
+  "external_or_production_writes_performed": false,
+  "commits_or_pushes_performed": false,
+  "visible_incomplete_marking": {
+    "admin_report": "format_admin_report appends warning line when queue_drain_complete is False",
+    "public_channel": "format_public_channel_report appends warning line when queue_drain_complete is False",
+    "tests": [
+      "test_format_admin_marks_incomplete_visible",
+      "test_format_public_marks_incomplete_visible"
+    ]
+  },
+  "fencing_status": "TOCTOU window remains; risk reduced not eliminated; no lease renewal implemented",
+  "queue_drain_wait_vs_claim_timeout": "120s < 15min; wait happens before claim; no conflict"
+}

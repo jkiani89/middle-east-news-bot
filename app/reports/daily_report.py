@@ -1495,6 +1495,21 @@ async def generate_and_save_daily_report(
         rep_date, items, metadata = await fetch_report_items(
             session, report_date=report_date, min_importance=min_importance
         )
+        # Queue-drain gate (fail-closed). 24-hour window. Bounded wait like the half-day path.
+        try:
+            from app.reports.queue_drain import report_window as _rw
+            from app.reports.queue_drain import wait_for_queue_drain
+            _rd, _ws, _we = _rw(rep_date, None)
+            _drained, _inputs, _reason = await wait_for_queue_drain(
+                session, _ws, _we, None, None,
+                max_wait_seconds=getattr(settings, "queue_drain_max_wait_seconds", 120),
+                poll_interval=30,
+            )
+            metadata["queue_drain_complete"] = bool(_drained)
+            metadata["queue_drain_reason"] = _reason
+        except Exception as _exc:
+            metadata["queue_drain_complete"] = False
+            metadata["queue_drain_reason"] = f"eval_error: {_exc}"
         formatted_text = format_persian_daily_report(rep_date, items, metadata)
 
         report = await session.scalar(
