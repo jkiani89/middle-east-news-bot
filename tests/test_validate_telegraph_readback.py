@@ -118,7 +118,7 @@ def test_existing_probe_page_blocks_create(tmp_path, capsys):
             {
                 "path": "old-probe",
                 "url": "https://telegra.ph/old-probe",
-                "title": "READBACK-VALIDATION-V2-20260101T000000Z",
+                "title": "READBACK-VALIDATION-V3-20260101T000000Z",
             }
         ]
     )
@@ -193,7 +193,7 @@ def test_probe_page_on_later_listing_page_blocks_create(tmp_path, monkeypatch):
         {
             "path": "p3",
             "url": "https://telegra.ph/p3",
-            "title": "READBACK-VALIDATION-V2-20260101T000000Z",
+            "title": "READBACK-VALIDATION-V3-20260101T000000Z",
         },
     ]
 

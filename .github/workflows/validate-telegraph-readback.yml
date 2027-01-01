@@ -113,4 +113,4 @@ jobs:
           name: telegraph-readback-validation
           path: audit/telegraph_readback_validation.json
           retention-days: 14
-          if-no-files-found: warning
+          if-no-files-found: warn

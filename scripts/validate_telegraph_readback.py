@@ -31,7 +31,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.reports.telegraph_client import TelegraphClient, TelegraphError  # noqa: E402
 from app.reports.telegraph_content_hash import (  # noqa: E402
-    canonical_content_hash,
     content_hash_for_version,
     prepare_telegraph_content,
 )
@@ -44,13 +43,13 @@ from app.reports.telegraph_readback import (  # noqa: E402
 EVIDENCE_PATH = Path("audit/telegraph_readback_validation.json")
 
 # Any page whose title starts with this prefix is a previous probe page.
-PROBE_TITLE_PREFIX = "READBACK-VALIDATION-V2-"
+PROBE_TITLE_PREFIX = "READBACK-VALIDATION-V3-"
 
 
 def _test_nodes() -> list[dict]:
     """Valid project node shapes only (h4, p, a with attrs.href, b, hr)."""
     return [
-        {"tag": "h4", "children": ["عنوان آزمایشی اول READBACK-VALIDATION-V2"]},
+        {"tag": "h4", "children": ["عنوان آزمایشی اول READBACK-VALIDATION-V3"]},
         {"tag": "p", "children": ["متن ساده با ایموجی 📡 و unicode: café — naïve"]},
         {
             "tag": "p",
@@ -185,10 +184,10 @@ async def validate_with_client(
     at most once.  Never retries.  Never calls edit/delete.
     """
     prepared = prepare_telegraph_content(_test_nodes())
-    prepared_hash = prepared.content_hash
     prepared_wire = prepared.wire_json
     prepared_nodes = prepared.to_nodes()
     v2_pair = content_hash_for_version(prepared_nodes, version=2)
+    prepared_hash = v2_pair.value
 
     title = f"{PROBE_TITLE_PREFIX}{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
 
@@ -270,8 +269,8 @@ async def validate_with_client(
     canonical_error = None
     try:
         parsed = readback_page_snapshot(full, expected_path=path)
-        readback_hash = canonical_content_hash(parsed)
         verification = verify_canonical_snapshot(parsed, v2_pair)
+        readback_hash = verification.observed_hash if verification is not None else None
     except Exception as exc:  # noqa: BLE001 - report, never crash
         canonical_ok = False
         canonical_error = safe_error(exc)
