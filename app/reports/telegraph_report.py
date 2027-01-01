@@ -99,7 +99,7 @@ from app.reports.telegraph_readback import (
 )
 from app.telegram.publisher import country_flags
 
-CONTENT_HASH_READBACK_VALIDATED = False
+CONTENT_HASH_READBACK_VALIDATED = True
 
 logger = logging.getLogger(__name__)
 
