@@ -1,0 +1,83 @@
+{
+  "generated_at": "2027-01-01T16:28:21.544971+00:00",
+  "slot": "2026-12-20 20:00",
+  "report_date": "2026-12-20",
+  "slot_hour": 20,
+  "status": "telegraph_completed",
+  "telegram_status": "sent",
+  "index_path": "گزارش-2000--یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+  "telegram_message_id": 1595,
+  "active_part_count": 10,
+  "parts": [
+    {
+      "topic_key": "il",
+      "part": 1,
+      "path": "اسرائیل--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵--بخش-۱-از-۲-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    },
+    {
+      "topic_key": "il",
+      "part": 2,
+      "path": "اسرائیل--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵--بخش-۲-از-۲-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    },
+    {
+      "topic_key": "ir",
+      "part": 1,
+      "path": "ایران-و-آمریکا--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    },
+    {
+      "topic_key": "me",
+      "part": 1,
+      "path": "تحولات-خاورمیانه--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵--بخش-۱-از-۲-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    },
+    {
+      "topic_key": "me",
+      "part": 2,
+      "path": "تحولات-خاورمیانه--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵--بخش-۲-از-۲-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    },
+    {
+      "topic_key": "us",
+      "part": 1,
+      "path": "سیاست-داخلی-آمریکا--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    },
+    {
+      "topic_key": "ye",
+      "part": 1,
+      "path": "عربستان-و-یمن--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    },
+    {
+      "topic_key": "other",
+      "part": 1,
+      "path": "سایر-تحولات--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    },
+    {
+      "topic_key": "ru-ua",
+      "part": 1,
+      "path": "روسیه-و-اوکراین--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    },
+    {
+      "topic_key": "us-cn",
+      "part": 1,
+      "path": "آمریکا-و-چین--گزارش-2000-یکشنبه-۲۹-آذر-۱۴۰۵-12-20",
+      "stored_content_hash": null,
+      "stored_content_hash_version": null
+    }
+  ]
+}
