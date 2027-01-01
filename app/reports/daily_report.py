@@ -1522,7 +1522,7 @@ async def generate_and_save_daily_report(
                     getattr(_inputs, "eligible_total", 0)
                     - getattr(_inputs, "report_included", 0)
                     if getattr(_inputs, "report_inclusion_verified", False)
-                    else 0
+                    else None
                 )
                 metadata["queue_drain_report_inclusion_verified"] = bool(
                     getattr(_inputs, "report_inclusion_verified", False)

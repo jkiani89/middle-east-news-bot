@@ -67,13 +67,6 @@ class QueueDrainInputs:
     verified zero.
     """
 
-    resolved_count: int = 0
-    """Eligible articles that have left blocking queue states (pending/retryable/in-flight).
-
-    This is derived from queue state, not from report membership. It must not be
-    presented as proof that the items are in the report.
-    """
-
     oldest_pending_age_hours: float | None = None
     """Age in hours of the oldest pending item (for reporting)."""
 
@@ -135,7 +128,6 @@ def evaluate_queue_drain(inputs: QueueDrainInputs) -> QueueDrainResult:
         "eligible_total": inputs.eligible_total,
         "report_included": inputs.report_included,
         "report_inclusion_verified": int(bool(inputs.report_inclusion_verified)),
-        "resolved_count": inputs.resolved_count,
     }
 
     return QueueDrainResult(
@@ -253,13 +245,6 @@ async def collect_queue_drain_inputs(
             else:
                 in_flight_live += 1
 
-    # resolved_count: items that have left blocking queue states.
-    resolved_count = int(eligible_total) - int(pending_collected) - int(
-        pending_failed_retryable
-    ) - int(in_flight_live) - int(in_flight_stale)
-    if resolved_count < 0:
-        resolved_count = 0
-
     return QueueDrainInputs(
         pending_collected=int(pending_collected),
         pending_failed_retryable=int(pending_failed_retryable),
@@ -269,7 +254,6 @@ async def collect_queue_drain_inputs(
         parked_terminal=int(parked_terminal),
         eligible_total=int(eligible_total),
         report_included=0,
-        resolved_count=resolved_count,
     )
 
 

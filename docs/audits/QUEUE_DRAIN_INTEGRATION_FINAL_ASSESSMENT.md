@@ -48,6 +48,7 @@ Full suite: not completed in this run (timeout); prior baseline 1688 passed / 2 
 ## 6. Remaining limitations
 
 - The bounded wait (120s) may not fully drain a large backlog; the report is then published marked incomplete.
+- Queue drain proves queue state only; report membership is not verified (report_inclusion_verified stays False unless explicitly set).
 - `publication_operations` (ledger) table is not accessible via the audit DSN; ledger verification could not be performed.
 - In-flight slot 76 (2026-12-03 20:00) is still stuck; release requires owner-approved DB write.
 - No alerting activated (requires owner approval).
@@ -61,9 +62,12 @@ Full suite: not completed in this run (timeout); prior baseline 1688 passed / 2 
 
 ## 8. Proof that incomplete reports are not published as complete
 
-- `queue_drain_complete` is set from `wait_for_queue_drain` / `evaluate_queue_drain_for_session`.
+- `queue_drain_complete` reflects queue state only (no pending/retryable/in-flight work). It does not prove report membership.
 - On any pending/in-flight/retryable item or evaluation error, it is `False` and the reason is recorded in metadata.
-- The completion predicate blocks on `pending_collected`, `pending_failed_retryable`, `in_flight_live`, `in_flight_stale`, and `eligible_omitted`.
+- The completion predicate blocks on `pending_collected`, `pending_failed_retryable`, `in_flight_live`, and `in_flight_stale`.
+- `eligible_omitted` blocks completion only when `report_inclusion_verified` is True. When unverified, it is `None` in metadata and does not block.
+- `report_inclusion_verified` is False by default. Both formatters show a warning when the queue is drained but inclusion is unverified.
+- The legacy path re-fetches report items after the drain wait so newly processed articles are included.
 - Fail-closed on DB errors (returns `eval_error`, `complete=False`).
 
 ## 9. Protected state
@@ -104,3 +108,12 @@ Therefore, the claim "two workers never publish the same slot" is NOT proven by 
 1. eligible_omitted: collector now computes report_included = eligible_total - pending - failed_retryable - in_flight_live - in_flight_stale, so a drained queue yields eligible_omitted=0.
 2. Legacy ImportError: import report_window from daily_report module (same module) instead of queue_drain.
 3. Parked counts: propagated queue_drain_parked_recoverable / queue_drain_parked_terminal / queue_drain_eligible_omitted into report metadata in both paths; format_admin_report and format_public_channel_report now display parked counts.
+
+## Revision: Queue-state-only completeness and unverified inclusion
+
+1. `queue_drain_complete` now reflects queue state only; unverified report inclusion does not block completion.
+2. `report_inclusion_verified` is False by default and stays informational.
+3. `queue_drain_eligible_omitted` is `None` when inclusion is unverified; the real value is kept when verified.
+4. Both formatters show a warning when the queue is drained but inclusion is unverified.
+5. The legacy path re-fetches report items after the drain wait.
+6. `resolved_count` was removed; it no longer drives blocking or display.

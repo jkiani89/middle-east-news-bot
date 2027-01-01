@@ -1143,3 +1143,46 @@ async def test_part_navigation_begin_failure_blocks_http():
     from app.reports.telegraph_report import notification_ready
 
     assert notification_ready(result) is False
+
+
+def test_unverified_inclusion_warns_both_formatters():
+    import datetime as _dt
+
+    meta = {
+        "queue_drain_complete": True,
+        "queue_drain_report_inclusion_verified": False,
+        "queue_drain_eligible_omitted": None,
+    }
+    pub = format_public_channel_report(_dt.date(2026, 11, 14), 8, "https://telegra.ph/x", [], metadata=meta)
+    adm = format_admin_report(_dt.date(2026, 11, 14), 8, "https://telegra.ph/x", [], metadata=meta)
+    assert "تأیید نشده" in pub
+    assert "تأیید نشده" in adm
+
+
+def test_verified_zero_omitted_no_unverified_warning():
+    import datetime as _dt
+
+    meta = {
+        "queue_drain_complete": True,
+        "queue_drain_report_inclusion_verified": True,
+        "queue_drain_eligible_omitted": 0,
+    }
+    pub = format_public_channel_report(_dt.date(2026, 11, 14), 8, "https://telegra.ph/x", [], metadata=meta)
+    adm = format_admin_report(_dt.date(2026, 11, 14), 8, "https://telegra.ph/x", [], metadata=meta)
+    assert "تأیید نشده" not in pub
+    assert "تأیید نشده" not in adm
+
+
+def test_verified_omitted_marks_incomplete():
+    import datetime as _dt
+
+    meta = {
+        "queue_drain_complete": False,
+        "queue_drain_report_inclusion_verified": True,
+        "queue_drain_eligible_omitted": 3,
+        "queue_drain_reason": "eligible_omitted=3",
+    }
+    pub = format_public_channel_report(_dt.date(2026, 11, 14), 8, "https://telegra.ph/x", [], metadata=meta)
+    adm = format_admin_report(_dt.date(2026, 11, 14), 8, "https://telegra.ph/x", [], metadata=meta)
+    assert "ناقص" in pub
+    assert "ناقص" in adm

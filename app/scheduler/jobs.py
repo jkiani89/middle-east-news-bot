@@ -479,7 +479,7 @@ async def publish_slot_briefing(
             getattr(_qd_inputs, "eligible_total", 0)
             - getattr(_qd_inputs, "report_included", 0)
             if getattr(_qd_inputs, "report_inclusion_verified", False)
-            else 0
+            else None
         )
         metadata["queue_drain_report_inclusion_verified"] = bool(
             getattr(_qd_inputs, "report_inclusion_verified", False)
