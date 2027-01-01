@@ -403,3 +403,32 @@ async def test_telegraph_disabled_falls_back_to_the_text_bulletin(slot_table):
     assert outcome["telegram_status"] == "sent"
     assert publish.await_args.kwargs["report_text"] == "FULL TEXT"
     assert slot_table[(date(2026, 11, 14), 8)]["status"] == "published"
+
+
+@pytest.mark.asyncio
+async def test_telegram_already_sent_in_report_row_is_not_sent_again(slot_table):
+    """A retry must not duplicate Telegram when telegraph_reports says sent."""
+    slot_table[(date(2026, 11, 14), 8)] = {
+        "status": "pending",
+        "claimed_at": None,
+        "message_ids": [],
+        "telegram_status": "pending",
+    }
+    report_row = type("ReportRow", (), {"telegram_status": "sent"})()
+
+    with patch("app.scheduler.jobs.generate_slot_bulletins", new_callable=AsyncMock) as gen, \
+         patch("app.scheduler.jobs.publish_telegraph_report", new_callable=AsyncMock) as telegraph, \
+         patch("app.scheduler.jobs.publish_report", new_callable=AsyncMock) as publish, \
+         patch("app.scheduler.jobs.get_report_row", new_callable=AsyncMock) as get_row:
+        gen.return_value = (date(2026, 11, 14), _sections([_item(1, "ir", "ایران و آمریکا")]), "text", {"content_quality": "real"})
+        telegraph.return_value = _telegraph_result()
+        get_row.return_value = report_row
+
+        outcome = await publish_slot_briefing(
+            _FakeSession(), 8, None, dry_run=False, report_date=date(2026, 11, 14)
+        )
+
+    assert outcome["telegram_status"] == "sent"
+    assert outcome["messages"] == 0
+    assert publish.await_count == 0
+    assert slot_table[(date(2026, 11, 14), 8)]["status"] == "published"
