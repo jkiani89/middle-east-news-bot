@@ -32,6 +32,7 @@ from app.reports.daily_card import fetch_top_iran_headline, render_daily_card
 from app.reports.daily_report import (
     SLOT_CLAIMED,
     SLOT_IN_FLIGHT,
+    SLOT_IN_FLIGHT_TIMEOUT_MINUTES,
     SLOT_PUBLISHED,
     claim_slot,
     current_due_slot,
@@ -387,19 +388,30 @@ async def publish_slot_briefing(
             "error": None,
         }
     if not force and state.get("status") == SLOT_IN_FLIGHT:
+        claimed_at = state.get("claimed_at")
+        expired = claimed_at is None or claimed_at <= (
+            datetime.now(UTC) - timedelta(minutes=SLOT_IN_FLIGHT_TIMEOUT_MINUTES)
+        )
+        if not expired:
+            logger.info(
+                "Briefing %s for %s is in flight in another run (claimed at %s); skipping.",
+                label,
+                rep_date,
+                claimed_at,
+            )
+            return {
+                "messages": 0,
+                "telegram_status": "in_flight",
+                "telegraph_status": None,
+                "skipped": "in_flight",
+                "error": None,
+            }
         logger.info(
-            "Briefing %s for %s is in flight in another run (claimed at %s); skipping.",
+            "In-flight claim for %s of %s expired (claimed at %s); attempting recovery.",
             label,
             rep_date,
-            state.get("claimed_at"),
+            claimed_at,
         )
-        return {
-            "messages": 0,
-            "telegram_status": "in_flight",
-            "telegraph_status": None,
-            "skipped": "in_flight",
-            "error": None,
-        }
 
     # Queue-drain gate: do not silently publish an incomplete report.
     # Fail-closed: an eval error is treated as "not drained".

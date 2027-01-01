@@ -432,3 +432,68 @@ async def test_telegram_already_sent_in_report_row_is_not_sent_again(slot_table)
     assert outcome["messages"] == 0
     assert publish.await_count == 0
     assert slot_table[(date(2026, 11, 14), 8)]["status"] == "published"
+
+
+@pytest.mark.asyncio
+async def test_expired_in_flight_claim_with_sent_report_does_not_duplicate(slot_table, monkeypatch):
+    """An expired claim is stolen, but Telegram is not duplicated if already sent."""
+    old_claimed = datetime.now(UTC) - timedelta(minutes=30)
+    key = (date(2026, 11, 14), 8)
+    slot_table[key] = {
+        "status": "in_flight",
+        "claimed_at": old_claimed,
+        "message_ids": [],
+        "telegram_status": "pending",
+    }
+    report_row = type("ReportRow", (), {"telegram_status": "sent"})()
+    current_claimed = {"value": old_claimed}
+
+    async def _slot_status(session, report_date, slot_hour):
+        return {
+            "status": "in_flight",
+            "claimed_at": current_claimed["value"],
+            "message_ids": [],
+            "telegram_status": "pending",
+        }
+
+    async def _claim_slot(session, report_date, slot_hour):
+        current_claimed["value"] = datetime.now(UTC)
+        slot_table[(report_date, slot_hour)] = {
+            "status": "in_flight",
+            "claimed_at": current_claimed["value"],
+            "message_ids": [],
+            "telegram_status": "pending",
+        }
+        return "claimed"
+
+    monkeypatch.setattr("app.scheduler.jobs.slot_status", _slot_status)
+    monkeypatch.setattr("app.scheduler.jobs.claim_slot", _claim_slot)
+    monkeypatch.setattr("app.scheduler.jobs.mark_slot_published", lambda session, rd, sh, ids: _mark_published(slot_table, rd, sh, ids))
+    monkeypatch.setattr("app.scheduler.jobs.record_telegram_status", lambda session, rd, sh, status, message_id=None, error=None: _record_status(slot_table, rd, sh, status))
+
+    async def _mark_published(session, report_date, slot_hour, message_ids):
+        slot_table.setdefault((report_date, slot_hour), {})
+        slot_table[(report_date, slot_hour)].update(
+            {"status": "published", "message_ids": list(message_ids), "telegram_status": "sent"}
+        )
+
+    async def _record_status(session, report_date, slot_hour, status, message_id=None, error=None):
+        slot_table.setdefault((report_date, slot_hour), {})
+        slot_table[(report_date, slot_hour)]["telegram_status"] = status
+
+    with patch("app.scheduler.jobs.generate_slot_bulletins", new_callable=AsyncMock) as gen, \
+         patch("app.scheduler.jobs.publish_telegraph_report", new_callable=AsyncMock) as telegraph, \
+         patch("app.scheduler.jobs.publish_report", new_callable=AsyncMock) as publish, \
+         patch("app.scheduler.jobs.get_report_row", new_callable=AsyncMock) as get_row:
+        gen.return_value = (date(2026, 11, 14), _sections([_item(1, "ir", "ایران و آمریکا")]), "text", {"content_quality": "real"})
+        telegraph.return_value = _telegraph_result()
+        get_row.return_value = report_row
+
+        outcome = await publish_slot_briefing(
+            _FakeSession(), 8, None, dry_run=False, report_date=date(2026, 11, 14)
+        )
+
+    assert outcome["telegram_status"] == "sent"
+    assert outcome["messages"] == 0
+    assert publish.await_count == 0
+    assert slot_table[key]["status"] == "published"
