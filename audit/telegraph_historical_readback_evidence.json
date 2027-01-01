@@ -5,6 +5,7 @@
   "run_method": "python3 scripts/audit_historical_telegraph_slot.py --report-date 2027-01-01 --slot-hour 8",
   "live_flags_run": false,
   "read_only_verified": false,
+  "telegraph_row_present_interpretation": "default error-path value; record existence was not checked",
   "result": "BLOCKED",
   "blocker": "connection_refused: no PostgreSQL instance reachable at localhost:5432 (asyncpg OSError, Errno 111). _enforce_read_only was called and attempted SET TRANSACTION READ ONLY, but the connection failed before success.",
   "audit_script_output": {
@@ -14,8 +15,7 @@
     "slot_hour": 8,
     "sufficient": false,
     "sufficient_scope": "structural_data_only",
-    "telegraph_row_present": false,
-    "telegraph_row_present_interpretation": "default error-path value; record existence was not checked"
+    "telegraph_row_present": false
   },
   "records_checked": 0,
   "v1_count": 0,
