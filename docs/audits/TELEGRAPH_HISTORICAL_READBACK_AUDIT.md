@@ -32,6 +32,8 @@ Reason: no PostgreSQL instance reachable at `localhost:5432`. `_enforce_read_onl
 }
 ```
 
+Note: `telegraph_row_present: false` is the default error-path value. It does not prove that a historical record is absent; the record was not checked.
+
 ## Findings
 
 - No historical records were read.
@@ -43,7 +45,7 @@ Reason: no PostgreSQL instance reachable at `localhost:5432`. `_enforce_read_onl
 
 - Database connection is required for any historical audit.
 - `SET TRANSACTION READ ONLY` was attempted but could not be verified, because the connection failed.
-- No read-only or write access was attempted beyond the failed connection.
+- An attempt to establish a read-only transaction was made, but the transaction was not established because the connection failed.
 
 ## Protected State (unchanged)
 

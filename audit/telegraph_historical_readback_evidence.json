@@ -14,7 +14,8 @@
     "slot_hour": 8,
     "sufficient": false,
     "sufficient_scope": "structural_data_only",
-    "telegraph_row_present": false
+    "telegraph_row_present": false,
+    "telegraph_row_present_interpretation": "default error-path value; record existence was not checked"
   },
   "records_checked": 0,
   "v1_count": 0,
