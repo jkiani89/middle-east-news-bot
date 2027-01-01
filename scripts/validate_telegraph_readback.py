@@ -176,6 +176,7 @@ async def validate_with_client(
     client: Any,
     *,
     evidence_path: Path = EVIDENCE_PATH,
+    read_existing: bool = False,
 ) -> tuple[dict[str, Any], int]:
     """Run one validation against ``client``.  Returns ``(evidence, exit_code)``.
 
@@ -218,7 +219,7 @@ async def validate_with_client(
         return evidence, 1
 
     existing = _probe_pages(pages)
-    if existing:
+    if existing and not read_existing:
         evidence = {
             "status": "ALREADY_EXISTS",
             "existing_probe_pages": existing,
@@ -228,6 +229,75 @@ async def validate_with_client(
         }
         _write_evidence(evidence, evidence_path)
         return evidence, 1
+
+    if read_existing:
+        if not existing:
+            evidence = {
+                "status": "NO_EXISTING_PROBE",
+                "prepared_hash": prepared_hash,
+                "title": title,
+                "checked_at": datetime.now(UTC).isoformat(),
+            }
+            _write_evidence(evidence, evidence_path)
+            return evidence, 1
+        chosen = existing[0]
+        path = chosen["path"]
+        url = chosen["url"]
+        title = chosen["title"]
+
+        try:
+            full = await client.get_page(path, return_content=True)
+        except Exception as exc:  # noqa: BLE001 - report, never crash, never retry
+            evidence = {
+                "status": "GETPAGE_FAILED",
+                "path": path,
+                "url": url,
+                "title": title,
+                "error": safe_error(exc),
+                "prepared_hash": prepared_hash,
+                "checked_at": datetime.now(UTC).isoformat(),
+            }
+            _write_evidence(evidence, evidence_path)
+            return evidence, 1
+
+        parsed = None
+        readback_hash = None
+        verification = None
+        canonical_ok = True
+        canonical_error = None
+        try:
+            parsed = readback_page_snapshot(full, expected_path=path)
+            verification = verify_canonical_snapshot(parsed, v2_pair)
+            readback_hash = verification.observed_hash if verification is not None else None
+        except Exception as exc:  # noqa: BLE001 - report, never crash
+            canonical_ok = False
+            canonical_error = safe_error(exc)
+
+        node_diff = None
+        if canonical_ok and parsed is not None:
+            prepared_nodes = json.loads(prepared_wire)
+            if parsed != prepared_nodes:
+                node_diff = _node_diff(prepared_nodes, parsed)
+
+        matched = canonical_ok and verification is not None and verification.status == "VERIFIED_MATCH"
+        evidence = {
+            "status": "VALIDATED" if matched else "MISMATCH",
+            "path": path,
+            "url": url,
+            "title": title,
+            "prepared_hash": prepared_hash,
+            "readback_hash": readback_hash,
+            "hashes_equal": prepared_hash == readback_hash,
+            "verification_status": verification.status if verification is not None else None,
+            "verification_reason": verification.reason if verification is not None else None,
+            "canonical_ok": canonical_ok,
+            "canonical_error": canonical_error,
+            "node_diff": node_diff,
+            "read_existing": True,
+            "checked_at": datetime.now(UTC).isoformat(),
+        }
+        _write_evidence(evidence, evidence_path)
+        return evidence, 0 if matched else 1
 
     try:
         page = await client.create_page(title=title, content=prepared)
@@ -301,13 +371,28 @@ async def validate_with_client(
     return evidence, 0 if matched else 1
 
 
+def _parse_args(argv: list[str] | None = None) -> Any:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Validate Telegraph readback")
+    parser.add_argument(
+        "--read-existing",
+        action="store_true",
+        help="Read an existing probe page instead of creating a new one.",
+    )
+    return parser.parse_args(argv)
+
+
 async def main(
     *,
     client_factory: Any = None,
     evidence_path: Path = EVIDENCE_PATH,
     env: dict[str, str] | None = None,
+    read_existing: bool = False,
 ) -> int:
     source = env if env is not None else os.environ
+    if source.get("READBACK_READ_EXISTING", "").strip().lower() in {"1", "true", "yes"}:
+        read_existing = True
     token = (source.get("TELEGRAPH_ACCESS_TOKEN") or "").strip()
     if not token:
         print("ERROR: TELEGRAPH_ACCESS_TOKEN is not set. No network call made.")
@@ -318,10 +403,13 @@ async def main(
     else:
         client = client_factory(token)
 
-    evidence, code = await validate_with_client(client, evidence_path=evidence_path)
+    evidence, code = await validate_with_client(
+        client, evidence_path=evidence_path, read_existing=read_existing
+    )
     print(json.dumps(safe_summary(evidence), indent=2, ensure_ascii=False))
     return code
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    args = _parse_args()
+    raise SystemExit(asyncio.run(main(read_existing=args.read_existing)))

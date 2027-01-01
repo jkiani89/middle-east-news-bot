@@ -12,6 +12,11 @@ on:
         description: 'Type RUN to confirm one real test page will be created'
         required: true
         type: string
+      read_existing:
+        description: 'Read an existing probe page instead of creating a new one'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: validate-telegraph-readback
@@ -97,13 +102,18 @@ jobs:
         # The secret is scoped to this step only.  No other step can read it.
         env:
           TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
+          READ_EXISTING: ${{ inputs.read_existing }}
         run: |
           set -euo pipefail
           if [ -z "${TELEGRAPH_ACCESS_TOKEN:-}" ]; then
             echo "::error::Missing repository secret TELEGRAPH_ACCESS_TOKEN" >&2
             exit 1
           fi
-          python scripts/validate_telegraph_readback.py
+          if [ "${READ_EXISTING:-false}" = "true" ]; then
+            python scripts/validate_telegraph_readback.py --read-existing
+          else
+            python scripts/validate_telegraph_readback.py
+          fi
 
       - name: Upload validation evidence
         # Upload even when the script reports MISMATCH / CREATE_UNKNOWN / failure.
