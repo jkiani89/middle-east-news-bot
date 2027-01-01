@@ -53,9 +53,10 @@ async def _run(report_date: date, slot_hour: int, output: Path) -> int:
     if not cafile:
         raise SystemExit("read-only verifier requires a CA certificate for TLS verification")
 
-    # Make the verification intent explicit instead of relying on "require".
+    # The server certificate SAN includes the database hostname, so verify both
+    # the chain and the hostname.
     if sslmode == "require":
-        sslmode = "verify-ca"
+        sslmode = "verify-full"
 
     ssl_context = build_asyncpg_ssl_context(sslmode, cafile)
     if ssl_context is None or ssl_context.verify_mode != ssl.CERT_REQUIRED:
