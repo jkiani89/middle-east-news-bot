@@ -461,7 +461,9 @@ async def test_extra_db_part_is_refused(integration_db):
 async def test_duplicate_active_part_is_refused(integration_db):
     parts = _parts()
     topic_pages = _topic_pages(parts)
-    # 10 active entries: one duplicated key, one unique key omitted.
+    # Keep only the target topic so the row has exactly ten active parts.
+    topic_pages = {"il": topic_pages["il"]}
+    # 10 active entries: one duplicated key, plus the remaining parts.
     topic_pages["il"]["parts"] = [
         {
             "part": 1,
