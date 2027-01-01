@@ -29,7 +29,11 @@ if env_file.is_file():
 
 from app.database.connection import SessionLocal, engine  # noqa: E402
 from app.reports.telegraph_client import TelegraphClient  # noqa: E402
-from app.reports.telegraph_content_hash import canonical_content_hash  # noqa: E402
+from app.reports.telegraph_readback import (  # noqa: E402
+    canonical_hash_from_snapshot,
+    normalize_readback_nodes,
+    readback_page_snapshot,
+)
 from app.reports.telegraph_report import (  # noqa: E402
     TELEGRAM_SENT,
     TELEGRAPH_COMPLETED,
@@ -97,11 +101,10 @@ async def generate(report_date: date, slot_hour: int, output: Path) -> dict:
             read_at = datetime.now(UTC).isoformat()
             try:
                 response = await client.get_page(path, return_content=True)
-                content = response.get("content") if isinstance(response, dict) else None
-                if not isinstance(content, list):
-                    raise ValueError("Telegraph page content is not a node list")
-                proposed_hash = canonical_content_hash(content)
-                node_count = len(content)
+                snapshot = readback_page_snapshot(response, path)
+                normalized = normalize_readback_nodes(snapshot)
+                proposed_hash = canonical_hash_from_snapshot(normalized)
+                node_count = len(snapshot)
                 error = None
             except Exception as exc:  # noqa: BLE001 - evidence must report, not crash
                 proposed_hash = ""
