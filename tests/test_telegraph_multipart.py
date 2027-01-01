@@ -452,8 +452,8 @@ async def test_a_verified_orphan_is_adopted_instead_of_duplicated():
 
 
 @pytest.mark.asyncio
-async def test_a_matching_readback_still_does_not_enable_orphan_adoption():
-    """2T.8A: the verifier can match, but the adoption flag stays off."""
+async def test_a_matching_readback_is_no_longer_blocked_by_flag():
+    """Readback is validated; a node mismatch now fails as adopted_content_mismatch."""
     session = _Session()
     items = [_item(n) for n in range(1, 31)]
     probe = _Client()
@@ -478,7 +478,7 @@ async def test_a_matching_readback_still_does_not_enable_orphan_adoption():
     assert [title for _path, title in retry.created if TOPIC_NAME in title] == []
     stored = session.row.topic_pages["ir"]["parts"][0]
     assert stored["path"] == ""
-    assert stored["orphan"]["reason"] == "content_hash readback canonicalization is not validated"
+    assert any(f["scope"] == "adopted_content_mismatch" for f in second["failures"])
     assert second["status"] == TELEGRAPH_PARTIAL
 
 
