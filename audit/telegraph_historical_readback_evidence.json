@@ -1,0 +1,31 @@
+{
+  "mission": "Telegraph Historical Read-only Audit",
+  "base_commit": "774a39f3a7903326c4cc054c88457e7c0f7320a9",
+  "branch": "audit/evidence-telegraph-ledger",
+  "run_method": "python3 scripts/audit_historical_telegraph_slot.py --report-date 2027-01-01 --slot-hour 8",
+  "live_flags_run": false,
+  "read_only_verified": false,
+  "result": "BLOCKED",
+  "blocker": "connection_refused: no PostgreSQL instance reachable at localhost:5432 (asyncpg OSError, Errno 111). _enforce_read_only and SET TRANSACTION READ ONLY were never reached.",
+  "audit_script_output": {
+    "reasons": ["database_not_read_only"],
+    "repair_eligible": false,
+    "report_date": "2027-01-01",
+    "slot_hour": 8,
+    "sufficient": false,
+    "sufficient_scope": "structural_data_only",
+    "telegraph_row_present": false
+  },
+  "records_checked": 0,
+  "v1_count": 0,
+  "v2_count": 0,
+  "status_counts": {},
+  "live_check_performed": false,
+  "telegraph_mutations_performed": false,
+  "protected_state": {
+    "publication_gate": "CLOSED",
+    "orphan_adoption": "OFF",
+    "content_hash_readback_validated": false
+  },
+  "no_secrets_included": true
+}
