@@ -1,0 +1,61 @@
+{
+  "mission": "Complete Telegraph Content Hash V2 Readback Validation",
+  "branch": "audit/evidence-telegraph-ledger",
+  "head_commit": "a87dfb2b1ef99d77bf5fcbe95f09cd8ffe1d1dd2",
+  "probe_v3": {
+    "github_run_id": "53111266234",
+    "workflow_commit": "766e129aaa443e4c65a4280b1813452d9fae8921",
+    "probe_code_commit": "84f362618e22db50dbb30d9e77c83747bf679d69",
+    "artifact_id": "18389498703",
+    "page_url": "https://telegra.ph/READBACK-VALIDATION-V3-20270101T081046Z-01-01",
+    "status": "VALIDATED",
+    "verification_status": "VERIFIED_MATCH",
+    "verification_reason": "canonical_hash_equal",
+    "canonical_ok": true,
+    "hashes_equal": true,
+    "prepared_hash": "sha256v2:c33bfd676d2e515388c0e742be00884f2090d7d3d4902492a2876cbc393a865e",
+    "readback_hash": "sha256v2:c33bfd676d2e515388c0e742be00884f2090d7d3d4902492a2876cbc393a865e",
+    "prepared_node_count": 9,
+    "readback_node_count": 9,
+    "checked_at": "2027-01-01T08:10:59.136481+00:00"
+  },
+  "tests": {
+    "files": [
+      "tests/test_telegraph_content_hash.py",
+      "tests/test_telegraph_readback.py",
+      "tests/test_telegraph_report.py",
+      "tests/test_telegraph_multipart.py",
+      "tests/test_telegraph_integrity.py",
+      "tests/test_validate_telegraph_readback.py"
+    ],
+    "passed": 177,
+    "failed": 0,
+    "warnings": 1
+  },
+  "static_checks": {
+    "ruff": "passed",
+    "py_compile": "passed"
+  },
+  "historical_audit": {
+    "script": "scripts/audit_historical_telegraph_slot.py",
+    "status": "BLOCKED",
+    "reason": "database_not_read_only (no PostgreSQL available)",
+    "live_check_performed": false
+  },
+  "protected_state": {
+    "publication_gate": "CLOSED",
+    "orphan_adoption": "OFF",
+    "content_hash_readback_validated": false
+  },
+  "commits": [
+    "c2b5878",
+    "2385b68",
+    "84f3626",
+    "766e129",
+    "a87dfb2"
+  ],
+  "defects_found": 0,
+  "defects_fixed": 0,
+  "push_performed": true,
+  "no_secrets_included": true
+}
