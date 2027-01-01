@@ -216,6 +216,33 @@ def _active_parts(topic_pages: Any) -> list[tuple[str, dict]]:
     return result
 
 
+def sanitized_before_state(row: Any, topic_pages: Any) -> dict[str, Any]:
+    """Return a sanitized before-state snapshot for the target row."""
+    from datetime import UTC, datetime
+
+    return {
+        "generated_at": datetime.now(UTC).isoformat(),
+        "slot": "2026-12-20 20:00",
+        "report_date": "2026-12-20",
+        "slot_hour": 20,
+        "status": str(getattr(row, "status", "") or ""),
+        "telegram_status": str(getattr(row, "telegram_status", "") or ""),
+        "index_path": str(getattr(row, "index_path", "") or ""),
+        "telegram_message_id": getattr(row, "telegram_message_id", None),
+        "active_part_count": len(_active_parts(topic_pages)),
+        "parts": [
+            {
+                "topic_key": topic,
+                "part": part.get("part"),
+                "path": _clean_path(part.get("path")),
+                "stored_content_hash": part.get("content_hash"),
+                "stored_content_hash_version": part.get("content_hash_version"),
+            }
+            for topic, part in _active_parts(topic_pages)
+        ],
+    }
+
+
 def _index_db_parts(
     topic_pages: Any,
 ) -> list[tuple[tuple[str, int, str], dict]]:
