@@ -1,4 +1,4 @@
-# Telegraph Content-Hash Versioning Design (v1/v2) — Revision 8
+# Telegraph Content-Hash Versioning Design (v1/v2) — Revision 10 (Code Contract and Document Consistency)
 
 Status: **design only**. No code, data, migration, backfill, commit, or probe is authorized by this document.
 
@@ -55,7 +55,7 @@ Protection state at the time of writing:
 | `content_hash_version` | `content_hash` | Result |
 |---|---|---|
 | missing | `sha256:<hex>` | v1 valid (old record only) |
-| missing | `sha256v2:<hex>` | invalid |
+| missing | `sha256v2:<hex>` | prefix mismatch |
 | `1` | `sha256:<hex>` | v1 valid |
 | `2` | `sha256v2:<hex>` | v2 valid |
 | `1` | `sha256v2:<hex>` | prefix mismatch |
@@ -77,18 +77,21 @@ Rules:
 - It raises a typed `ContentHashError` with a reason code. It never returns a default object.
 - No caller may build a pair with a default version. The "missing version means v1" rule applies only when the version key is absent and the value is a valid `sha256:<hex>`.
 
+- `MISSING_VERSION = object()` is the sentinel for an absent version key. It lives in `app/reports/telegraph_content_hash.py`. Callers use `marker.get("content_hash_version", MISSING_VERSION)` (and the same pattern for any marker), so an absent key yields the sentinel and a present `null` stays `None`.
+- `ContentHash.from_stored(hash_value, version_value)` receives either the sentinel or the stored value. The sentinel is never equal to `1` or `2`.
+
 ### 3.3 Reason-check precedence
 
 Checks run in this fixed order. The first match decides the result.
 
 | Step | Condition | Status / reason |
 |---|---|---|
-| 1 | Hash key missing, value `None`, or string empty or only whitespace | `UNSUPPORTED` / `missing_expected_hash` |
-| 2 | Hash is not a string, or does not fully match `^(?:sha256\|sha256v2):[0-9a-f]{64}$` | `UNKNOWN` / `invalid_expected_hash` |
-| 3 | Version key present, but value is not int `1` or `2` (including `null`, `True`, `False`, `"2"`, `0`, `3`) | `UNKNOWN` / `invalid_hash_version` |
-| 4 | Version key missing and prefix is `sha256v2:` | `UNKNOWN` / `hash_version_prefix_mismatch` |
-| 5 | Version present and prefix does not match it | `UNKNOWN` / `hash_version_prefix_mismatch` |
-| 6 | Otherwise | valid pair (v1 for missing version + `sha256:`, or explicit v1/v2 match) |
+| 1 | Hash key missing, value `None`, empty or whitespace-only string, or a non-string value | `UNSUPPORTED` / `missing_expected_hash` |
+| 2 | Hash is a string but does not fully match `^(?:sha256\|sha256v2):[0-9a-f]{64}$` | `UNKNOWN` / `invalid_expected_hash` |
+| 3 | Version value is not `MISSING_VERSION` and is not int `1` or `2` (including `None`, `True`, `False`, `"2"`, `0`, `3`) | `UNKNOWN` / `invalid_hash_version` |
+| 4 | Version value is `MISSING_VERSION` and prefix is `sha256v2:` | `UNKNOWN` / `hash_version_prefix_mismatch` |
+| 5 | Version value is not `MISSING_VERSION` and prefix does not match it | `UNKNOWN` / `hash_version_prefix_mismatch` |
+| 6 | Otherwise | valid pair (`MISSING_VERSION` + `sha256:` → v1, or explicit v1/v2 match) |
 
 Examples fixed by this order:
 
@@ -97,7 +100,7 @@ Examples fixed by this order:
 - version `3` + `sha256v2:<hex>` → step 3 → `invalid_hash_version`;
 - version `2` + `sha256:<hex>` → step 5 → `hash_version_prefix_mismatch`.
 
-Boundary mapping in one line: missing hash → `UNSUPPORTED`; malformed hash, bad version, or prefix mismatch → `UNKNOWN`.
+Boundary mapping in one line: missing, empty, or non-string hash → `UNSUPPORTED`; malformed string hash, bad version, or prefix mismatch → `UNKNOWN`.
 
 ## 4. Internal API and Ledger value
 
@@ -148,7 +151,7 @@ Ledger rows do not store a version. This is a known limit. Ledger only compares 
 
 - Name: `content_hash_for_version(nodes: list[dict[str, Any]], *, version: int = 2) -> ContentHash`
 - Location: `app/reports/telegraph_content_hash.py`, next to `canonical_content_hash`.
-- It accepts only `version=2`. Any other version raises an error. It does not fall back to v1.
+- It accepts only `version=2`. Any other version raises `ContentHashError` with reason `unsupported_hash_version`. It does not fall back to v1.
 - v1 callers keep using `canonical_content_hash` unchanged.
 - `normalize_nodes_v2` lives in the same module and is shared with `telegraph_readback.py`, so prepared and readback use one implementation.
 - Callers must not use `prepared.content_hash` for v2.
@@ -166,7 +169,8 @@ Input: the exact prepared node list passed to `create_page` or `edit_page`.
 
 1. Validate the strict readback snapshot.
    - Non-list content → `UNKNOWN`, reason `content_not_node_list`.
-   - `None` or non-dict node → `UNKNOWN`, reason `node_not_object`.
+   - A list item that is `None` or not a dict → `UNKNOWN`, reason `node_not_object`.
+   - Raw content `None` is handled by `readback_snapshot` as `UNKNOWN` / `content_missing` before this validation.
    - Do not drop or filter nodes after validation.
    - An empty `{}` node is accepted by validation and kept in the snapshot. It is not removed. It causes a mismatch against prepared content because prepared filtering drops `{}`.
    - Extra valid nodes also cause a mismatch.
@@ -217,10 +221,16 @@ No other tag, attribute, text, order, or count changes.
 
 In `app/reports/telegraph_readback.py`:
 
-- `readback_snapshot(raw)` validates and returns a strict **unnormalized** snapshot.
-- `readback_page_snapshot(response, expected_path)` does the same for a page response.
+- `readback_snapshot(raw)` validates and returns a strict **unnormalized** snapshot. Its raw-input contract is:
+  - `None` → `UNKNOWN` / `content_missing`;
+  - `str`: after stripping leading whitespace and BOM, an empty string → `UNKNOWN` / `empty_content`; a string whose first non-whitespace character is `<` → `UNSUPPORTED` / `html_readback_unsupported`; otherwise strict JSON parse, and invalid JSON → `UNKNOWN` / `invalid_json`;
+  - `list` → validate nodes; a `None` or non-dict item → `UNKNOWN` / `node_not_object`;
+  - any other type → `UNKNOWN` / `content_not_node_list`.
+- `readback_page_snapshot(response, expected_path)` validates the page envelope like `canonicalize_page_readback`, then calls `readback_snapshot`.
 - `normalize_snapshot(snapshot, version)` returns a normalized deep copy. The version must be explicit.
 - `verify_canonical_snapshot(snapshot, expected)` picks rules from `expected.version` (R1 for v1, R2 for v2), normalizes a copy, then hashes.
+
+`ReadbackVerification` gains two fields: `content_hash_version: int | None = None` and `normalization_version: int | None = None`. They are `None` when the expected hash is missing, empty, non-string, or otherwise invalid. When a valid `ContentHash` is available, they are the pair's version and `normalization_label(version)`.
 
 Removal rule:
 
@@ -230,7 +240,7 @@ Removal rule:
 
 ### 6.2 Orphan recovery
 
-- The caller reads the `pending_create` hash and version first, then builds `ContentHash.from_stored(...)`. Invalid or unknown data stops before verification.
+- The caller reads the `pending_create` hash and version first, then builds `ContentHash.from_stored(...)` with `MISSING_VERSION` when the version key is absent. Invalid or unknown data stops before verification. Recovery does not return `adopted: True` in that case. The caller records a failure entry with scope `adopted_hash_invalid`, `topic`, `part`, and `error` (including the `ContentHashError` reason code). Pending stays unchanged, no edit runs, no Ledger call runs, no `published_part` is built, and no counter changes.
 - Identity checks use the **raw validated snapshot**, before any normalization:
   - `identity_prefix` check;
   - `expected_identity` fingerprint check;
@@ -261,7 +271,7 @@ Callers must not pass an already normalized snapshot to `verify_canonical_snapsh
 | Retire | One calculation from stub nodes | Only Ledger. Part keeps old hash and is never verified against the stub | Same pair via `ledger_expected_hash(pair)` |
 | Index | One calculation from index nodes | Only Ledger | Same pair via `ledger_expected_hash(pair)` |
 | Recovery / Adoption | Read the pair from `pending_create` only | On acceptance, do not edit the page; copy the pending pair into `published_part`. See §7.2 | `part_content` with `ledger_expected_hash(pending pair)` |
-| Backfill | Shared publish path | v2 by the same path | Same path |
+| Backfill | Not authorized | None | §1 forbids backfill; old stored hashes stay unchanged |
 
 ### 7.1 Failure rules — Create
 
@@ -273,36 +283,34 @@ Callers must not pass an already normalized snapshot to `verify_canonical_snapsh
 | `create_page` succeeded, final commit failed | Pending remains; no `published_part` | Stop publishing; no `created` count |
 | Final commit succeeded | Pair on part, pending removed | Done |
 
-Recovery must not accept an orphan or make `published_part` just because the hash matches. It must still pass all Adoption conditions and the flag. With flag FALSE, the result is Fail-Closed.
+Recovery must not accept an orphan or make `published_part` just because the hash matches. It must still pass all Adoption conditions and the flag. With flag FALSE, the result is Fail-Closed: no adoption and no page write. The orphan record commit described in §7.2 and test 12 is still allowed and is not a publication.
 
 ### 7.2 Adopted branch — exact rule
 
-This branch runs only when `_recover_pending_page` returns `adopted: True` for a part with no stored path. The page already exists and passed the identity checks, the `h4` count check, and readback verification against the pending pair. Adoption conditions and the flag still apply.
+This branch runs only when `_recover_pending_page` returns `adopted: True` for a part with no stored path. The page already exists and passed the identity checks, the `h4` count check, and readback verification against the pending pair. Adoption conditions and the flag still apply. Pending marker presence and pair validity are checked before this branch (see §6.2); this branch does not repeat that check.
 
 Steps:
 
-1. Read and validate the stored pair with `ContentHash.from_stored(pending.get("content_hash"), pending.get("content_hash_version"))`. The pending marker must be present.
-   - If the pending marker is missing, or the pair is missing or invalid: Fail-Closed. Do not call `edit_page`. Do not start any Ledger operation. Do not build or commit `published_part`. Keep `pending_create` unchanged. Do not increase any counter. Add a failure entry with `scope: "adopted_hash_invalid"`, `topic`, `part`, and `error` (include the `ContentHashError` reason code). Mark the topic failed and stop the topic. The result status follows the existing failure rules. Do not resolve or rewrite the pending marker.
-2. Compare current `nodes` with the pending page before any Ledger call:
+1. Compare current `nodes` with the pending page before any Ledger call:
    - Compute the candidate pair for current `nodes` with the pending pair's own version and rule set: `content_hash_for_version(nodes, version=2)` for v2, or `ContentHash(value=canonical_content_hash(nodes), version=1)` for v1. `canonical_content_hash` already returns `sha256:<hex>` and applies the same prepared node filter as the wire snapshot.
    - Compare the full pair `(value, version)` with `pending_pair`. Both fields must be equal. The live page already matched `pending_pair` by readback verification. So a different pair for current `nodes` means current `nodes` differ from the pending page under its own contract.
    - On a difference: Fail-Closed. Do not call `edit_page`. Do not start Ledger `part_content`. Do not build or commit `published_part`. Keep `pending_create` unchanged. Do not increase any counter. Add a failure entry with `scope: "adopted_content_mismatch"`, `topic`, `part`, and `error`. Mark the topic failed and stop the topic, as in the other failure paths. The result status follows the existing failure rules. Do not recalculate or replace the pending pair. The next run repeats the same check. A changed page needs a separate approved write path, not adoption.
    - On equality, continue. Do not call `edit_page` with current `nodes`.
-3. Ledger (`part_content`), begin: call `tracker.begin` with `expected_content_hash=ledger_expected_hash(pending_pair)` before building `published_part`. Never start an edit operation with a hash of current nodes.
-   - If `tracker` is `None`: Fail-Closed. Do not call `edit_page`. Do not build or commit `published_part`. Keep `pending_create`. Do not increase any counter. Add a failure with scope `ledger`. Mark the topic failed and stop the topic. A real publication rejects a missing ledger before the loop, so this rule is tested directly on the adopted branch.
-   - `ScopeBlockedError`: an earlier child operation for this scope is still blocking. Fail-Closed. Do not call `edit_page`. Do not build or commit `published_part`. Keep `pending_create`. Do not increase any counter. Add a failure with scope `ledger`. Mark the topic failed and stop the topic. Do not resolve the blocker here and do not retry `begin` in the same run.
-   - Any other `OperationLedgerError` (such as `OperationConflictError`, `OperationPreSendError`, `ManifestValidationError`, `ManifestBindingError`, `OperationNotFoundError`, `OperationCompletionError`, `OperationResolutionError`, `InvalidOperationTransitionError`): Fail-Closed with the same record state and counters. Add a failure with scope `ledger`. Mark the topic failed and stop the topic. Do not call `tracker.succeed`.
-4. Build `published_part` from the adopted path and URL, then copy exactly these two fields from `pending_pair`:
+2. Ledger (`part_content`), begin: call `tracker.begin` with `expected_content_hash=ledger_expected_hash(pending_pair)` before building `published_part`. Never start an edit operation with a hash of current nodes.
+   - If `tracker` is `None`: Fail-Closed. Do not call `edit_page`. Do not build or commit `published_part`. Keep `pending_create`. Do not increase any counter. Add a failure entry with scope `ledger`, `topic`, `part`, and `error`. Mark the topic failed and stop the topic. A real publication rejects a missing ledger before the loop, so this rule is tested directly on the adopted branch.
+   - `ScopeBlockedError`: an earlier child operation for this scope is still blocking. Fail-Closed. Do not call `edit_page`. Do not build or commit `published_part`. Keep `pending_create`. Do not increase any counter. Add a failure entry with scope `ledger`, `topic`, `part`, and `error`. Mark the topic failed and stop the topic. Do not resolve the blocker here and do not retry `begin` in the same run.
+   - Any other `OperationLedgerError` (such as `OperationConflictError`, `OperationPreSendError`, `ManifestValidationError`, `ManifestBindingError`, `OperationNotFoundError`, `OperationCompletionError`, `OperationResolutionError`, `InvalidOperationTransitionError`): Fail-Closed with the same record state and counters. Add a failure entry with scope `ledger`, `topic`, `part`, and `error`. Mark the topic failed and stop the topic. Do not call `tracker.succeed`.
+3. Build `published_part` from the adopted path and URL, then copy exactly these two fields from `pending_pair`:
    - `content_hash = pending_pair.value`;
    - `content_hash_version = pending_pair.version`.
    Remove `pending_create`. Before the commit, update `entry_parts`, `pages`, and `row.topic_pages` with this `published_part`. Store both fields in one commit. Do not call `tracker.succeed` before this commit succeeds.
-5. If the `published_part` commit fails after `tracker.begin` succeeded, roll back the session and restore `entry_parts`, `pages`, and `row.topic_pages` to their state before step 4. A later save in the failure path must not commit `published_part` or drop `pending_create`. This failure is a confirmed non-publication: no remote write happened in this run.
+4. If the `published_part` commit fails after `tracker.begin` succeeded, roll back the session and restore `entry_parts`, `pages`, and `row.topic_pages` to their state before step 3. A later save in the failure path must not commit `published_part` or drop `pending_create`. This failure is a confirmed non-publication: no remote write happened in this run.
    - Record a failure entry with scope `ledger`, `topic`, `part`, and `error`. `error` is the text of the `published_part` commit exception (`str(commit_exc)`), in both cases below. Add this entry even when `tracker.fail` raises. Set the run abort flag, mark the topic failed, and stop the topic. Navigation, Index, and Notification do not run. Do not call `tracker.succeed`. Do not increase any counter. The result status follows the existing failure rules.
    - Call `tracker.fail(active_operation_id, fail_exc)`. `fail` takes no classification argument: `_OperationLedgerAdapter.fail` calls `_classify_write_failure(exc)`, and that function reads `getattr(exc, "remote_outcome", "unknown")`. A plain commit exception has no `remote_outcome`, so it would give `unknown` / `ambiguous_outcome`. To get `failed`, the adopted branch must pass an exception with `remote_outcome` set to a value outside `("", "unknown", "ambiguous")`, for example `"not_sent"`. Set that attribute on the commit exception, or wrap the commit exception and keep its `category` or class name. Do not change `_classify_write_failure`. Then `_classify_write_failure` returns `outcome="failed"`, `error_code` (the `category` attribute or the exception class name, cut to 100 characters), and `failure_stage="confirmed_non_publication"`. `fail` calls `finish_child(outcome="failed", ...)` and returns `"failed"`. `confirmed_non_publication` is the local failure stage.
    - When `tracker.fail` returns `"failed"`: the child is closed as `failed`. Do not mark the run ambiguous.
-   - When `tracker.fail` raises, or its completion write fails: mark the run ambiguous. The run does not close the child as `failed` or `unknown` in this case. If no completion write landed, the marker stays `in_flight`. If a completion write landed with outcome `unknown`, the child is `unknown`. In both cases the next run is blocked and fails closed until an operator resolves it.
-6. After the `published_part` commit succeeds, call `tracker.succeed(active_operation_id, path=adopted_path, url=adopted_url)` with the adopted path and URL. If `succeed` fails, record a failure entry with scope `ledger`, `topic`, `part`, and `error`, set the run abort flag so navigation, Index, and Notification do not run, mark the topic failed and stop the topic. The part record stays as committed with the pending pair. Do not increase any counter. Do not start a second child operation. A later run may be blocked by the still-open child marker. Only after `succeed` returns, increase `recovered` by one and `updated` by one. Do not increase any other counter.
-7. Recalculate the pair only when a later write changes the page. The navigation second pass is such a write: it computes one new pair from the final nodes with navigation, uses its digest for `part_navigation` in Ledger, and writes both fields in one commit. A normal Edit on a part with a path also computes a new pair.
+   - When `tracker.fail` raises, or its completion write fails: mark the run ambiguous. The run does not close the child as `failed` in this case. If no completion write landed, the marker stays `in_flight`. The next run is blocked and fails closed until an operator resolves it.
+5. After the `published_part` commit succeeds, call `tracker.succeed(active_operation_id, path=adopted_path, url=adopted_url)` with the adopted path and URL. If `succeed` fails, record a failure entry with scope `ledger`, `topic`, `part`, and `error`, set the run abort flag so navigation, Index, and Notification do not run, mark the topic failed and stop the topic. The part record stays as committed with the pending pair. Do not increase any counter. Do not start a second child operation. A later run may be blocked by the still-open child marker. Only after `succeed` returns, increase `recovered` by one and `updated` by one. Do not increase any other counter.
+6. Recalculate the pair only when a later write changes the page. The navigation second pass is such a write: it computes one new pair from the final nodes with navigation, uses its digest for `part_navigation` in Ledger, and writes both fields in one commit. A normal Edit on a part with a path also computes a new pair.
 
 No path in this branch recalculates the hash from current nodes before `published_part`.
 
@@ -391,7 +399,7 @@ Fixture rules:
 
 Old code (`e813928` and `776823d`) returns `UNKNOWN` / `invalid_expected_hash` when it sees `sha256v2:`. New code with a missing version and `sha256v2:` returns `UNKNOWN` / `hash_version_prefix_mismatch`. Do not mix these two reasons in fixtures or assertions.
 
-Old code status for a missing hash is `UNSUPPORTED`. `UNSUPPORTED` applies only to a missing hash.
+Old code status for a missing, empty, or non-string hash is `UNSUPPORTED`. `UNSUPPORTED` also applies to an HTML string readback. It is not limited to a missing hash.
 
 Old Edit is a downgrade path: it never verifies the stored hash, and a successful old write replaces the v2 hash with a v1 `sha256:` hash but keeps the stale `content_hash_version: 2` key because old code spreads `{**record, ...}` and never removes it. The result is a mixed pair (`sha256:` with version 2), which new code rejects with `UNKNOWN` / `hash_version_prefix_mismatch`. This is not a false accept, and test 4 asserts this mixed state.
 
@@ -402,7 +410,7 @@ Old Edit is a downgrade path: it never verifies the stored hash, and a successfu
 3. Prefix must match version in all cases; `ContentHashError` reasons follow the section 3.3 order.
 4. Normalizer labels: v1 → 1, v2 → 2; existing `READBACK_NORMALIZATION_VERSION == 1` test stays unchanged.
 5. Merge rules: nested lists, empty strings, string non-string string, single string.
-6. Prepared v2 equals readback v2 after merge. Readback `None` or non-dict fails validation as `UNKNOWN`; `{}` is kept and causes a mismatch.
+6. Prepared v2 equals readback v2 after merge. A list item that is `None` or non-dict fails validation as `UNKNOWN` / `node_not_object`; raw content `None` fails as `UNKNOWN` / `content_missing`; `{}` is kept and causes a mismatch.
 7. Digest equality:
    - plain nodes give equal digests;
    - prepared nodes with `strong`, `h4` attrs `{"id": "عنوان"}`, or `a.target="_blank"` give different digests;
@@ -417,11 +425,11 @@ Old Edit is a downgrade path: it never verifies the stored hash, and a successfu
    - Current nodes that differ from the pending page fail closed with `adopted_content_mismatch`. No edit, no Ledger call, no `published_part`, pending kept, topic marked failed, no counter.
    - Ordering: `tracker.begin` is called before the `published_part` commit. `tracker.succeed` is called only after the `published_part` commit succeeds. A fake tracker records the call order. The test also checks that `tracker.succeed` gets the keyword arguments `path=` and `url=`, set to the adopted path and URL.
    - v1 pending path: a pending v1 pair with matching current nodes adopts with `ContentHash(value=canonical_content_hash(nodes), version=1)` and makes one value with one `sha256:` prefix. Current nodes that differ from the v1 pending pair fail closed with `adopted_content_mismatch`.
-   - Invalid or missing pending pair (step 1): no edit, no Ledger call, no `published_part`, pending kept, failure with scope `adopted_hash_invalid` that includes the `ContentHashError` reason code, topic marked failed, no counter.
-   - Missing tracker: a direct unit test of the adopted branch with `tracker=None` fails closed. No edit, no `published_part`, pending kept, failure with scope `ledger`, topic marked failed, no counter.
-   - `ScopeBlockedError`, `ManifestBindingError`, or any other `OperationLedgerError` from `tracker.begin`: same fail-closed result. No edit, no `published_part`, no `succeed`, pending kept, failure with scope `ledger`, topic marked failed, no counter.
-   - `published_part` commit failure after a successful `begin`: the session is rolled back and the in-memory `entry_parts`, `pages`, and `row.topic_pages` are restored to their pre-step-4 state. A later save in the failure path does not persist `published_part` and does not drop `pending_create`. The exception passed to `tracker.fail` has `remote_outcome` set to a value outside `("", "unknown", "ambiguous")`, so `_classify_write_failure` returns `failed` / `confirmed_non_publication`. `tracker.fail` is called with the commit error and records `failed`, not `unknown`; the run is not marked ambiguous. Assert the failure entry with scope `ledger`, `topic`, `part`, and `error` equal to `str(commit_exc)`. The abort flag is set, the topic is stopped, and navigation, Index, and Notification do not run. Pending is kept. No `succeed` call and no counter.
-   - `tracker.fail` failure case: a separate case where `tracker.fail` raises, or its completion write fails. Assert the run is marked ambiguous, the abort flag is set, the topic is stopped, navigation, Index, and Notification do not run, pending is kept, no `succeed` call runs, and no counter changes. Assert the failure entry with scope `ledger`, `topic`, `part`, and `error` equal to `str(commit_exc)` is still recorded. When no completion write landed, assert the child marker stays `in_flight`, and the next run is blocked and fails closed. When a completion write landed with outcome `unknown`, assert the child is `unknown`, and the next run is blocked.
+   - Recovery/Caller step 1: an invalid or missing pending pair never enters the adopted branch. Recovery does not return `adopted: True`; the caller records a failure entry with scope `adopted_hash_invalid` that includes the `ContentHashError` reason code. No edit, no Ledger call, no `published_part`, pending kept, topic marked failed, no counter.
+   - Missing tracker: a direct unit test of the adopted branch with `tracker=None` fails closed. No edit, no `published_part`, pending kept, failure entry with scope `ledger`, `topic`, `part`, and `error`, topic marked failed, no counter.
+   - `ScopeBlockedError`, `ManifestBindingError`, or any other `OperationLedgerError` from `tracker.begin`: same fail-closed result. No edit, no `published_part`, no `succeed`, pending kept, failure entry with scope `ledger`, `topic`, `part`, and `error`, topic marked failed, no counter.
+   - `published_part` commit failure after a successful `begin`: the session is rolled back and the in-memory `entry_parts`, `pages`, and `row.topic_pages` are restored to their pre-step-3 state. A later save in the failure path does not persist `published_part` and does not drop `pending_create`. The exception passed to `tracker.fail` has `remote_outcome` set to a value outside `("", "unknown", "ambiguous")`, so `_classify_write_failure` returns `failed` / `confirmed_non_publication`. `tracker.fail` is called with the commit error and records `failed`, not `unknown`; the run is not marked ambiguous. Assert the failure entry with scope `ledger`, `topic`, `part`, and `error` equal to `str(commit_exc)`. The abort flag is set, the topic is stopped, and navigation, Index, and Notification do not run. Pending is kept. No `succeed` call and no counter.
+   - `tracker.fail` failure case: a separate case where `tracker.fail` raises, or its completion write fails. Assert the run is marked ambiguous, the abort flag is set, the topic is stopped, navigation, Index, and Notification do not run, pending is kept, no `succeed` call runs, and no counter changes. Assert the failure entry with scope `ledger`, `topic`, `part`, and `error` equal to `str(commit_exc)` is still recorded. When no completion write landed, assert the child marker stays `in_flight`, and the next run is blocked and fails closed.
    - `tracker.succeed` failure after the `published_part` commit succeeds: the part record keeps the pending pair, a failure entry with scope `ledger`, `topic`, `part`, and `error` is recorded, the run abort flag is set, navigation, Index, and Notification do not run, no second child operation starts, and no counter increases.
    - Success counters: after `published_part` commits and `succeed` returns, `recovered` increases by one and `updated` increases by one. No other counter changes. A failed adoption never changes these counters.
 13. Ledger value tests: malformed prefix, uppercase hex, wrong length, and a raw `sha256v2:` value refused by the Ledger regex.
@@ -438,6 +446,6 @@ Old Edit is a downgrade path: it never verifies the stored hash, and a successfu
 ## 11. Current repository state
 
 - Branch: `audit/evidence-telegraph-ledger`.
-- HEAD: `776823d3cf4c240669c93067d0f69751875a1250`.
+- HEAD: `0680a03` (this design document). Parent baseline: `776823d3cf4c240669c93067d0f69751875a1250` (B1).
 - No v2 implementation exists: no `content_hash_version`, `sha256v2`, `ContentHash`, or `ledger_expected_hash` in the code.
 - The only existing related constant is `READBACK_NORMALIZATION_VERSION = 1` at `app/reports/telegraph_readback.py:32`.
