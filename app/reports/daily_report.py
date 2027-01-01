@@ -1497,9 +1497,8 @@ async def generate_and_save_daily_report(
         )
         # Queue-drain gate (fail-closed). 24-hour window. Bounded wait like the half-day path.
         try:
-            from app.reports.queue_drain import report_window as _rw
             from app.reports.queue_drain import wait_for_queue_drain
-            _rd, _ws, _we = _rw(rep_date, None)
+            _rd, _ws, _we = report_window(rep_date, None)
             _drained, _inputs, _reason = await wait_for_queue_drain(
                 session, _ws, _we, None, None,
                 max_wait_seconds=getattr(settings, "queue_drain_max_wait_seconds", 120),
@@ -1507,6 +1506,16 @@ async def generate_and_save_daily_report(
             )
             metadata["queue_drain_complete"] = bool(_drained)
             metadata["queue_drain_reason"] = _reason
+            if _inputs is not None:
+                metadata["queue_drain_parked_recoverable"] = getattr(
+                    _inputs, "parked_recoverable", 0
+                )
+                metadata["queue_drain_parked_terminal"] = getattr(
+                    _inputs, "parked_terminal", 0
+                )
+                metadata["queue_drain_eligible_omitted"] = getattr(
+                    _inputs, "eligible_total", 0
+                ) - getattr(_inputs, "report_included", 0)
         except Exception as _exc:
             metadata["queue_drain_complete"] = False
             metadata["queue_drain_reason"] = f"eval_error: {_exc}"

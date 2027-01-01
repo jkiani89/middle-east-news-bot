@@ -229,6 +229,16 @@ async def collect_queue_drain_inputs(
             else:
                 in_flight_live += 1
 
+    # report_included: items that have reached a decided state (not still pending,
+    # retryable-failed, or in-flight). Parked items are accounted separately but
+    # are treated as included for the omission check, since they are visible in the
+    # report or explicitly accounted for as terminal.
+    report_included = int(eligible_total) - int(pending_collected) - int(
+        pending_failed_retryable
+    ) - int(in_flight_live) - int(in_flight_stale)
+    if report_included < 0:
+        report_included = 0
+
     return QueueDrainInputs(
         pending_collected=int(pending_collected),
         pending_failed_retryable=int(pending_failed_retryable),
@@ -237,7 +247,7 @@ async def collect_queue_drain_inputs(
         parked_recoverable=int(parked_recoverable),
         parked_terminal=int(parked_terminal),
         eligible_total=int(eligible_total),
-        report_included=0,
+        report_included=report_included,
     )
 
 

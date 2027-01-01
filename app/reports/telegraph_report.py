@@ -1013,6 +1013,14 @@ def format_public_channel_report(
         lines.append("📖 لینک گزارش کامل در دسترس نیست.")
     if metadata and metadata.get("queue_drain_complete") is False:
         lines.append("⚠️ این گزارش ناقص است (صف پردازش کامل تخلیه نشد).")
+    if metadata:
+        parked_rec = int(metadata.get("queue_drain_parked_recoverable") or 0)
+        parked_term = int(metadata.get("queue_drain_parked_terminal") or 0)
+        if parked_rec or parked_term:
+            lines.append(
+                f"🗂 موارد پارک‌شده: قابل بازیابی {fa_number(parked_rec)}، "
+                f"نهایی {fa_number(parked_term)}."
+            )
     return "\n".join(lines)
 
 
@@ -1100,6 +1108,13 @@ def format_admin_report(
         lines.append(
             f"⚠️ هشدار: صف پردازش در زمان انتشار کامل تخلیه نشد ({reason}). "
             "این گزارش ناقص است."
+        )
+    parked_rec = int(metadata.get("queue_drain_parked_recoverable") or 0)
+    parked_term = int(metadata.get("queue_drain_parked_terminal") or 0)
+    if parked_rec or parked_term:
+        lines.append(
+            f"🗂 موارد پارک‌شده: قابل بازیابی {fa_number(parked_rec)}، "
+            f"نهایی {fa_number(parked_term)}."
         )
     return "\n".join(lines)
 

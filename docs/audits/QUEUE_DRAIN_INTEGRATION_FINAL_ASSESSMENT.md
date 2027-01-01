@@ -97,3 +97,10 @@ Therefore, the claim "two workers never publish the same slot" is NOT proven by 
 - Claim timeout is 15 minutes (SLOT_IN_FLIGHT_TIMEOUT_MINUTES).
 - 120s < 15min, so queue drain wait does not exceed claim timeout.
 - No lease renewal occurs during the wait; the slot is not yet claimed at that point.
+
+
+## Revision: Bug Fixes (3 issues from independent review)
+
+1. eligible_omitted: collector now computes report_included = eligible_total - pending - failed_retryable - in_flight_live - in_flight_stale, so a drained queue yields eligible_omitted=0.
+2. Legacy ImportError: import report_window from daily_report module (same module) instead of queue_drain.
+3. Parked counts: propagated queue_drain_parked_recoverable / queue_drain_parked_terminal / queue_drain_eligible_omitted into report metadata in both paths; format_admin_report and format_public_channel_report now display parked counts.
