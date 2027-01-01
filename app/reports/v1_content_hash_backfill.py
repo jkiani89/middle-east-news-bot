@@ -488,9 +488,3 @@ async def backfill_v1_content_hashes(
         raise
 
 
-# Compatibility aliases for callers and tests.
-run_backfill = backfill_v1_content_hashes
-execute_backfill = backfill_v1_content_hashes
-perform_backfill = backfill_v1_content_hashes
-backfill_slot = backfill_v1_content_hashes
-
