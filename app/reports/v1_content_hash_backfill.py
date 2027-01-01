@@ -9,11 +9,10 @@ touches any other slot.  It only writes ``content_hash`` and
 from __future__ import annotations
 
 import copy
-import json
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -495,10 +494,3 @@ execute_backfill = backfill_v1_content_hashes
 perform_backfill = backfill_v1_content_hashes
 backfill_slot = backfill_v1_content_hashes
 
-
-def utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def to_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, indent=2, default=str)
