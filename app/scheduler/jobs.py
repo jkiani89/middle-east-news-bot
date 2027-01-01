@@ -58,6 +58,7 @@ from app.reports.telegraph_report import (
     TELEGRAPH_FAILED,
     format_admin_report,
     format_telegram_notification,
+    get_report_row,
     notification_ready,
     publish_telegraph_report,
     record_telegram_status,
@@ -569,38 +570,52 @@ async def publish_slot_briefing(
         error = f"report index unavailable (telegraph status: {telegraph_status})"
         logger.error("Skipping the Telegram notification for %s of %s: %s", label, rep_date, error)
     else:
-        _claim_lost = False
-        if _fence_token is not None:
-            _cur = await slot_status(session, rep_date, slot_hour) or {}
-            if _cur.get("claimed_at") != _fence_token:
-                logger.warning("Claim lost for %s of %s before Telegram; aborting.", label, rep_date)
-                _claim_lost = True
-        if _claim_lost:
-            telegram_status = TELEGRAM_FAILED
-            error = "claim stolen"
+        # Guard against duplicate Telegram delivery: if a previous attempt already
+        # sent the notification (for example after an in-flight claim expired), do
+        # not send it again. Telegraph pages are reused either way.
+        _existing_report = await get_report_row(session, rep_date, slot_hour)
+        if _existing_report is not None and getattr(_existing_report, "telegram_status", None) == TELEGRAM_SENT:
+            logger.info(
+                "Telegram notification already sent for %s of %s; skipping duplicate send.",
+                label,
+                rep_date,
+            )
+            telegram_status = TELEGRAM_SENT
+            messages = 0
+            message_ids = []
         else:
-            try:
-                sent = await publish_report(
-                    report_date=rep_date,
-                    items=items,
-                    content_quality=content_quality,
-                    report_text=report_text,
-                    bot=bot,
-                    dry_run=dry_run,
-                    persist=False,
-                    send_admin_summary=False,
-                )
-                message_ids = [entry["message_id"] for entry in sent if entry.get("message_id")]
-                messages = len(sent)
-                telegram_status = TELEGRAM_SENT
-            except MockPublishRefusedError as exc:
+            _claim_lost = False
+            if _fence_token is not None:
+                _cur = await slot_status(session, rep_date, slot_hour) or {}
+                if _cur.get("claimed_at") != _fence_token:
+                    logger.warning("Claim lost for %s of %s before Telegram; aborting.", label, rep_date)
+                    _claim_lost = True
+            if _claim_lost:
                 telegram_status = TELEGRAM_FAILED
-                error = str(exc)
-                logger.warning("Telegram notification refused for %s of %s: %s", label, rep_date, exc)
-            except Exception as exc:
-                logger.exception("Telegram notification failed for %s of %s.", label, rep_date)
-                telegram_status = TELEGRAM_FAILED
-                error = str(exc)
+                error = "claim stolen"
+            else:
+                try:
+                    sent = await publish_report(
+                        report_date=rep_date,
+                        items=items,
+                        content_quality=content_quality,
+                        report_text=report_text,
+                        bot=bot,
+                        dry_run=dry_run,
+                        persist=False,
+                        send_admin_summary=False,
+                    )
+                    message_ids = [entry["message_id"] for entry in sent if entry.get("message_id")]
+                    messages = len(sent)
+                    telegram_status = TELEGRAM_SENT
+                except MockPublishRefusedError as exc:
+                    telegram_status = TELEGRAM_FAILED
+                    error = str(exc)
+                    logger.warning("Telegram notification refused for %s of %s: %s", label, rep_date, exc)
+                except Exception as exc:
+                    logger.exception("Telegram notification failed for %s of %s.", label, rep_date)
+                    telegram_status = TELEGRAM_FAILED
+                    error = str(exc)
 
     # Fail-safe admin delivery: this runs after the public send and is fully isolated, so
     # any admin error can never prevent or undo the public channel delivery.
