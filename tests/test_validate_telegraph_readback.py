@@ -63,7 +63,7 @@ class _FakeClient:
         raise AssertionError("delete_page must never be called")
 
 
-def _run(tmp_path: Path, client, env=None):
+def _run(tmp_path: Path, client, env=None, read_existing=False):
     evidence_path = tmp_path / "evidence.json"
 
     async def _go():
@@ -71,6 +71,7 @@ def _run(tmp_path: Path, client, env=None):
             client_factory=lambda _token: client,
             evidence_path=evidence_path,
             env={} if env is None else env,
+            read_existing=read_existing,
         )
 
     code = asyncio.run(_go())
@@ -342,6 +343,114 @@ def test_validate_with_client_never_calls_edit_or_delete_on_match(tmp_path):
     assert evidence["status"] == "VALIDATED"
     assert client.edit_calls == 0
     assert client.delete_calls == 0
+
+
+def test_read_existing_validates_existing_probe_without_create(tmp_path, capsys):
+    prepared = prepare_telegraph_content(mod._test_nodes())
+    client = _FakeClient(
+        existing_pages=[
+            {
+                "path": "old-probe",
+                "url": "https://telegra.ph/old-probe",
+                "title": "READBACK-VALIDATION-V3-20260101T000000Z",
+            }
+        ],
+        get_response={"path": "old-probe", "content": prepared.to_nodes()},
+    )
+    code, evidence_path = _run(
+        tmp_path, client, env={"TELEGRAPH_ACCESS_TOKEN": "tok"}, read_existing=True
+    )
+    out = capsys.readouterr().out
+    evidence = __import__("json").loads(evidence_path.read_text(encoding="utf-8"))
+
+    assert code == 0
+    assert evidence["status"] == "VALIDATED"
+    assert evidence["read_existing"] is True
+    assert evidence["path"] == "old-probe"
+    assert evidence["hashes_equal"] is True
+    assert client.list_calls == 1
+    assert client.create_calls == 0
+    assert client.get_calls == 1
+    assert client.edit_calls == 0
+    assert client.delete_calls == 0
+    assert "VALIDATED" in out
+
+
+def test_read_existing_reports_mismatch(tmp_path, capsys):
+    prepared = prepare_telegraph_content(mod._test_nodes())
+    altered = prepared.to_nodes()
+    altered[0]["children"] = ["CHANGED"]
+    client = _FakeClient(
+        existing_pages=[
+            {
+                "path": "old-probe",
+                "url": "https://telegra.ph/old-probe",
+                "title": "READBACK-VALIDATION-V3-20260101T000000Z",
+            }
+        ],
+        get_response={"path": "old-probe", "content": altered},
+    )
+    code, evidence_path = _run(
+        tmp_path, client, env={"TELEGRAPH_ACCESS_TOKEN": "tok"}, read_existing=True
+    )
+    evidence = __import__("json").loads(evidence_path.read_text(encoding="utf-8"))
+
+    assert code == 1
+    assert evidence["status"] == "MISMATCH"
+    assert evidence["read_existing"] is True
+    assert client.create_calls == 0
+    assert client.get_calls == 1
+
+
+def test_read_existing_with_no_probe_reports_no_existing_probe(tmp_path, capsys):
+    client = _FakeClient(existing_pages=[])
+    code, evidence_path = _run(
+        tmp_path, client, env={"TELEGRAPH_ACCESS_TOKEN": "tok"}, read_existing=True
+    )
+    evidence = __import__("json").loads(evidence_path.read_text(encoding="utf-8"))
+
+    assert code == 1
+    assert evidence["status"] == "NO_EXISTING_PROBE"
+    assert client.create_calls == 0
+    assert client.get_calls == 0
+
+
+def test_read_existing_get_page_error_is_sanitized(tmp_path, capsys):
+    exc = TelegraphError(
+        "getPage failed with secret-token-leak",
+        category="http_status",
+        status_code=503,
+        remote_outcome="not_applicable",
+        retryable=True,
+    )
+
+    class _ErrClient(_FakeClient):
+        async def get_page(self, path, return_content=False):
+            self.get_calls += 1
+            raise exc
+
+    client = _ErrClient(
+        existing_pages=[
+            {
+                "path": "old-probe",
+                "url": "https://telegra.ph/old-probe",
+                "title": "READBACK-VALIDATION-V3-20260101T000000Z",
+            }
+        ]
+    )
+    code, evidence_path = _run(
+        tmp_path, client, env={"TELEGRAPH_ACCESS_TOKEN": "tok"}, read_existing=True
+    )
+    out = capsys.readouterr().out
+    evidence = __import__("json").loads(evidence_path.read_text(encoding="utf-8"))
+
+    assert code == 1
+    assert evidence["status"] == "GETPAGE_FAILED"
+    assert client.create_calls == 0
+    assert client.edit_calls == 0
+    assert client.delete_calls == 0
+    assert "secret-token-leak" not in evidence_path.read_text(encoding="utf-8")
+    assert "secret-token-leak" not in out
 
 
 def test_workflow_static_safety_guards():
