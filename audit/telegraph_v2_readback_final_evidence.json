@@ -1,7 +1,8 @@
 {
   "mission": "Complete Telegraph Content Hash V2 Readback Validation",
   "branch": "audit/evidence-telegraph-ledger",
-  "head_commit": "a87dfb2b1ef99d77bf5fcbe95f09cd8ffe1d1dd2",
+  "source_head_commit": "a87dfb2b1ef99d77bf5fcbe95f09cd8ffe1d1dd2",
+  "final_evidence_commit": "458b354ae0dcc97c49b96fd3e1d1cf1744a131eb",
   "probe_v3": {
     "github_run_id": "53111266234",
     "workflow_commit": "766e129aaa443e4c65a4280b1813452d9fae8921",
@@ -30,7 +31,8 @@
     ],
     "passed": 177,
     "failed": 0,
-    "warnings": 1
+    "warnings": 1,
+    "evidence_source": "local_agent_run (no independent CI run available for this commit)"
   },
   "static_checks": {
     "ruff": "passed",
@@ -39,8 +41,9 @@
   "historical_audit": {
     "script": "scripts/audit_historical_telegraph_slot.py",
     "status": "BLOCKED",
-    "reason": "database_not_read_only (no PostgreSQL available)",
-    "live_check_performed": false
+    "reason": "connection_refused: no PostgreSQL instance reachable at localhost:5432 (asyncpg OSError, Errno 111). _enforce_read_only and SET TRANSACTION READ ONLY were never reached.",
+    "live_check_performed": false,
+    "database_available": false
   },
   "protected_state": {
     "publication_gate": "CLOSED",

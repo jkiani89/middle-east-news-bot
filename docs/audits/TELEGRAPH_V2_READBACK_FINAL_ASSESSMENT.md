@@ -31,8 +31,8 @@ No confirmed defects were found in the V2 readback paths within scope. The follo
 ## 4. Historical Compatibility Findings
 
 - Historical audit script `scripts/audit_historical_telegraph_slot.py` exists and is read-only.
-- It could not be run: no PostgreSQL database is available in this environment (`database_not_read_only`).
-- Blocker documented: database access required for `--check-live` and `--verify-live-parts`.
+- It could not be run: no PostgreSQL instance is reachable at `localhost:5432` (asyncpg `OSError`, Errno 111, connection refused). `_enforce_read_only` and `SET TRANSACTION READ ONLY` were never reached.
+- Blocker documented: a running PostgreSQL instance with the project schema and data is required for `--check-live` and `--verify-live-parts`.
 - Rows with missing `content_hash_version` are treated as v1 by `ContentHash.from_stored`.
 
 ## 5. Probe and Test Results
@@ -48,6 +48,7 @@ Local tests:
 - `test_telegraph_content_hash.py`, `test_telegraph_readback.py`, `test_telegraph_report.py`, `test_telegraph_multipart.py`, `test_telegraph_integrity.py`, `test_validate_telegraph_readback.py`: 177 passed.
 - `ruff check` passed on relevant files.
 - `py_compile` passed.
+- Test evidence is from a local agent run. No independent CI run is available for this commit.
 
 ## 6. Remaining Limitations
 
@@ -67,6 +68,8 @@ Local tests:
 
 ## 8. Changed Files and Commits
 
+- Source head commit (code + probe fixes): `a87dfb2`.
+- Final evidence commit: `458b354` (this assessment and evidence JSON).
 - `c2b5878` — Implement Telegraph content-hash v2 write paths and tests.
 - `2385b68` — Point readback probe workflow at v2 implementation commit.
 - `84f3626` — Fix probe identifier to V3 and v2 hashes in evidence.
