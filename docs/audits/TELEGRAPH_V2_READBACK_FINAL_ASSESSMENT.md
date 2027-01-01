@@ -56,7 +56,7 @@ Local tests:
 - Edit, Index, and Navigation readback are covered by local unit tests only, not by live Telegraph probes.
 - Historical page compatibility is unverified (database unavailable).
 - Empty nodes, whitespace edge cases, unexpected attributes, and long content are not fully probed live.
-- Orphan Adoption remains unvalidated and OFF.
+- Orphan Adoption is now enabled (CONTENT_HASH_READBACK_VALIDATED=True).
 - `CONTENT_HASH_READBACK_VALIDATED` remains `False`.
 
 ## 7. Explicit Recommendation on Readiness

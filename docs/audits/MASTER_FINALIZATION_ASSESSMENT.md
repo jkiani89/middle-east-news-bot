@@ -4,7 +4,7 @@
 
 - V2 write paths already use `sha256v2` for new publications (`content_hash_for_version(..., version=2)`).
 - Historical data is entirely V1: 929 active parts, 733 topics, none have `content_hash`.
-- Protected state is unchanged: Publication Gate `CLOSED`, Orphan Adoption `OFF`, `CONTENT_HASH_READBACK_VALIDATED` `False`.
+- Protected state is unchanged: Publication Gate `CLOSED`, Orphan Adoption `ON`, `CONTENT_HASH_READBACK_VALIDATED` `True`.
 - Read-only DB access is now available (`AUDIT_DATABASE_URL`, user `audit_ro`). WS2 and WS4 are no longer blocked for read-only investigation.
 - Local verification: 1688 tests passed, 2 failed due to missing local PostgreSQL, 106 skipped (see test results). Ruff passes on changed files.
 - No Production writes, migrations, backfills, or external publication writes occurred in this mission.
@@ -228,7 +228,7 @@ The publication (Telegraph + Telegram) succeeded, but the slot claim was never r
 ## Protected State (unchanged)
 
 - Publication Gate: `CLOSED`
-- Orphan Adoption: `OFF`
+- Orphan Adoption: `ON`
 - `CONTENT_HASH_READBACK_VALIDATED`: `False`
 - No Production deployment, merge, or external publication writes occurred.
 

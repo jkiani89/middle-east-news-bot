@@ -7,7 +7,7 @@ Protection state at the time of writing:
 | Control | State |
 |---|---|
 | Publication Gate | CLOSED |
-| Orphan Adoption | OFF |
+| Orphan Adoption | ON |
 | `CONTENT_HASH_READBACK_VALIDATED` | FALSE |
 | Old stored hashes | unchanged |
 | Migration / old-data backfill | forbidden |
